@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import me.floow.uikit.chat.components.ChatBottomHost
 import me.floow.uikit.chat.components.ChatDraftImageStrip
+import me.floow.uikit.chat.components.ChatMediaSendAnchor
 import me.floow.uikit.chat.components.MessageInputField
 import me.floow.uikit.chat.input.ChatInputController
 import me.floow.uikit.chat.model.ChatDraftImage
@@ -73,6 +74,7 @@ fun ChatScreenBody(
 	actualImeHeightPx: Int,
 	onSendClick: () -> Unit,
     onTextSendSource: (me.floow.uikit.chat.components.ChatTextSendSource) -> Unit = {},
+    onMediaSendAnchor: (ChatMediaSendAnchor, Rect) -> Unit = { _, _ -> },
 	sendButtonActive: Boolean,
 	isEditMode: Boolean,
 	showEmojiButton: Boolean,
@@ -233,7 +235,10 @@ fun ChatScreenBody(
 							onOrderCommit = onImageDraftReorder,
 							modifier = Modifier
 								.fillMaxWidth()
-								.padding(vertical = 4.dp),
+								.padding(vertical = 4.dp)
+                                .onGloballyPositioned {
+                                    onMediaSendAnchor(ChatMediaSendAnchor.ImageDraft, it.boundsInRoot())
+                                },
 						)
 					}
 					if (dividerColor != null) {
@@ -243,6 +248,7 @@ fun ChatScreenBody(
 						controller = inputController,
 						onSendClick = onSendClick,
                         onTextSendSource = onTextSendSource,
+                        onMediaSendAnchor = onMediaSendAnchor,
 						sendButtonActive = sendButtonActive,
 						isEditMode = isEditMode,
 						showEmojiButton = showEmojiButton,

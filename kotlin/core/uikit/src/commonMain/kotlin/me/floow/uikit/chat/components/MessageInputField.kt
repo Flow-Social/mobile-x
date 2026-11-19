@@ -144,6 +144,7 @@ fun MessageInputField(
 	controller: ChatInputController,
 	onSendClick: () -> Unit,
     onTextSendSource: (ChatTextSendSource) -> Unit = {},
+    onMediaSendAnchor: (ChatMediaSendAnchor, Rect) -> Unit = { _, _ -> },
 	sendButtonActive: Boolean,
 	isEditMode: Boolean = false,
 	showEmojiButton: Boolean = true,
@@ -211,7 +212,7 @@ fun MessageInputField(
 		}
 	}
 
-    val outgoingTextFlight = LocalChatTextSendTransitions.current?.latest()
+    val outgoingTextFlight = LocalChatSendTransitions.current?.latestText()
     val placeholderFlightFade = if (outgoingTextFlight == null) Modifier else Modifier.graphicsLayer {
         // The frozen text still occupies the input on the first frame; don't paint a placeholder through it.
         alpha = ((outgoingTextFlight.progress.value - 0.12f) / 0.52f).coerceIn(0f, 1f)
@@ -572,7 +573,11 @@ fun MessageInputField(
 					if (voiceDraft != null) {
 						Row(
 							verticalAlignment = Alignment.CenterVertically,
-							modifier = Modifier.fillMaxWidth().height(36.dp),
+                            modifier = Modifier.fillMaxWidth()
+                                .height(36.dp)
+                                .onGloballyPositioned {
+                                    onMediaSendAnchor(ChatMediaSendAnchor.VoiceDraft, it.boundsInRoot())
+                                },
 						) {
 							Icon(
 								imageVector = Icons.Outlined.Delete,
@@ -714,9 +719,9 @@ fun MessageInputField(
 							}
 						)
 						.onGloballyPositioned { coordinates ->
-							onRecordButtonBoundsChanged(
-								if (isAnyRecording) coordinates.boundsInRoot() else null,
-							)
+                            val bounds = coordinates.boundsInRoot()
+                            onMediaSendAnchor(ChatMediaSendAnchor.SendControl, bounds)
+                            onRecordButtonBoundsChanged(if (isAnyRecording) bounds else null)
 						}
 						.then(
 							when {

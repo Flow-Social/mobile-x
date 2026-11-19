@@ -1390,8 +1390,7 @@ class DirectChatStateHolder(
 								current.copy(
 									messages = timelineReducer.applyPeerReadState(updated, nextPeerLastReadMessageId),
                                     messageEntryTimes = if (!wasAlreadyInTimeline && event.animateEntry &&
-                                        !normalizedMessage.isOutgoing && normalizedMessage.id > windowEnd &&
-                                        !current.keepAnchorRequest && normalizedMessage.content is ChatMessageContent.Text
+                                        normalizedMessage.id > windowEnd && !current.keepAnchorRequest
                                     ) current.messageEntryTimes.withEntry(normalizedMessage) else current.messageEntryTimes,
 									scrollToBottomRequestToken = if (shouldAutoScrollToBottom) {
 										scrollAnchorController.nextScrollRequestToken()
@@ -1414,9 +1413,7 @@ class DirectChatStateHolder(
 								),
 								scrollToBottomRequestToken = scrollAnchorController.nextScrollRequestToken(),
 								scrollToBottomBadgeCount = 0,
-                                messageEntryTimes = if (event.animateEntry && event.message.content is ChatMessageContent.Text &&
-                                    !timelineReducer.isOutgoingMessage(event.message.senderUserId, current.header)
-                                ) emptyMap<String, Long>().withEntry(event.message) else emptyMap(),
+                                messageEntryTimes = if (event.animateEntry) emptyMap<String, Long>().withEntry(event.message) else emptyMap(),
 								peerLastReadMessageId = event.peerLastReadMessageId ?: 0L,
 								peerIsOnline = current.peerIsOnline,
 								peerLastSeenAtMillis = current.peerLastSeenAtMillis,

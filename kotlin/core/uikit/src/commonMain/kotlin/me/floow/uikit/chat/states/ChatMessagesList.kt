@@ -6,6 +6,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -50,6 +51,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import me.floow.uikit.chat.components.ChatSendFlight
+import me.floow.uikit.chat.components.ChatSendTail
+import me.floow.uikit.chat.components.LocalChatSendTransitions
 import me.floow.uikit.chat.components.DateSeparator
 import me.floow.uikit.chat.model.ChatContextMenuAction
 import me.floow.uikit.chat.model.ChatJumpAlignment
@@ -176,6 +180,40 @@ internal fun rememberChatMessagesPositioningState(
 			firstVisibleItemScrollOffset = initialViewport?.itemScrollOffsetPx ?: 0
 		)
 	}
+
+    val textTransitions = LocalChatSendTransitions.current
+    val canPinOnSend by rememberUpdatedState(
+        isReverseLayout && !state.hasNewerHistory && !state.provisionalHistory &&
+            activeAnchorRestoreRequest == null && !suspendInitialPlacement,
+    )
+    DisposableEffect(textTransitions, lazyListState) {
+        val detach = textTransitions?.attachTimeline {
+            if (!canPinOnSend || lazyListState.isScrollInProgress ||
+                lazyListState.firstVisibleItemIndex != 0 || lazyListState.firstVisibleItemScrollOffset != 0
+            ) {
+                null
+            } else {
+                val previousFlight = textTransitions.latest()
+                val layout = lazyListState.layoutInfo
+                val before = layout.visibleItemsInfo.asSequence()
+                    .filter { it.key is String }
+                    .associate { item ->
+                        val key = item.key as String
+                        val visualShift = previousFlight?.tail?.translation(key) ?: 0f
+                        key to (layout.viewportEndOffset - item.offset - item.size + visualShift)
+                    }
+                // In a reversed list the physical top is measured back from the end.
+                val tail = ChatSendTail(before) { key ->
+                    val current = lazyListState.layoutInfo
+                    current.visibleItemsInfo.firstOrNull { it.key == key }
+                        ?.let { current.viewportEndOffset - it.offset - it.size }
+                }
+                lazyListState.requestScrollToItem(index = 0, scrollOffset = 0)
+                tail
+            }
+        }
+        onDispose { detach?.invoke() }
+    }
 
 	var dateSeparatorVisible by remember(stableSessionKey) { mutableStateOf(false) }
 	var floatingDateLabel by remember(stableSessionKey) { mutableStateOf("") }
@@ -610,7 +648,7 @@ internal fun rememberChatMessagesPositioningState(
 		val explicitRequest = scrollRequest?.requestToken
 		val awaitingExplicitScroll = explicitRequest != null && explicitRequest > 0L &&
 			explicitRequest != lastHandledScrollRequestToken
-		if (shouldAutoFollowBottom && !awaitingExplicitScroll) {
+		if (shouldAutoFollowBottom && !awaitingExplicitScroll && textTransitions?.isPlacingAtTail != true) {
 			scrollToBottomInternal(animate = false)
 		}
 	}
@@ -692,7 +730,7 @@ internal fun rememberChatMessagesPositioningState(
 		if (!hasListLayout || isAnchorRestoreInProgress) return@LaunchedEffect
 		lastHandledScrollRequestToken = requestToken
 		followBottom = true
-		scrollToBottomInternal(animate = false)
+        if (textTransitions?.isPlacingAtTail != true) scrollToBottomInternal(animate = false)
 	}
 
 	LaunchedEffect(isAtBottom, hasListLayout, isAnchorRestoreInProgress, state.hasNewerHistory) {
@@ -842,6 +880,8 @@ internal fun ChatMessagesList(
 	val isSelectionMode = selectionState.isSelectionMode
 	val highlightRequest = state.highlightRequest
 
+    val currentSend = LocalChatSendTransitions.current?.latest()
+
     // Offscreen history and recycled rows must not replay an entrance.
     val playedEntrances = remember(state.timelineSessionToken) { mutableMapOf<String, Long>() }
 
@@ -879,16 +919,18 @@ internal fun ChatMessagesList(
 		) { index, timelineItem ->
 			when (timelineItem) {
 				is ChatTimelineItem.DateHeader -> {
-					Spacer(Modifier.height(8.dp))
-					Row(
-						horizontalArrangement = Arrangement.Center,
-						modifier = Modifier
-							.fillMaxWidth()
-							.height(32.dp),
-					) {
-						DateSeparator(text = getDateSeparatorText(timelineItem.dayStartMillis))
+					Column(Modifier.chatSendTailOffset(timelineItem.key, currentSend, lazyListState)) {
+						Spacer(Modifier.height(8.dp))
+						Row(
+							horizontalArrangement = Arrangement.Center,
+							modifier = Modifier
+								.fillMaxWidth()
+								.height(32.dp),
+						) {
+							DateSeparator(text = getDateSeparatorText(timelineItem.dayStartMillis))
+						}
+						Spacer(Modifier.height(8.dp))
 					}
-					Spacer(Modifier.height(8.dp))
 				}
 
 				is ChatTimelineItem.MessageRow -> {
@@ -899,8 +941,10 @@ internal fun ChatMessagesList(
 					val shouldMeasureBounds = (message is VideoCircleOutMessage) ||
 						(message.uiKey in positioningState.visibleTimelineKeys)
 
+
 					ChatMessageItemWrapper(
 						message = message,
+                        modifier = Modifier.chatSendTailOffset(message.uiKey, currentSend, lazyListState),
                         entryTimeMillis = state.messageEntryTimes[message.uiKey],
                         playedEntrances = playedEntrances,
                         layoutState = layoutState,
@@ -956,4 +1000,16 @@ internal fun ChatMessagesList(
 			}
 		}
 	}
+}
+
+private fun Modifier.chatSendTailOffset(
+    key: Any,
+    flight: ChatSendFlight?,
+    listState: LazyListState,
+): Modifier {
+    val rowKey = key as? String ?: return this
+    val tail = flight?.tail?.takeIf { it.contains(rowKey) } ?: return this
+    return graphicsLayer {
+        translationY = if (listState.isScrollInProgress) 0f else tail.translation(rowKey)
+    }
 }

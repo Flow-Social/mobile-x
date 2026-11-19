@@ -1,5 +1,10 @@
 package me.floow.shared.chats.ui
 
+import me.floow.shared.chats.uilogic.direct.RecordedVoiceClip
+import me.floow.uikit.chat.components.ChatMediaSendAnchor
+import me.floow.uikit.chat.components.ChatMediaSendSource
+import me.floow.uikit.chat.components.ChatSendTransitions
+import me.floow.uikit.chat.components.ChatVideoSendSource
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -229,6 +234,19 @@ internal fun SharedDirectChatRoute(
 		}
 	}
 
+    val sendTransitions = remember(stateHolder) { ChatSendTransitions() }
+    val mediaSendAnchors = remember(stateHolder) { mutableMapOf<ChatMediaSendAnchor, Rect>() }
+    fun startMediaFlight(key: String, preferredAnchor: ChatMediaSendAnchor) {
+        if (key.isBlank()) return
+        val bounds = mediaSendAnchors[preferredAnchor] ?: mediaSendAnchors[ChatMediaSendAnchor.SendControl] ?: return
+        sendTransitions.start(key, ChatMediaSendSource(bounds))
+    }
+
+    fun sendLocalVoice(clip: RecordedVoiceClip, fromDraft: Boolean = false) {
+        val key = stateHolder.addLocalVoice(clip)
+        startMediaFlight(key, if (fromDraft) ChatMediaSendAnchor.VoiceDraft else ChatMediaSendAnchor.SendControl)
+    }
+
 	val effectiveImageDraftSend: () -> Unit = {
 		if (imageDrafts.isNotEmpty()) {
 			onImageDraftSend()
@@ -256,6 +274,10 @@ internal fun SharedDirectChatRoute(
                 val clientMessageIds = stateHolder.addLocalImages(
                     items = initialDrafts, groupId = groupId, replyToMessageId = replyId, enqueueOutbox = false,
                 )
+                clientMessageIds.firstOrNull()?.let { firstId ->
+                    val key = if (groupId != null && clientMessageIds.size > 1) "album_${groupId}_0" else "cmid_$firstId"
+                    startMediaFlight(key, ChatMediaSendAnchor.ImageDraft)
+                }
 
 				// 2. Prepare media in parallel in background and enqueue to outbox as each finishes
 				scope.launch(Dispatchers.Default) {
@@ -581,6 +603,7 @@ internal fun SharedDirectChatRoute(
 			}
 
 			val uiKey = stateHolder.addLocalVideoCircle(placeholderClip, enqueueOutbox = false)
+            if (uiKey.isNotBlank()) sendTransitions.start(uiKey, ChatVideoSendSource)
 			val clientMessageId = uiKey.removePrefix("cmid_")
 			pendingFlightClientMessageId = clientMessageId
 
@@ -612,6 +635,7 @@ internal fun SharedDirectChatRoute(
 
 		internalRecordingStateHolder.onVideoReadyForLocalInsertion = { clip, sourceBounds ->
 			val uiKey = stateHolder.addLocalVideoCircle(clip)
+            if (uiKey.isNotBlank()) sendTransitions.start(uiKey, ChatVideoSendSource)
 			isFlightLanded = false
 			activeFlightState = me.floow.uikit.chat.model.FlightState(
 				messageUiKey = uiKey,
@@ -699,7 +723,7 @@ internal fun SharedDirectChatRoute(
 									currentPositionMs = 0L,
 								)
 							} else {
-								stateHolder.addLocalVoice(clip)
+								sendLocalVoice(clip)
 							}
 						}
 					}
@@ -725,7 +749,7 @@ internal fun SharedDirectChatRoute(
 				internalVoiceRecordingState = me.floow.uikit.chat.model.VoiceRecordingInputState()
 				if (clip != null) {
 					haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-					stateHolder.addLocalVoice(clip)
+					sendLocalVoice(clip)
 				}
 			}
 		} else {
@@ -798,7 +822,7 @@ internal fun SharedDirectChatRoute(
 			val clip = platformVoiceRecorder?.stopRecording()
 			internalVoiceRecordingState = me.floow.uikit.chat.model.VoiceRecordingInputState()
 			if (clip != null) {
-				stateHolder.addLocalVoice(clip)
+				sendLocalVoice(clip)
 			}
 		} else {
 			internalRecordingStateHolder.sendRecordedVideo()
@@ -1077,6 +1101,10 @@ internal fun SharedDirectChatRoute(
 	val effectiveOnImageCancel: (String) -> Unit = onImageCancel ?: { id: String -> stateHolder.cancelLocalImage(id); Unit }
 
 	SharedDirectChatScreen(
+        sendTransitions = sendTransitions,
+        onMediaSendAnchor = { anchor, bounds ->
+            if (bounds.width > 0f && bounds.height > 0f) mediaSendAnchors[anchor] = bounds
+        },
 		state = state,
 		initialHeader = initialRequest.toInitialHeader(initialAvatarThumb),
 		selectionState = selectionState,
@@ -1272,7 +1300,7 @@ internal fun SharedDirectChatRoute(
 				currentDraftClip = null
 				internalVoiceDraft = null
 				me.floow.shared.chats.media.ChatMediaDraftStore.clear(chatDraftKey)
-				stateHolder.addLocalVoice(clip)
+				sendLocalVoice(clip, fromDraft = true)
 			} else {
 				effectiveVoiceDraftSend()
 			}

@@ -122,7 +122,7 @@ fun ChatBubble(
 	bubbleBoundsModifier: Modifier = Modifier
 ) {
 	val isOut = chatMessage is PrimaryOutMessage || chatMessage is ReplyOutMessage
-    val flight = if (isOut) LocalChatTextSendTransitions.current?.get(chatMessage.uiKey) else null
+    val flight = if (isOut) LocalChatSendTransitions.current?.get(chatMessage.uiKey) else null
     val flightDecorations = if (flight == null) Modifier else Modifier.graphicsLayer {
         alpha = ((flight.progress.value - 0.68f) / 0.32f).coerceIn(0f, 1f)
     }

@@ -47,10 +47,11 @@ import me.floow.uikit.chat.common.ChatScreenBody
 import me.floow.uikit.chat.common.MessageContextMenuOverlay
 import me.floow.uikit.chat.input.ChatInputMode
 import me.floow.uikit.chat.components.FlowPinnedMessagesBar
+import me.floow.uikit.chat.components.ChatMediaSendAnchor
 import me.floow.uikit.chat.components.ChatTextSendSource
-import me.floow.uikit.chat.components.ChatTextSendTransitions
-import me.floow.uikit.chat.components.ChatTextSendTransitionLayer
-import me.floow.uikit.chat.components.LocalChatTextSendTransitions
+import me.floow.uikit.chat.components.ChatSendTransitions
+import me.floow.uikit.chat.components.ChatSendTransitionLayer
+import me.floow.uikit.chat.components.LocalChatSendTransitions
 import me.floow.uikit.chat.input.ChatInputController
 import me.floow.uikit.chat.input.rememberChatInputController
 import me.floow.uikit.chat.input.rememberChatInputLayoutState
@@ -81,6 +82,8 @@ internal fun SharedDirectChatScreen(
 	onHeaderClick: (() -> Unit)?,
 	onInputChange: (String) -> Unit,
 	onSendClick: () -> String?,
+    sendTransitions: ChatSendTransitions,
+    onMediaSendAnchor: (ChatMediaSendAnchor, Rect) -> Unit,
 	onReplyClick: (Long) -> Unit,
 	onClearReplyClick: () -> Unit,
 	onEditClick: (Long) -> Unit,
@@ -173,7 +176,6 @@ internal fun SharedDirectChatScreen(
 		)
 	}
 	val config = remember(header) { sharedDirectChatConfig(header) }
-    val textFlights = remember(header.peerUserId) { ChatTextSendTransitions() }
     val textSource = remember(header.peerUserId) { mutableStateOf<ChatTextSendSource?>(null) }
     val uiState = remember(state, selectionState) { state.toSharedChatUiState(selectionState) }
 	val density = LocalDensity.current
@@ -351,7 +353,7 @@ internal fun SharedDirectChatScreen(
 
 	CompositionLocalProvider(
         LocalContextMenuElevation provides contextMenuElevatedData,
-        LocalChatTextSendTransitions provides textFlights,
+        LocalChatSendTransitions provides sendTransitions,
     ) {
         Box(Modifier.fillMaxSize()) {
 		ChatScreenBody(
@@ -376,12 +378,13 @@ internal fun SharedDirectChatScreen(
 		inputController = inputController,
 		actualImeHeightPx = actualImeHeightPx,
         onTextSendSource = { textSource.value = it },
+        onMediaSendAnchor = onMediaSendAnchor,
         onSendClick = {
             val draft = inputController.textFieldValue.text.trim()
             val source = textSource.value?.takeIf { it.layout.layoutInput.text.text.trim() == draft }
             val clientId = onSendClick()
             if (clientId != null && source != null && draft.isNotEmpty()) {
-                textFlights.start("cmid_$clientId", source)
+                sendTransitions.start("cmid_$clientId", source)
             }
         },
 		sendButtonActive = sendButtonActive,
@@ -574,7 +577,7 @@ internal fun SharedDirectChatScreen(
 			.fillMaxSize()
 			.then(recordingSwipeBlockModifier),
         )
-        ChatTextSendTransitionLayer(textFlights)
+        ChatSendTransitionLayer(sendTransitions)
         }
     }
 }
