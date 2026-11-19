@@ -179,8 +179,8 @@ internal actual fun NativeVideoCirclePlayer(
                             ?: retriever.frameAtTime
                         if (bmp != null) {
                             val imgBmp = bmp.asImageBitmap()
-                            storeCachedThumbnail(videoUrl, imgBmp)
                             withContext(Dispatchers.Main) {
+                                storeCachedThumbnail(videoUrl, imgBmp)
                                 localThumbnailBitmap = imgBmp
                             }
                         }

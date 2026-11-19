@@ -1,10 +1,15 @@
 package me.floow.shared.chats.ui
 
+import me.floow.shared.chats.uilogic.direct.RecordedClip
 import me.floow.shared.chats.uilogic.direct.RecordedVoiceClip
 import me.floow.uikit.chat.components.ChatMediaSendAnchor
 import me.floow.uikit.chat.components.ChatMediaSendSource
 import me.floow.uikit.chat.components.ChatSendTransitions
 import me.floow.uikit.chat.components.ChatVideoSendSource
+import me.floow.uikit.chat.components.videocircle.VideoCircleFlight
+import me.floow.uikit.chat.components.videocircle.VideoCircleFlightOverlay
+import me.floow.uikit.chat.components.videocircle.storeCachedThumbnail
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -579,7 +584,7 @@ internal fun SharedDirectChatRoute(
 	val platformVideoRecorder = rememberPlatformVideoRecorder()
 	val platformVoiceRecorder = rememberPlatformVoiceRecorder()
 
-	val internalRecordingStateHolder = remember { VideoRecordingStateHolder() }
+	val internalRecordingStateHolder = remember(scope) { VideoRecordingStateHolder(scope) }
 	val internalRecordingState by internalRecordingStateHolder.state.collectAsState()
 	val effectiveRecordingState = recordingState ?: internalRecordingState
 
@@ -590,31 +595,28 @@ internal fun SharedDirectChatRoute(
 		}
 	}
 
-	var activeFlightState by remember { mutableStateOf<me.floow.uikit.chat.model.FlightState?>(null) }
-	var isFlightLanded by remember { mutableStateOf(false) }
+	var activeVideoFlight by remember(stateHolder) { mutableStateOf<VideoCircleFlight?>(null) }
 
-	DisposableEffect(internalRecordingStateHolder, stateHolder, platformVideoRecorder) {
+	DisposableEffect(internalRecordingStateHolder, stateHolder, platformVideoRecorder, sendTransitions) {
 		var pendingFlightClientMessageId: String? = null
 
+		fun startVideoFlight(
+			uiKey: String,
+			clip: RecordedClip,
+			sourceBounds: Rect?,
+			preview: ImageBitmap? = null,
+		) {
+			if (uiKey.isBlank() || sourceBounds == null || sourceBounds.width <= 0f || sourceBounds.height <= 0f) return
+			sendTransitions.start(uiKey, ChatVideoSendSource)
+			activeVideoFlight = VideoCircleFlight(uiKey, sourceBounds, clip.thumbnailPath, preview)
+		}
+
 		internalRecordingStateHolder.onInstantFlightTrigger = { placeholderClip, sourceBounds ->
-			val previewBmp = platformVideoRecorder?.capturePreviewBitmap()
-			if (previewBmp != null) {
-				me.floow.uikit.chat.components.videocircle.storeCachedThumbnail(placeholderClip.path, previewBmp)
-			}
-
+			val preview = platformVideoRecorder?.capturePreviewBitmap()
+			if (preview != null) storeCachedThumbnail(placeholderClip.path, preview)
 			val uiKey = stateHolder.addLocalVideoCircle(placeholderClip, enqueueOutbox = false)
-            if (uiKey.isNotBlank()) sendTransitions.start(uiKey, ChatVideoSendSource)
-			val clientMessageId = uiKey.removePrefix("cmid_")
-			pendingFlightClientMessageId = clientMessageId
-
-			isFlightLanded = false
-			activeFlightState = me.floow.uikit.chat.model.FlightState(
-				messageUiKey = uiKey,
-				sourceBounds = sourceBounds ?: effectiveRecordingState.flightSourceBounds,
-				thumbnailPath = placeholderClip.thumbnailPath ?: placeholderClip.path,
-				videoPath = placeholderClip.path,
-				phase = me.floow.uikit.chat.model.FlightPhase.InFlight,
-			)
+			pendingFlightClientMessageId = uiKey.takeIf(String::isNotBlank)?.removePrefix("cmid_")
+			startVideoFlight(uiKey, placeholderClip, sourceBounds, preview)
 		}
 
 		internalRecordingStateHolder.onVideoFinalized = { finalClip ->
@@ -635,15 +637,7 @@ internal fun SharedDirectChatRoute(
 
 		internalRecordingStateHolder.onVideoReadyForLocalInsertion = { clip, sourceBounds ->
 			val uiKey = stateHolder.addLocalVideoCircle(clip)
-            if (uiKey.isNotBlank()) sendTransitions.start(uiKey, ChatVideoSendSource)
-			isFlightLanded = false
-			activeFlightState = me.floow.uikit.chat.model.FlightState(
-				messageUiKey = uiKey,
-				sourceBounds = sourceBounds ?: effectiveRecordingState.flightSourceBounds,
-				thumbnailPath = clip.thumbnailPath ?: clip.path,
-				videoPath = clip.path,
-				phase = me.floow.uikit.chat.model.FlightPhase.InFlight,
-			)
+			startVideoFlight(uiKey, clip, sourceBounds)
 		}
 
 		onDispose {
@@ -907,9 +901,6 @@ internal fun SharedDirectChatRoute(
 				}
 			}
 		}
-		val flightKey = activeFlightState?.messageUiKey
-		val isThisMessageInFlight = (flightKey == message.uiKey || (clientMessageId != null && flightKey == "cmid_$clientMessageId")) && !isFlightLanded
-		val flightBubbleAlpha = if (isThisMessageInFlight) 0f else 1f
 		val bubbleSize by animateDpAsState(
 			targetValue = if (playbackUiState.isExpanded) maxWidth else minOf(228.dp, maxWidth),
 			animationSpec = tween(durationMillis = 180),
@@ -918,7 +909,12 @@ internal fun SharedDirectChatRoute(
 		Box(
 			modifier = Modifier
 				.size(bubbleSize)
-				.graphicsLayer { alpha = flightBubbleAlpha }
+				.graphicsLayer {
+					val flight = activeVideoFlight
+					val matchesFlight = flight != null &&
+						(flight.messageUiKey == message.uiKey || (clientMessageId != null && flight.messageUiKey == "cmid_$clientMessageId"))
+					alpha = if (matchesFlight && flight?.landed == false) 0f else 1f
+				}
 				.clip(CircleShape),
 			contentAlignment = Alignment.Center,
 		) {
@@ -1306,20 +1302,15 @@ internal fun SharedDirectChatRoute(
 			}
 		},
 		voiceRecordingState = effectiveVoiceRecordingState,
-		flightState = activeFlightState,
 		videoCircleFlightOverlay = { overlayModifier ->
-			me.floow.uikit.chat.components.videocircle.VideoCircleFlightOverlay(
-				flightState = activeFlightState,
-				targetBoundsProvider = { bubbleBoundsByMessageKey[activeFlightState?.messageUiKey] },
-				onLanded = {
-					isFlightLanded = true
-				},
-				onFlightFinished = {
-					activeFlightState = null
-					isFlightLanded = false
-				},
-				modifier = overlayModifier,
-			)
+			activeVideoFlight?.let { flight ->
+				VideoCircleFlightOverlay(
+					flight = flight,
+					targetBounds = { effectiveBubbleBoundsByMessageKey[flight.messageUiKey] },
+					onFinished = { if (activeVideoFlight === flight) activeVideoFlight = null },
+					modifier = overlayModifier,
+				)
+			}
 		},
 		imageDrafts = if (editingMessage) emptyList() else effectiveImageDrafts,
 		onImageDraftRemove = effectiveImageDraftRemove,

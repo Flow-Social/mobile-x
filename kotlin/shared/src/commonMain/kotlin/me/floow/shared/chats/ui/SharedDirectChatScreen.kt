@@ -123,7 +123,6 @@ internal fun SharedDirectChatScreen(
 	onReplyCreatedFeedback: () -> Unit = {},
 	emojiPanel: @Composable (ChatInputController) -> Unit = {},
 	videoRecordingOverlay: @Composable (Int, Rect?, Modifier) -> Unit = { _, _, _ -> },
-	flightState: me.floow.uikit.chat.model.FlightState? = null,
 	videoCircleFlightOverlay: @Composable (Modifier) -> Unit = {},
 	recordingState: me.floow.uikit.chat.model.VideoRecordingState = me.floow.uikit.chat.model.VideoRecordingState(),
 	onRecordButtonPress: () -> Unit = {},
@@ -521,19 +520,12 @@ internal fun SharedDirectChatScreen(
 			}
 		},
 		bodyContentModifier = recordingContentTransformModifier,
-		screenOverlay = when {
-			recordingState.isActive -> {
-				{ overlayModifier ->
+		screenOverlay = { overlayModifier ->
+			when {
+				recordingState.isActive -> {
 					videoRecordingOverlay(recordingOverlayBottomInsetPx, recordingButtonBounds, overlayModifier)
 				}
-			}
-			flightState != null && flightState.phase == me.floow.uikit.chat.model.FlightPhase.InFlight -> {
-				{ overlayModifier ->
-					videoCircleFlightOverlay(overlayModifier)
-				}
-			}
-			isVoiceRecording -> {
-				{ overlayModifier ->
+				isVoiceRecording -> {
 					val voiceState = voiceRecordingState()
 					val lockThreshold = if (recordingState.lockThresholdPx > 0f) recordingState.lockThresholdPx else 180f
 					val lockProgress = ((-voiceState.dragOffsetY) / lockThreshold).coerceIn(0f, 1f)
@@ -557,8 +549,8 @@ internal fun SharedDirectChatScreen(
 						}
 					}
 				}
+				else -> videoCircleFlightOverlay(overlayModifier)
 			}
-			else -> null
 		},
 		contextMenuOverlay = { viewport ->
 			MessageContextMenuOverlay(

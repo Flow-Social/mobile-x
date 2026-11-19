@@ -1,5 +1,6 @@
 package me.floow.shared.chats.uilogic.direct
 
+import androidx.compose.ui.geometry.Rect
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -30,18 +31,19 @@ class VideoRecordingStateHolder(
     private var timerJob: Job? = null
     private var machineState: MachineState = MachineState.Idle
     private var pendingPreview: Boolean = false
+    private var flightSourceBounds: Rect? = null
     private var currentPreviewClip: RecordedClip? = null
 
     val previewClip: RecordedClip? get() = currentPreviewClip
 
     var recorder: VideoRecorderBridge? = null
     /** Called immediately on button release / send to initiate 0ms zero-latency flight */
-    var onInstantFlightTrigger: ((placeholderClip: RecordedClip, sourceBounds: androidx.compose.ui.geometry.Rect?) -> Unit)? = null
+    var onInstantFlightTrigger: ((placeholderClip: RecordedClip, sourceBounds: Rect?) -> Unit)? = null
     /** Called when the recorded clip has finished encoding in the background */
     var onVideoFinalized: ((RecordedClip) -> Unit)? = null
     var onVideoFinalizeFailed: (() -> Unit)? = null
     /** Called with the finalized clip + the circle's source bounds captured at finalize time. */
-    var onVideoReadyForLocalInsertion: ((RecordedClip, androidx.compose.ui.geometry.Rect?) -> Unit)? = null
+    var onVideoReadyForLocalInsertion: ((RecordedClip, Rect?) -> Unit)? = null
 
     private var isInstantFlightActive: Boolean = false
 
@@ -69,7 +71,7 @@ class VideoRecordingStateHolder(
 
         recorder?.startRecording(
             onAudioLevel = ::onAudioLevel,
-            onComplete = { clip -> handleFinalize(clip) },
+            onComplete = ::handleFinalize,
         )
         startRecordingTimer()
     }
@@ -159,7 +161,7 @@ class VideoRecordingStateHolder(
         val clip = currentPreviewClip
         if (machineState == MachineState.Preview && clip != null) {
             machineState = MachineState.Sending
-            val sourceBounds = _state.value.flightSourceBounds
+            val sourceBounds = flightSourceBounds
             onVideoReadyForLocalInsertion?.invoke(clip, sourceBounds)
             resetToIdle()
         } else if (machineState == MachineState.Recording || machineState == MachineState.LockedRecording) {
@@ -174,8 +176,8 @@ class VideoRecordingStateHolder(
         }
     }
 
-    fun updateFlightSource(bounds: androidx.compose.ui.geometry.Rect) {
-        _state.update { it.copy(flightSourceBounds = bounds) }
+    fun updateFlightSource(bounds: Rect) {
+        flightSourceBounds = bounds
     }
 
     fun onDismissFailed() {
@@ -194,18 +196,17 @@ class VideoRecordingStateHolder(
         machineState = MachineState.Finalizing
         timerJob?.cancel()
 
-        val sourceBounds = _state.value.flightSourceBounds
+        val sourceBounds = flightSourceBounds
         val filePath = recorder?.currentRecordingFilePath
         val elapsed = _state.value.elapsedMs
 
-        if (filePath != null && onInstantFlightTrigger != null) {
+        if (!pendingPreview && filePath != null && onInstantFlightTrigger != null) {
             isInstantFlightActive = true
             val placeholderClip = RecordedClip(
                 path = filePath,
                 durationMs = elapsed,
                 width = 720,
                 height = 720,
-                thumbnailPath = filePath,
             )
             onInstantFlightTrigger?.invoke(placeholderClip, sourceBounds)
             _state.value = VideoRecordingState(maxDurationMs = _state.value.maxDurationMs)
@@ -276,7 +277,7 @@ class VideoRecordingStateHolder(
         } else {
             machineState = MachineState.Sending
             // Capture source bounds BEFORE resetting state so consumer sees them.
-            val sourceBounds = _state.value.flightSourceBounds
+            val sourceBounds = flightSourceBounds
             onVideoReadyForLocalInsertion?.invoke(clip, sourceBounds)
             resetToIdle()
         }
@@ -286,6 +287,7 @@ class VideoRecordingStateHolder(
         timerJob?.cancel()
         pendingPreview = false
         currentPreviewClip = null
+        flightSourceBounds = null
         isInstantFlightActive = false
         machineState = MachineState.Idle
         _state.value = VideoRecordingState(maxDurationMs = _state.value.maxDurationMs)

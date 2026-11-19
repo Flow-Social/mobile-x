@@ -1,6 +1,5 @@
 package me.floow.shared.chats.uilogic.direct
 
-import androidx.compose.ui.geometry.Rect
 import me.floow.uikit.chat.model.VideoRecordingMode
 import me.floow.uikit.chat.model.VideoRecordingState
 
@@ -20,9 +19,6 @@ sealed interface VideoCircleUiState {
         val message: String,
     ) : VideoCircleUiState
 }
-
-typealias FlightPhase = me.floow.uikit.chat.model.FlightPhase
-typealias FlightState = me.floow.uikit.chat.model.FlightState
 
 internal fun VideoRecordingState.toVideoCircleUiState(): VideoCircleUiState {
     return when (mode) {

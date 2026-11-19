@@ -87,6 +87,7 @@ import platform.UIKit.UIImageJPEGRepresentation
 import platform.UIKit.UIView
 import platform.darwin.NSObject
 import platform.darwin.dispatch_async
+import platform.darwin.dispatch_get_main_queue
 import platform.darwin.dispatch_queue_create
 
 @OptIn(ExperimentalForeignApi::class)
@@ -402,7 +403,9 @@ class IosVideoRecorder(
         writer.addInput(aInput)
 
         activeRecordingPath = filePath
-        onCompleteCallback = onComplete
+        onCompleteCallback = { clip ->
+            dispatch_async(dispatch_get_main_queue()) { onComplete(clip) }
+        }
         recordingStartTimeMs = currentTimeMillis()
 
         dispatch_async(recordingQueue) {

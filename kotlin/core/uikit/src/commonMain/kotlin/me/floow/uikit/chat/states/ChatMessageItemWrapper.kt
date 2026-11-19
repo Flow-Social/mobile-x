@@ -167,9 +167,7 @@ internal fun LazyItemScope.ChatMessageItemWrapper(
     val shouldShowUnreadBoundaryAfterMessage = isReverseLayout && isUnreadBoundary
 
 	val isPostPreview = message is PostPreviewMessage
-	val isVideoCircle = message is VideoCircleOutMessage ||
-		(message as? VideoCircleOutMessage) != null ||
-		message::class.simpleName?.contains("VideoCircle", ignoreCase = true) == true
+	val isVideoCircle = message is VideoCircleOutMessage
 	val elevationLayer = rememberGraphicsLayer()
 	val isVoice = message is VoiceMessage
 	val isImage = message is ImageMessage

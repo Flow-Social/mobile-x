@@ -42,14 +42,6 @@ object VideoCircleMotion {
         easing = FlightEasing,
     )
 
-    val Flight = FlightSpec
-    val FlightLinearSpec = FlightSpec
-
-    val FlightArcY: androidx.compose.animation.core.Easing = FlightEasing
-    val FlightArcX: androidx.compose.animation.core.Easing = FlightEasing
-    val FlightScaleEasing: androidx.compose.animation.core.Easing = CubicBezierEasing(0.20f, 0.0f, 0.0f, 1.0f)
-    val FlightFadeEasing: androidx.compose.animation.core.Easing = CubicBezierEasing(0.20f, 0.0f, 0.0f, 1.0f)
-
     const val PauseProgressInDurationMs = 220
     val PauseProgressInEasing = FastOutSlowInEasing
 

@@ -41,15 +41,8 @@ import me.floow.shared.chats.uilogic.direct.VideoRecorderBridge
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
-
-private val ThumbnailCache = ConcurrentHashMap<String, androidx.compose.ui.graphics.ImageBitmap>()
-
-internal fun storeCachedThumbnail(videoPath: String, bitmap: androidx.compose.ui.graphics.ImageBitmap) {
-    ThumbnailCache[videoPath] = bitmap
-}
 
 /**
  * Android CameraX-backed video circle recorder.
@@ -402,9 +395,6 @@ class VideoRecorder(
             FileOutputStream(thumbnailFile).use { out ->
                 bitmap.compress(Bitmap.CompressFormat.JPEG, 82, out)
             }
-            val imageBitmap = bitmap.asImageBitmap()
-            storeCachedThumbnail(thumbnailFile.absolutePath, imageBitmap)
-            storeCachedThumbnail(videoPath, imageBitmap)
             thumbnailFile.absolutePath
         }.getOrNull()
     }
@@ -418,16 +408,6 @@ class VideoRecorder(
                 return
             }
             session.state = RecorderSession.State.Finalizing
-            val filePath = session.filePath
-            mainHandler.post {
-                runCatching {
-                    val currentBmp = previewView.bitmap
-                    if (currentBmp != null) {
-                        val imageBmp = currentBmp.asImageBitmap()
-                        storeCachedThumbnail(filePath, imageBmp)
-                    }
-                }
-            }
             val recording = session.recording
             recorderExecutor.execute {
                 runCatching { recording?.stop() }.onFailure {
