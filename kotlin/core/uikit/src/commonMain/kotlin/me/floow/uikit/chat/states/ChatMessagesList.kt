@@ -50,6 +50,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import me.floow.uikit.chat.components.ChatSendFlight
 import me.floow.uikit.chat.components.ChatSendTail
@@ -92,6 +95,7 @@ internal class ChatMessagesPositioningState(
 	val floatingDateLabel: String,
 	val isAtBottom: Boolean,
 	val hasListLayout: Boolean,
+	val isInitialPlacementPending: Boolean,
 	val suppressAutoFollowAfterRestore: Boolean,
 	val shouldShowLoadingMoreIndicator: Boolean,
 	val scrollToBottom: (animate: Boolean, engageFollowBottom: Boolean) -> Unit
@@ -108,6 +112,7 @@ internal fun rememberChatMessagesPositioningState(
 	timelineItems: List<ChatTimelineItem>,
 	isReverseLayout: Boolean,
 	suspendInitialPlacement: Boolean,
+	listBottomPadding: Dp,
 	rowBoundsByMessageKey: MutableMap<String, Rect>,
 	bubbleBoundsByMessageKey: MutableMap<String, Rect>,
 	onUserStartedScroll: () -> Unit,
@@ -165,6 +170,11 @@ internal fun rememberChatMessagesPositioningState(
         ActiveAnchorRestoreRequest(it.messageId, it.requestToken, 0)
     }
 
+	val anchorIndex = remember(activeAnchorRestoreRequest?.messageId, timelineItems) {
+		findTimelineMessageIndex(timelineItems, activeAnchorRestoreRequest?.messageId)
+	}
+	val restoreBeforeFirstDraw = remember(stableSessionKey) { activeAnchorRestoreRequest != null }
+
 	val highlightedItemIndex by remember(highlightRequest?.messageId, timelineItems) {
 		derivedStateOf {
 			findTimelineMessageIndex(
@@ -176,8 +186,8 @@ internal fun rememberChatMessagesPositioningState(
 
 	val lazyListState = rememberSaveable(stableSessionKey, saver = LazyListState.Saver) {
 		LazyListState(
-			firstVisibleItemIndex = initialViewport?.itemIndex ?: 0,
-			firstVisibleItemScrollOffset = initialViewport?.itemScrollOffsetPx ?: 0
+			firstVisibleItemIndex = anchorIndex ?: initialViewport?.itemIndex ?: 0,
+			firstVisibleItemScrollOffset = if (anchorIndex != null) 0 else initialViewport?.itemScrollOffsetPx ?: 0
 		)
 	}
 
@@ -306,9 +316,7 @@ internal fun rememberChatMessagesPositioningState(
 	suspend fun jumpToIndexInternal(
 		targetIndex: Int,
 		animate: Boolean,
-		scrollOffset: Int = 0,
 		centerInViewport: Boolean = false,
-		alignToViewportStart: Boolean = false
 	): Boolean {
 		var attempts = 0
 		while (lazyListState.layoutInfo.totalItemsCount <= targetIndex && attempts < 24) {
@@ -339,11 +347,6 @@ internal fun rememberChatMessagesPositioningState(
 		}
 
 		runProgrammaticScroll {
-			val initialJumpScrollOffset = if (alignToViewportStart && isReverseLayout) {
-				0
-			} else {
-				scrollOffset.coerceAtLeast(0)
-			}
 			if (centerInViewport) {
 				lazyListState.scrollToItem(index = targetIndex)
 				withFrameNanos { }
@@ -361,36 +364,12 @@ internal fun rememberChatMessagesPositioningState(
 				return@runProgrammaticScroll
 			}
 
-			val currentIndex = lazyListState.firstVisibleItemIndex
-			val distance = abs(currentIndex - targetIndex)
+			val distance = abs(lazyListState.firstVisibleItemIndex - targetIndex)
 			if (animate && distance <= TELEGRAM_DUAL_SCROLL_THRESHOLD) {
-				lazyListState.animateScrollToItem(
-					index = targetIndex,
-					scrollOffset = initialJumpScrollOffset
-				)
-			} else if (animate) {
-				lazyListState.scrollToItem(
-					index = targetIndex,
-					scrollOffset = initialJumpScrollOffset
-				)
-				triggerTimelineSlideIn()
+				lazyListState.animateScrollToItem(targetIndex)
 			} else {
-				lazyListState.scrollToItem(
-					index = targetIndex,
-					scrollOffset = initialJumpScrollOffset
-				)
-			}
-			if (alignToViewportStart) {
-				withFrameNanos { }
-				val targetItem = lazyListState.layoutInfo.visibleItemsInfo
-					.firstOrNull { it.index == targetIndex }
-				if (targetItem != null) {
-					val viewportStart = lazyListState.layoutInfo.viewportStartOffset
-					val startDelta = (targetItem.offset - viewportStart - scrollOffset).toFloat()
-					if (abs(startDelta) > 0.5f) {
-						lazyListState.scrollBy(startDelta)
-					}
-				}
+				lazyListState.scrollToItem(targetIndex)
+				if (animate) triggerTimelineSlideIn()
 			}
 		}
 		return true
@@ -467,6 +446,8 @@ internal fun rememberChatMessagesPositioningState(
 	}
 
     val isAnchorRestoreInProgress = activeAnchorRestoreRequest?.let { it != handledAnchor } == true
+	val isInitialPlacementPending = restoreBeforeFirstDraw && handledAnchor == null && isAnchorRestoreInProgress
+	val latestInitialPlacementPending by rememberUpdatedState(isInitialPlacementPending)
 
 	DisposableEffect(Unit) {
 		onDispose {
@@ -488,6 +469,7 @@ internal fun rememberChatMessagesPositioningState(
 		var lastOffset = lazyListState.firstVisibleItemScrollOffset
 		var lastEventAtMs = 0L
 		snapshotFlow {
+			if (latestInitialPlacementPending) return@snapshotFlow null
 			traceChatUiSection("chat.viewportCoordinator.snapshot") {
 				val messageIdByKeySnapshot = latestMessageIdByKey
 				val incomingIds = latestIncomingIds
@@ -554,6 +536,7 @@ internal fun rememberChatMessagesPositioningState(
 				)
 			}
 		}
+			.filterNotNull()
 			.distinctUntilChanged()
 			.collectLatest { snapshot ->
 				val index = snapshot.firstVisibleItemIndex
@@ -653,39 +636,47 @@ internal fun rememberChatMessagesPositioningState(
 		}
 	}
 
-    val anchorIndex = remember(activeAnchorRestoreRequest?.messageId, timelineItems) {
-        findTimelineMessageIndex(timelineItems, activeAnchorRestoreRequest?.messageId)
-    }
-    LaunchedEffect(activeAnchorRestoreRequest, anchorIndex, suspendInitialPlacement) {
-        val request = activeAnchorRestoreRequest ?: return@LaunchedEffect
-        if (suspendInitialPlacement || handledAnchor == request) return@LaunchedEffect
-        followBottom = false
-        suppressAutoFollowAfterRestore = true
-        // The feature loads the target window before asking Compose to place it.
-        val index = anchorIndex
-        if (index == null || !jumpToIndexInternal(
-                targetIndex = index, animate = false,
-                scrollOffset = request.initialOffsetPx, alignToViewportStart = true,
-            )
-        ) {
-            handledAnchor = request
-            onAnchorRestoreTimedOut(request.messageId)
-            return@LaunchedEffect
-        }
-        withFrameNanos { }
-        val layout = lazyListState.layoutInfo
-        val placed = layout.visibleItemsInfo.firstOrNull { it.index == index }
-        handledAnchor = request
-        if (placed != null) {
-            if (highlightRequest?.messageId == request.messageId) {
-                lastHandledHighlightRequestToken = highlightRequest.requestToken
-                lastHandledHighlightMessageId = request.messageId
-            }
-            onAnchorRestoreSettled(request.messageId, placed.offset - layout.viewportStartOffset)
-        } else {
-            onAnchorRestoreTimedOut(request.messageId)
-        }
-    }
+	val expectedBeforePadding = if (isReverseLayout) with(density) { listBottomPadding.roundToPx() } else 0
+	val anchorKey = anchorIndex?.let { timelineItems[it].key }
+	LaunchedEffect(activeAnchorRestoreRequest, anchorIndex, anchorKey, suspendInitialPlacement, expectedBeforePadding) {
+		val request = activeAnchorRestoreRequest ?: return@LaunchedEffect
+		if (suspendInitialPlacement || handledAnchor == request) return@LaunchedEffect
+		followBottom = false
+		suppressAutoFollowAfterRestore = true
+		val index = anchorIndex
+		val layoutReady = index != null && withTimeoutOrNull(400L) {
+			snapshotFlow {
+				val layout = lazyListState.layoutInfo
+				layout.totalItemsCount > index && layout.beforeContentPadding == expectedBeforePadding
+			}.first { it }
+		} == true
+
+		if (layoutReady && index != null) {
+			runProgrammaticScroll {
+				val layout = lazyListState.layoutInfo
+				val placed = layout.visibleItemsInfo.firstOrNull { it.key == anchorKey }
+				val delta = placed?.let { it.offset - layout.viewportStartOffset - request.initialOffsetPx }
+				if (delta != null) {
+					if (delta != 0) lazyListState.scrollBy(delta.toFloat())
+				} else {
+					// LazyList offsets grow into the item; saved offsets start at the viewport edge.
+					lazyListState.scrollToItem(index, -layout.viewportStartOffset - request.initialOffsetPx)
+				}
+			}
+		}
+		val layout = lazyListState.layoutInfo
+		val placed = layout.visibleItemsInfo.firstOrNull { it.key == anchorKey }.takeIf { layoutReady }
+		if (placed != null) {
+			if (highlightRequest?.messageId == request.messageId) {
+				lastHandledHighlightRequestToken = highlightRequest.requestToken
+				lastHandledHighlightMessageId = request.messageId
+			}
+			onAnchorRestoreSettled(request.messageId, placed.offset - layout.viewportStartOffset)
+		} else {
+			onAnchorRestoreTimedOut(request.messageId)
+		}
+		handledAnchor = request
+	}
 
 	LaunchedEffect(
 		highlightRequest?.messageId,
@@ -807,6 +798,7 @@ internal fun rememberChatMessagesPositioningState(
 		floatingDateLabel,
 		isAtBottom,
 		hasListLayout,
+		isInitialPlacementPending,
 		suppressAutoFollowAfterRestore,
 		shouldShowLoadingMoreIndicator
 	) {
@@ -821,6 +813,7 @@ internal fun rememberChatMessagesPositioningState(
 			floatingDateLabel = floatingDateLabel,
 			isAtBottom = isAtBottom,
 			hasListLayout = hasListLayout,
+			isInitialPlacementPending = isInitialPlacementPending,
 			suppressAutoFollowAfterRestore = suppressAutoFollowAfterRestore,
 			shouldShowLoadingMoreIndicator = shouldShowLoadingMoreIndicator,
 			scrollToBottom = ::scrollToBottom

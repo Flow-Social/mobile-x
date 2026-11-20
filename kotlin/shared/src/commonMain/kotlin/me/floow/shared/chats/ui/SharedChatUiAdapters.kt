@@ -96,11 +96,6 @@ internal fun DirectChatScreenState.toSharedChatUiState(
 				peerIsOnline = peerIsOnline,
 				peerLastSeenAtMillis = peerLastSeenAtMillis,
 				timelineSessionToken = conversationId,
-				initialViewport = directInitialViewport(
-					messages = datedMessages,
-					openAnchorMessageId = anchorRequestMessageId,
-					openAnchorOffsetPx = anchorRequestOffsetPx,
-				),
 				anchorRequest = anchorRequestMessageId?.let { messageId ->
 					ChatAnchorRequest(
 						messageId = messageId,
@@ -488,38 +483,6 @@ private fun repliesInitialViewport(
 			itemScrollOffsetPx = 0,
 		)
 	}
-}
-
-private fun directInitialViewport(
-	messages: List<DatedChatMessages>,
-	openAnchorMessageId: Long?,
-	openAnchorOffsetPx: Int,
-): ChatInitialViewport? {
-	return findNewestAtBottomMessageIndex(
-		messages = messages,
-		targetMessageId = openAnchorMessageId,
-	)?.let { itemIndex ->
-		ChatInitialViewport(
-			itemIndex = itemIndex,
-			itemScrollOffsetPx = openAnchorOffsetPx,
-		)
-	}
-}
-
-private fun findNewestAtBottomMessageIndex(
-	messages: List<DatedChatMessages>,
-	targetMessageId: Long?,
-): Int? {
-	val messageId = targetMessageId ?: return null
-	var flatIndex = 0
-	for (group in messages.asReversed()) {
-		for (message in group.messages.asReversed()) {
-			if (message.id == messageId) return flatIndex
-			flatIndex += 1
-		}
-		flatIndex += 1
-	}
-	return null
 }
 
 private fun findRepliesMessageIndex(

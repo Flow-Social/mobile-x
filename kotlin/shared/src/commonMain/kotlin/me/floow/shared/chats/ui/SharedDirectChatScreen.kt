@@ -448,7 +448,7 @@ internal fun SharedDirectChatScreen(
 		emojiPanel = {
 			emojiPanel(inputController)
 		},
-		content = { contentModifier, composerBottomInset ->
+		content = { contentModifier, composerBottomInset, composerReady ->
 			when (uiState) {
 				is ChatScreenUiState.Loading -> ChatMessagesSkeleton(
 					showIncomingAvatarSpace = config.interactionPolicy.showAuthorHeaderForInMessages,
@@ -497,6 +497,7 @@ internal fun SharedDirectChatScreen(
 						onScrollSettled = onScrollSettled,
 						onAnchorRestoreSettled = onAnchorRestoreSettled,
 						onAnchorRestoreTimedOut = onAnchorRestoreTimedOut,
+						suspendInitialPlacement = !composerReady && uiState.anchorRequest?.keepAnchored == true,
 						resolveContextMenuActions = { message ->
 							resolveContextMenuActions(message.id)
 						},

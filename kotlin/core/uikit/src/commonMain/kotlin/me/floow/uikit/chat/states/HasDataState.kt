@@ -18,6 +18,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
@@ -148,6 +149,7 @@ fun HasDataState(
 		timelineItems = timelineItems,
 		isReverseLayout = isReverseLayout,
 		suspendInitialPlacement = suspendInitialPlacement,
+		listBottomPadding = listBottomPadding,
 		rowBoundsByMessageKey = rowBoundsByMessageKey,
 		bubbleBoundsByMessageKey = bubbleBoundsByMessageKey,
 		onUserStartedScroll = onUserStartedScroll,
@@ -168,6 +170,9 @@ fun HasDataState(
 			Modifier
 				.fillMaxWidth()
 				.weight(1f)
+				.drawWithContent {
+					if (!positioningState.isInitialPlacementPending) drawContent()
+				}
 		) {
 			ChatMessagesList(
 				positioningState = positioningState,
@@ -176,7 +181,7 @@ fun HasDataState(
 				state = state,
 				config = config,
 				isReverseLayout = isReverseLayout,
-				messageListScrollEnabled = messageListScrollEnabled,
+				messageListScrollEnabled = messageListScrollEnabled && !positioningState.isInitialPlacementPending,
 				listBottomPadding = listBottomPadding,
 				rowBoundsByMessageKey = rowBoundsByMessageKey,
 				bubbleBoundsByMessageKey = bubbleBoundsByMessageKey,

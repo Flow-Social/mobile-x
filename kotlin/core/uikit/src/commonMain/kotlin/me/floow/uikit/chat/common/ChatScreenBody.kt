@@ -115,7 +115,7 @@ fun ChatScreenBody(
 	snackbarHost: @Composable (() -> Unit)? = null,
 	playbackBar: @Composable () -> Unit = {},
 	pinnedMessages: @Composable (() -> Unit)? = null,
-	content: @Composable (Modifier, Dp) -> Unit,
+	content: @Composable (modifier: Modifier, bottomInset: Dp, composerReady: Boolean) -> Unit,
 	screenOverlay: @Composable ((Modifier) -> Unit)? = null,
 	emojiPanel: @Composable BoxScope.() -> Unit = {},
 	contextMenuOverlay: @Composable (Rect?) -> Unit = {},
@@ -205,7 +205,7 @@ fun ChatScreenBody(
 					.background(chatBg)
 					.onGloballyPositioned { timelineBounds = it.boundsInRoot() },
 			) {
-				content(Modifier.fillMaxSize(), timelineBottomInset)
+				content(Modifier.fillMaxSize(), timelineBottomInset, !showComposer || composerHeightPx > 0)
 				if (!isSelectionMode) playbackBar()
 			}
 		}

@@ -310,7 +310,7 @@ fun SharedCommentsRoute(
 			{ replyField?.replyId?.let(component::jumpToComment) }
 		},
 		dividerColor = config.dividerColor,
-		content = { contentModifier, _ ->
+		content = { contentModifier, _, _ ->
 			when (state) {
 				is ChatScreenUiState.Loading -> Box(
 					modifier = contentModifier,
