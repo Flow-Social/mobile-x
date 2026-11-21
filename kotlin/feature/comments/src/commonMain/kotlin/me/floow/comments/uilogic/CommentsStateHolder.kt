@@ -993,7 +993,10 @@ class CommentsStateHolder(
 		pendingDelete = null
 		pendingDeleteOrder = null
 		scope.launch {
-			commentsRepository.deleteComment(comment.id)
+			when (commentsRepository.deleteComment(comment.id)) {
+				is UpdateDataResponse.Success -> emitCommentCountDelta(_state.value.postId, -1)
+				is UpdateDataResponse.Failure -> restorePendingDelete()
+			}
 		}
 	}
 
