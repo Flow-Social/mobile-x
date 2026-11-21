@@ -221,6 +221,7 @@ class MediaOutboxEngine(
     private val inFlightTasksMutex = Mutex()
     private val inFlightTaskIds = mutableSetOf<String>()
     private val runningJobs = MutableStateFlow<Map<String, Job>>(emptyMap())
+    private val cancelledTaskIds = MutableStateFlow<Set<String>>(emptySet())
     private val albumMutex = Mutex()
     private val expectedAlbumSizes = MutableStateFlow<Map<String, Int>>(emptyMap())
     fun registerAlbum(groupId: String, size: Int) {
@@ -319,6 +320,10 @@ class MediaOutboxEngine(
         remoteMediaUrl: String? = null,
         mediaObjectKey: String? = null,
     ) {
+        if (clientMessageId in cancelledTaskIds.value) {
+            scope.launch(dispatcher) { localStore.cancelOutgoing(conversationId, clientMessageId) }
+            return
+        }
         if (_tasks.value.containsKey(clientMessageId)) return
         val effectiveMime = resolveMimeType(filePath, mimeType)
         if (!groupId.isNullOrBlank() && expectedAlbumSizes.value[groupId] == null) {
@@ -347,9 +352,18 @@ class MediaOutboxEngine(
             progress = 0f,
         )
         while (true) {
+            if (clientMessageId in cancelledTaskIds.value) {
+                scope.launch(dispatcher) { localStore.cancelOutgoing(conversationId, clientMessageId) }
+                return
+            }
             val existing = _tasks.value
             if (existing.containsKey(clientMessageId)) return
             if (_tasks.compareAndSet(existing, existing + (clientMessageId to task))) break
+        }
+        if (clientMessageId in cancelledTaskIds.value) {
+            _tasks.update { map -> map[clientMessageId]?.let { map + (clientMessageId to it.copy(status = MediaOutboxStatus.Cancelled)) } ?: map }
+            scope.launch(dispatcher) { localStore.cancelOutgoing(conversationId, clientMessageId) }
+            return
         }
 
         scope.launch(dispatcher) {
@@ -723,6 +737,7 @@ class MediaOutboxEngine(
     }
 
     fun cancel(clientMessageId: String) {
+        cancelledTaskIds.update { it + clientMessageId }
         _tasks.update { map ->
             val t = map[clientMessageId] ?: return@update map
             map + (clientMessageId to t.copy(status = MediaOutboxStatus.Cancelled))
@@ -737,6 +752,7 @@ class MediaOutboxEngine(
     }
 
     fun retry(clientMessageId: String) {
+        if (clientMessageId in cancelledTaskIds.value) return
         val task = _tasks.value[clientMessageId]
         if (task != null) {
             _tasks.update { map ->

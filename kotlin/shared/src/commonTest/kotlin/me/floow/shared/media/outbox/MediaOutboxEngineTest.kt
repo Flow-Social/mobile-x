@@ -16,6 +16,19 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalCoroutinesApi::class)
 class MediaOutboxEngineTest {
 
+    @Test
+    fun cancelledBeforePreparationFinishesCannotBeEnqueued() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val scope = TestScope(dispatcher)
+        val api = FakeUploadsApi()
+        val engine = MediaOutboxEngine(FakeMediaOutboxStore(), api, scope = scope, dispatcher = dispatcher)
+        engine.cancel("prepared-late")
+        engine.enqueue("prepared-late", 42L, "/tmp/photo.jpg", "image/jpeg", sizeBytes = 1000L)
+        testScheduler.advanceUntilIdle()
+        assertEquals(0, api.uploadCallCount)
+        assertTrue(engine.tasks.value["prepared-late"]?.status != MediaOutboxStatus.Sent)
+    }
+
     private class FakeUploadsApi(
         var presignSuccess: Boolean = true,
         var uploadSuccess: Boolean = true,
