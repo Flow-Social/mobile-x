@@ -165,7 +165,7 @@ class MediaDownloadManager(
             }
             try {
                 if (priority == MediaDownloadPriority.VISIBLE) {
-                    downloadInternal(url, targetFile, priority, onComplete)
+                    downloadInternal(url, targetFile, mediaType, priority, onComplete)
                 } else {
                     if (activeForegroundDownloads.value > 0) {
                         activeForegroundDownloads.first { it == 0 }
@@ -174,7 +174,7 @@ class MediaDownloadManager(
                         if (activeForegroundDownloads.value > 0) {
                             activeForegroundDownloads.first { it == 0 }
                         }
-                        downloadInternal(url, targetFile, priority, onComplete)
+                        downloadInternal(url, targetFile, mediaType, priority, onComplete)
                     }
                 }
             } finally {
@@ -236,6 +236,7 @@ class MediaDownloadManager(
     private suspend fun downloadInternal(
         sourceUrl: String,
         targetFile: File,
+        mediaType: DownloadableMediaType,
         priority: MediaDownloadPriority,
         onComplete: ((File) -> Unit)?,
     ) {
@@ -271,7 +272,14 @@ class MediaDownloadManager(
             }
 
             val contentLength = connection.contentLengthLong.takeIf { it > 0L } ?: -1L
-			val maxBytes = 100L * 1024L * 1024L
+			val absoluteMaxBytes = 100L * 1024L * 1024L
+			val config = getAutoDownloadConfig()
+			val autoLimit = when (mediaType) {
+				DownloadableMediaType.PHOTO -> config.maxPhotoBytes
+				DownloadableMediaType.VOICE -> config.maxVoiceBytes
+				DownloadableMediaType.VIDEO_CIRCLE -> config.maxVideoBytes
+			}
+			val maxBytes = if (priority == MediaDownloadPriority.BACKGROUND) minOf(absoluteMaxBytes, autoLimit) else absoluteMaxBytes
 			if (contentLength > maxBytes) error("Download exceeds size limit")
             tempFile.parentFile?.mkdirs()
 
@@ -282,6 +290,7 @@ class MediaDownloadManager(
                     var totalRead = 0L
                     var lastProgressTime = 0L
                     var lastEmittedProgress = 0f
+                    var lastPolicyCheckTime = 0L
 
                     while (input.read(buffer).also { bytesRead = it } != -1) {
                         currentCoroutineContext().ensureActive()
@@ -295,6 +304,10 @@ class MediaDownloadManager(
                             (totalRead.toFloat() / contentLength.toFloat()).coerceIn(0f, 1f)
                         } else 0f
                         val now = System.currentTimeMillis()
+                        if (priority == MediaDownloadPriority.BACKGROUND && now - lastPolicyCheckTime >= 1_000L) {
+                            lastPolicyCheckTime = now
+                            if (!shouldAutoDownload(mediaType, totalRead)) error("Auto-download no longer permitted")
+                        }
                         if (now - lastProgressTime >= 80L || progress - lastEmittedProgress >= 0.05f) {
                             lastProgressTime = now
                             lastEmittedProgress = progress

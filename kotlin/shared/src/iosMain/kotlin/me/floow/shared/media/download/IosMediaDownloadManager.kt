@@ -203,7 +203,14 @@ class IosMediaDownloadManager(
                         val channel = response.bodyAsChannel()
                         val buffer = ByteArray(64 * 1024)
                         val expected = response.headers[HttpHeaders.ContentLength]?.toLongOrNull() ?: -1L
-                        val maxBytes = 100L * 1024L * 1024L
+                        val absoluteMaxBytes = 100L * 1024L * 1024L
+                        val config = CommonMediaAutoDownloadSettings.config.value
+                        val autoLimit = when (mediaType) {
+                            DownloadableMediaType.PHOTO -> config.maxPhotoBytes
+                            DownloadableMediaType.VOICE -> config.maxVoiceBytes
+                            DownloadableMediaType.VIDEO_CIRCLE -> config.maxVideoBytes
+                        }
+                        val maxBytes = if (priority == MediaDownloadPriority.BACKGROUND) minOf(absoluteMaxBytes, autoLimit) else absoluteMaxBytes
                         if (expected > maxBytes) error("Download exceeds size limit")
                         var total = 0L
                         while (!channel.isClosedForRead) {
@@ -211,6 +218,17 @@ class IosMediaDownloadManager(
                             if (read <= 0) break
                             total += read
                             if (total > maxBytes) error("Download exceeds size limit")
+                            if (priority == MediaDownloadPriority.BACKGROUND) {
+                                val current = CommonMediaAutoDownloadSettings.config.value
+                                val limit = when (mediaType) {
+                                    DownloadableMediaType.PHOTO -> current.maxPhotoBytes
+                                    DownloadableMediaType.VOICE -> current.maxVoiceBytes
+                                    DownloadableMediaType.VIDEO_CIRCLE -> current.maxVideoBytes
+                                }
+                                if (current.preset == AutoDownloadPreset.DISABLED || total > limit || !networkAllowsAutoDownload(current)) {
+                                    error("Auto-download no longer permitted")
+                                }
+                            }
                             autoreleasepool {
                                 val chunkData = buffer.usePinned { pinned ->
                                     NSData.create(bytes = pinned.addressOf(0), length = read.toULong())
@@ -272,13 +290,7 @@ class IosMediaDownloadManager(
         if (sizeBytes > limit) return
         // NWPath does not expose roaming status. Require roaming permission for
         // cellular downloads until that status is available from the platform.
-        val currentNetwork = networkKind.value
-        val allowedNetwork = when (currentNetwork) {
-            1 -> config.wifiEnabled
-            2 -> config.cellularEnabled && config.roamingEnabled
-            else -> false
-        }
-        if (!allowedNetwork) {
+        if (!networkAllowsAutoDownload(config)) {
             withJobsLock {
                 if (pendingAutoDownloads.size < 100 || pendingAutoDownloads.containsKey(url)) {
                     pendingAutoDownloads[url] = mediaType to sizeBytes
@@ -288,6 +300,12 @@ class IosMediaDownloadManager(
         }
         withJobsLock { pendingAutoDownloads.remove(url) }
         enqueue(url, mediaType, MediaDownloadPriority.BACKGROUND)
+    }
+
+    private fun networkAllowsAutoDownload(config: me.floow.domain.settings.AutoDownloadConfig): Boolean = when (networkKind.value) {
+        1 -> config.wifiEnabled
+        2 -> config.cellularEnabled && config.roamingEnabled
+        else -> false
     }
 
     override fun cancel(url: String) {
