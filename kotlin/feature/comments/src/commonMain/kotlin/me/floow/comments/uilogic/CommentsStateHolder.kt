@@ -176,7 +176,13 @@ class CommentsStateHolder(
 			.map { (dayStartMillis, list) ->
 				DatedChatMessages(dayStartMillis = dayStartMillis, messages = list)
 			}
-			.sortedBy { it.dayStartMillis }
+			.sortedWith(
+				compareBy<DatedChatMessages> {
+					// The post preview is the root of this screen and must stay
+					// before comments even when its creation date differs.
+					if (it.messages.any { message -> message is PostPreviewMessage }) 0 else 1
+				}.thenBy { it.dayStartMillis }
+			)
 
 		cachedGroupedSelfUserId = selfUserId
 		cachedGroupedLocallyOwnedCommentIds = locallyOwnedCommentIds
