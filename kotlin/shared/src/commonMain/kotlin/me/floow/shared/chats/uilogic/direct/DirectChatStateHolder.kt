@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import me.floow.domain.paging.TimelinePagingPolicy
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import me.floow.domain.utils.Logger
@@ -1052,7 +1053,7 @@ class DirectChatStateHolder(
 
 	fun loadMore() {
 		val current = _state.value as? DirectChatScreenState.HasData ?: return
-		if (current.isLoadingMore || !current.canLoadMore) return
+		if (!TimelinePagingPolicy.canRequest(current.isLoadingMore, current.canLoadMore)) return
 
         val generation = scrollAnchorController.windowGeneration
         val cursor = current.nextBeforeMessageId ?: current.messages.firstOrNull { it.id > 0L }?.id

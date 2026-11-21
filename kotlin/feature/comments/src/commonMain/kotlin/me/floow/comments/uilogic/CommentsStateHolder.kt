@@ -23,6 +23,7 @@ import me.floow.domain.data.UpdateDataResponse
 import me.floow.domain.data.repos.CommentsReadCursorStore
 import me.floow.domain.data.repos.CommentsRepository
 import me.floow.domain.models.Comment
+import me.floow.domain.paging.TimelinePagingPolicy
 import me.floow.domain.models.CommentRealtimeEvent
 import me.floow.domain.models.PostImageVariant
 import me.floow.domain.realtime.CommentTimelineMutation
@@ -470,7 +471,7 @@ class CommentsStateHolder(
 	override fun loadMore() {
 		val current = _state.value
 		if (current.postId.isBlank()) return
-		if (current.isLoadingMore || current.nextCursor.isNullOrBlank()) return
+		if (!TimelinePagingPolicy.canRequest(current.isLoadingMore, !current.nextCursor.isNullOrBlank())) return
 
 		_state.update { it.copy(isLoadingMore = true) }
 		scope.launch {
@@ -508,7 +509,7 @@ class CommentsStateHolder(
 							commentIdByMessageId = commentIdByMessageId,
 							messageIdByCommentId = messageIdByCommentId,
 								unreadCount = maxOf(state.unreadCount, result.data.unreadCount.coerceAtLeast(0)),
-							nextCursor = result.data.nextCursor?.takeUnless { it == current.nextCursor },
+								nextCursor = TimelinePagingPolicy.advanceCursor(current.nextCursor, result.data.nextCursor),
 							isLoadingMore = false,
 							lastSuccessfulLoadAt = currentTimeMillis()
 						)

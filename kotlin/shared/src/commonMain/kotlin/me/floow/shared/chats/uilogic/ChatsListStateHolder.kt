@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import me.floow.domain.paging.TimelinePagingPolicy
 
 class ChatsListStateHolder(
 	private val repository: ChatsListRepository,
@@ -112,9 +113,8 @@ class ChatsListStateHolder(
 	}
 
 	fun loadMore() {
-		if (isLoadingMore) return
 		val current = _state.value as? ChatsScreenState.HasData ?: return
-		if (!current.hasMore || current.isLoadingMore) return
+		if (!TimelinePagingPolicy.canRequest(isLoadingMore || current.isLoadingMore, current.hasMore)) return
 		isLoadingMore = true
 		scope.launch {
 			try {
