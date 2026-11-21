@@ -423,6 +423,7 @@ class DirectChatsLocalStoreImpl(
 				updatedAt = updatedAt,
 				localFilePath = localFilePath,
 				mediaUrl = existingCommand?.mediaUrl ?: message.media?.url?.takeIf { it.isNotBlank() },
+				mediaObjectKey = existingCommand?.mediaObjectKey,
 				mediaThumbnailUrl = existingCommand?.mediaThumbnailUrl ?: message.media?.thumbnailUrl?.takeIf { it.isNotBlank() },
 				mediaMimeType = mediaMimeType,
 				mediaSizeBytes = mediaSizeBytes,
@@ -464,6 +465,9 @@ class DirectChatsLocalStoreImpl(
 			list.map { it.toDomain() }
 		}
 	}
+
+	override suspend fun recordUploadedMedia(clientMessageId: String, mediaUrl: String, objectKey: String, sizeBytes: Long): Boolean =
+		dao.recordUploadedMedia(clientMessageId, mediaUrl, objectKey, sizeBytes, now()) > 0
 
 	override suspend fun updateOutboxMediaStage(
 		clientMessageId: String,
@@ -1299,6 +1303,7 @@ class DirectChatsLocalStoreImpl(
 			updatedAt = updatedAt,
 			localFilePath = localFilePath,
 			mediaUrl = mediaUrl,
+			mediaObjectKey = mediaObjectKey,
 			mediaThumbnailUrl = mediaThumbnailUrl,
 			mediaMimeType = mediaMimeType,
 			mediaSizeBytes = mediaSizeBytes,

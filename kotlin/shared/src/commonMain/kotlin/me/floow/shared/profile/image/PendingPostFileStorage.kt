@@ -12,6 +12,9 @@ interface PendingPostFileStorage {
     suspend fun deleteCommandFiles(commandId: String)
 }
 
+internal fun chatOutboxDirectory(clientMessageId: String): String =
+    "chat_" + clientMessageId.map { if (it.isLetterOrDigit() || it == '-' || it == '_') it else '_' }.joinToString("")
+
 class InMemoryPendingPostFileStorage : PendingPostFileStorage {
     private val files = mutableMapOf<String, ByteArray>()
     private val commandDirs = mutableMapOf<String, MutableList<String>>()

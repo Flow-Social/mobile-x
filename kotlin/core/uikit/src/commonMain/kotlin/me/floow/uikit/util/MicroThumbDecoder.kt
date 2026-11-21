@@ -18,7 +18,8 @@ expect fun decodeAndBlurMicroThumb(bytes: ByteArray, blurRadius: Int = 6): Image
 object MicroThumbDecoder {
     private const val PREFIX = "data:image/"
     private const val BASE64_MARKER = ";base64,"
-    private const val MAX_DATA_URI_LENGTH = 2048
+    // Matches the server's 16 KiB encoded payload limit, plus the URI prefix.
+    private const val MAX_DATA_URI_LENGTH = 16 * 1024 + 32
     private const val LRU_CAPACITY = 250
 
     private val lock = MicroThumbLock()

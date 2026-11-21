@@ -78,6 +78,7 @@ data class MediaOutboxTask(
 )
 
 interface MediaOutboxStore {
+    suspend fun recordUploadedMedia(clientMessageId: String, mediaUrl: String, objectKey: String, sizeBytes: Long): Boolean = true
     suspend fun updateOutboxMediaStage(
         clientMessageId: String,
         uploadStage: DirectChatUploadStage,
@@ -108,6 +109,8 @@ interface MediaOutboxStore {
 }
 
 fun DirectChatsLocalStore.asMediaOutboxStore(): MediaOutboxStore = object : MediaOutboxStore {
+    override suspend fun recordUploadedMedia(clientMessageId: String, mediaUrl: String, objectKey: String, sizeBytes: Long): Boolean =
+        this@asMediaOutboxStore.recordUploadedMedia(clientMessageId, mediaUrl, objectKey, sizeBytes)
     override suspend fun updateOutboxMediaStage(
         clientMessageId: String,
         uploadStage: DirectChatUploadStage,
@@ -148,7 +151,15 @@ fun DirectChatsLocalStore.asMediaOutboxStore(): MediaOutboxStore = object : Medi
         serverMessage: me.floow.domain.models.DirectChatMessage,
         now: Long,
     ): me.floow.domain.models.DirectChatMessage? {
-        return this@asMediaOutboxStore.markOutgoingSent(clientMessageId, serverMessage, now)
+        val sent = this@asMediaOutboxStore.markOutgoingSent(clientMessageId, serverMessage, now)
+        if (sent != null) {
+            runCatching {
+                me.floow.shared.profile.image.createPendingPostFileStorage().deleteCommandFiles(
+                    me.floow.shared.profile.image.chatOutboxDirectory(clientMessageId)
+                )
+            }
+        }
+        return sent
     }
 
     override suspend fun getActiveMediaCommands(): List<me.floow.domain.models.DirectChatOutboxCommand> {
@@ -251,6 +262,8 @@ class MediaOutboxEngine(
                         position = cmd.mediaPosition,
                         replyToMessageId = cmd.replyToMessageId,
                         thumbnailUrl = cmd.mediaThumbnailUrl,
+                        remoteMediaUrl = cmd.mediaUrl?.takeIf { !cmd.mediaObjectKey.isNullOrBlank() },
+                        mediaObjectKey = cmd.mediaObjectKey,
                     )
                 }
             }
@@ -280,6 +293,8 @@ class MediaOutboxEngine(
                     position = cmd.mediaPosition,
                     replyToMessageId = cmd.replyToMessageId,
                     thumbnailUrl = cmd.mediaThumbnailUrl,
+                    remoteMediaUrl = cmd.mediaUrl?.takeIf { !cmd.mediaObjectKey.isNullOrBlank() },
+                    mediaObjectKey = cmd.mediaObjectKey,
                 )
             }
         }
@@ -301,7 +316,10 @@ class MediaOutboxEngine(
         replyToMessageId: Long? = null,
         thumbnailUrl: String? = null,
         mediaKind: String? = null,
+        remoteMediaUrl: String? = null,
+        mediaObjectKey: String? = null,
     ) {
+        if (_tasks.value.containsKey(clientMessageId)) return
         val effectiveMime = resolveMimeType(filePath, mimeType)
         if (!groupId.isNullOrBlank() && expectedAlbumSizes.value[groupId] == null) {
             val encodedSize = groupId.substringAfterLast("_n", "").toIntOrNull()
@@ -323,10 +341,16 @@ class MediaOutboxEngine(
             replyToMessageId = replyToMessageId,
             thumbnailUrl = thumbnailUrl,
             mediaKind = mediaKind,
+            remoteMediaUrl = remoteMediaUrl,
+            mediaObjectKey = mediaObjectKey,
             status = MediaOutboxStatus.Queued,
             progress = 0f,
         )
-        _tasks.update { it + (clientMessageId to task) }
+        while (true) {
+            val existing = _tasks.value
+            if (existing.containsKey(clientMessageId)) return
+            if (_tasks.compareAndSet(existing, existing + (clientMessageId to task))) break
+        }
 
         scope.launch(dispatcher) {
             processTask(clientMessageId)
@@ -450,11 +474,23 @@ class MediaOutboxEngine(
             ))
         }
 
-        localStore.updateOutboxMediaStage(
-            clientMessageId = clientMessageId,
-            uploadStage = DirectChatUploadStage.UPLOADING,
-            mediaUrl = presign.fileUrl,
-        )
+        var saved = false
+        repeat(50) {
+            if (!saved) {
+                saved = try {
+                    localStore.recordUploadedMedia(clientMessageId, presign.fileUrl, presign.objectKey, resolvedSizeBytes)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    false
+                }
+                if (!saved) delay(100)
+            }
+        }
+        if (!saved) {
+            handleFailure(clientMessageId, currentTask, "Could not persist uploaded media")
+            return false
+        }
 
         val api = chatsApi
         if (api == null || currentTask.conversationId <= 0L) {

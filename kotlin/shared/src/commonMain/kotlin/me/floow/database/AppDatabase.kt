@@ -40,7 +40,7 @@ import me.floow.database.dbo.RepliesInboxNotificationEntity
         DirectChatProgressEntity::class,
         PendingPostMutationEntity::class
     ],
-    version = 37,
+    version = 38,
     exportSchema = true
 )
 @ConstructedBy(AppDatabaseConstructor::class)

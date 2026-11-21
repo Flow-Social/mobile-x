@@ -315,6 +315,14 @@ interface DirectChatsDao {
 	)
 	fun observeActiveMediaCommands(): Flow<List<DirectChatOutboxCommandEntity>>
 
+	@Query("""
+		UPDATE direct_chat_outbox_commands
+		SET upload_stage = 'UPLOADED', media_url = :mediaUrl,
+		    media_object_key = :objectKey, media_size_bytes = :sizeBytes, updated_at = :now
+		WHERE client_message_id = :clientMessageId AND state != 'CANCELLED'
+	""")
+	suspend fun recordUploadedMedia(clientMessageId: String, mediaUrl: String, objectKey: String, sizeBytes: Long, now: Long): Int
+
 	@Query(
 		"""
 		UPDATE direct_chat_outbox_commands

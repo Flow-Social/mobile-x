@@ -68,6 +68,7 @@ data class DirectChatOutboxCommand(
 	val updatedAt: Long,
 	val localFilePath: String? = null,
 	val mediaUrl: String? = null,
+	val mediaObjectKey: String? = null,
 	val mediaThumbnailUrl: String? = null,
 	val mediaMimeType: String? = null,
 	val mediaSizeBytes: Long = 0L,

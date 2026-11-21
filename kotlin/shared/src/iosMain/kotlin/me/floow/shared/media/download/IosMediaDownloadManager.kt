@@ -12,11 +12,15 @@ import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.autoreleasepool
 import kotlinx.cinterop.usePinned
+import kotlinx.cinterop.reinterpret
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -25,6 +29,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import me.floow.domain.media.DownloadableMediaType
 import me.floow.domain.media.MediaDownloadController
 import me.floow.domain.media.MediaDownloadPriority
@@ -40,6 +46,12 @@ import platform.Foundation.closeFile
 import platform.Foundation.create
 import platform.Foundation.fileHandleForWritingAtPath
 import platform.Foundation.writeData
+import platform.Foundation.NSFileSize
+import platform.Foundation.NSFileModificationDate
+import platform.Foundation.NSDate
+import platform.Foundation.NSNumber
+import platform.Foundation.NSLock
+import platform.Foundation.timeIntervalSince1970
 import me.floow.shared.profile.ui.settings.CommonMediaAutoDownloadSettings
 import me.floow.domain.settings.AutoDownloadPreset
 import platform.Network.nw_path_monitor_create
@@ -52,6 +64,7 @@ import platform.Network.nw_path_uses_interface_type
 import platform.Network.nw_interface_type_wifi
 import platform.Network.nw_interface_type_cellular
 import platform.darwin.dispatch_get_main_queue
+import platform.CoreCrypto.CC_SHA256
 
 @OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
 class IosMediaDownloadManager(
@@ -64,12 +77,15 @@ class IosMediaDownloadManager(
     override val states: StateFlow<Map<String, MediaDownloadState>> = _states.asStateFlow()
 
     private val activeJobs = mutableMapOf<String, Job>()
+    private val jobsLock = NSLock()
     private val downloadLimit = Semaphore(3)
+    private val cacheTrimMutex = Mutex()
+    private val fileCacheLimitBytes = 256L * 1024L * 1024L
     private val fileManager = NSFileManager.defaultManager
-    private var networkKind = 0 // Unknown is deliberately treated as disallowed.
+    private val networkKind = MutableStateFlow(0) // Unknown is deliberately treated as disallowed.
     private val networkMonitor = nw_path_monitor_create().also { monitor ->
         nw_path_monitor_set_update_handler(monitor) { path ->
-            networkKind = when {
+            networkKind.value = when {
                 nw_path_get_status(path) != nw_path_status_satisfied -> 0
                 nw_path_uses_interface_type(path, nw_interface_type_wifi) -> 1
                 nw_path_uses_interface_type(path, nw_interface_type_cellular) -> 2
@@ -95,7 +111,7 @@ class IosMediaDownloadManager(
         val current = _states.value[url]
         if (current != null) {
             if (current is MediaDownloadState.Completed) {
-                if (!fileManager.fileExistsAtPath(current.localPath)) {
+                if (!isUsableFile(current.localPath)) {
                     _states.update { it - url }
                     return MediaDownloadState.Idle
                 }
@@ -105,7 +121,8 @@ class IosMediaDownloadManager(
 
         for (type in DownloadableMediaType.values()) {
             val targetPath = getTargetFilePath(url, type)
-            if (fileManager.fileExistsAtPath(targetPath)) {
+            if (isUsableFile(targetPath)) {
+                fileManager.setAttributes(mapOf(NSFileModificationDate to NSDate()), ofItemAtPath = targetPath, error = null)
                 val completed = MediaDownloadState.Completed(targetPath)
                 _states.update { it + (url to completed) }
                 return completed
@@ -116,12 +133,13 @@ class IosMediaDownloadManager(
 
     override fun isDownloaded(url: String, mediaType: DownloadableMediaType): Boolean {
         val path = getTargetFilePath(url, mediaType)
-        return fileManager.fileExistsAtPath(path)
+        return isUsableFile(path)
     }
 
     override fun getLocalPathIfDownloaded(url: String, mediaType: DownloadableMediaType): String? {
         val path = getTargetFilePath(url, mediaType)
-        if (fileManager.fileExistsAtPath(path)) {
+        if (isUsableFile(path)) {
+            fileManager.setAttributes(mapOf(NSFileModificationDate to NSDate()), ofItemAtPath = path, error = null)
             if (_states.value[url] !is MediaDownloadState.Completed) {
                 _states.update { it + (url to MediaDownloadState.Completed(path)) }
             }
@@ -133,34 +151,33 @@ class IosMediaDownloadManager(
     override fun registerLocalFile(url: String, localPath: String, mediaType: DownloadableMediaType) {
         if (url.isBlank() || localPath.isBlank()) return
         val cleanPath = if (localPath.startsWith("file://")) localPath.removePrefix("file://") else localPath
-        if (!fileManager.fileExistsAtPath(cleanPath)) return
+        if (!isUsableFile(cleanPath)) return
 
-        activeJobs.remove(url)?.cancel()
+        withJobsLock { activeJobs.remove(url) }?.cancel()
 
         val targetPath = getTargetFilePath(url, mediaType)
         if (cleanPath != targetPath) {
             fileManager.removeItemAtPath(targetPath, error = null)
             fileManager.copyItemAtPath(cleanPath, toPath = targetPath, error = null)
         }
-        val finalPath = if (fileManager.fileExistsAtPath(targetPath)) targetPath else cleanPath
+        val finalPath = if (isUsableFile(targetPath)) targetPath else cleanPath
         _states.update { it + (url to MediaDownloadState.Completed(finalPath)) }
+        scope.launch(Dispatchers.IO) { trimFileCache(targetPath) }
     }
 
     override fun enqueue(url: String, mediaType: DownloadableMediaType, priority: MediaDownloadPriority) {
         if (url.isBlank() || url.startsWith("file://")) return
 
         val targetPath = getTargetFilePath(url, mediaType)
-        if (fileManager.fileExistsAtPath(targetPath)) {
+        if (isUsableFile(targetPath)) {
+            fileManager.setAttributes(mapOf(NSFileModificationDate to NSDate()), ofItemAtPath = targetPath, error = null)
             _states.update { it + (url to MediaDownloadState.Completed(targetPath)) }
             return
         }
 
-        if (activeJobs.containsKey(url)) return
-
-        _states.update { it + (url to MediaDownloadState.Downloading(0f, 0L, 0L)) }
-
-        val job = scope.launch(Dispatchers.IO) { downloadLimit.withPermit {
-            val tempPath = "$targetPath.tmp"
+        val job = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
+          try { downloadLimit.withPermit {
+            val tempPath = "$targetPath.${kotlin.random.Random.nextLong().toULong()}.tmp"
             try {
                 val effectiveUrl = when {
                     url.startsWith("//") -> "https:$url"
@@ -204,11 +221,14 @@ class IosMediaDownloadManager(
                     handle.closeFile()
                 }
 
+                currentCoroutineContext().ensureActive()
                 fileManager.removeItemAtPath(targetPath, error = null)
                 val moved = fileManager.moveItemAtPath(tempPath, toPath = targetPath, error = null)
                 if (!moved || !fileManager.fileExistsAtPath(targetPath)) {
                     error("Failed to move temporary file from $tempPath to $targetPath")
                 }
+
+                trimFileCache(targetPath)
 
                 _states.update { it + (url to MediaDownloadState.Completed(targetPath)) }
             } catch (e: CancellationException) {
@@ -216,16 +236,24 @@ class IosMediaDownloadManager(
                 throw e
             } catch (e: Exception) {
                 fileManager.removeItemAtPath(tempPath, error = null)
+                currentCoroutineContext().ensureActive()
                 if (priority == MediaDownloadPriority.BACKGROUND) {
                     _states.update { it - url }
                 } else {
                     _states.update { it + (url to MediaDownloadState.Failed(e.message ?: "Download failed")) }
                 }
-            } finally {
-                activeJobs.remove(url)
             }
-        } }
-        activeJobs[url] = job
+          } } finally {
+              val thisJob = currentCoroutineContext()[Job]
+              withJobsLock { if (activeJobs[url] === thisJob) activeJobs.remove(url) }
+          }
+        }
+        val inserted = withJobsLock {
+            if (activeJobs.containsKey(url)) false else { activeJobs[url] = job; true }
+        }
+        if (!inserted) { job.cancel(); return }
+        _states.update { it + (url to MediaDownloadState.Downloading(0f, 0L, 0L)) }
+        job.start()
     }
 
     override fun enqueueAutoDownload(url: String, mediaType: DownloadableMediaType, sizeBytes: Long) {
@@ -239,21 +267,53 @@ class IosMediaDownloadManager(
         if (sizeBytes > limit) return
         // NWPath does not expose roaming status. Require roaming permission for
         // cellular downloads until that status is available from the platform.
-        if (networkKind == 1 && !config.wifiEnabled) return
-        if (networkKind == 2 && (!config.cellularEnabled || !config.roamingEnabled)) return
-        if (networkKind == 0) return
+        val currentNetwork = networkKind.value
+        if (currentNetwork == 1 && !config.wifiEnabled) return
+        if (currentNetwork == 2 && (!config.cellularEnabled || !config.roamingEnabled)) return
+        if (currentNetwork == 0) return
         enqueue(url, mediaType, MediaDownloadPriority.BACKGROUND)
     }
 
     override fun cancel(url: String) {
-        activeJobs.remove(url)?.cancel()
+        withJobsLock { activeJobs.remove(url) }?.cancel()
         _states.update { it - url }
     }
 
     override fun resetAll() {
-        activeJobs.values.forEach { it.cancel() }
-        activeJobs.clear()
+        val jobs = withJobsLock { activeJobs.values.toList().also { activeJobs.clear() } }
+        jobs.forEach { it.cancel() }
         _states.value = emptyMap()
+    }
+
+    private fun <T> withJobsLock(block: () -> T): T {
+        jobsLock.lock()
+        return try { block() } finally { jobsLock.unlock() }
+    }
+
+    private suspend fun trimFileCache(keepPath: String) = cacheTrimMutex.withLock {
+        val names = fileManager.contentsOfDirectoryAtPath(cacheBaseDir, error = null) ?: return@withLock
+        val files = names.filterIsInstance<String>()
+            .filter { it.startsWith("media_") && !it.endsWith(".tmp") }
+            .mapNotNull { name ->
+                val path = cacheBaseDir + name
+                val attributes = fileManager.attributesOfItemAtPath(path, error = null) ?: return@mapNotNull null
+                val size = (attributes[NSFileSize] as? NSNumber)?.longLongValue
+                    ?: (attributes[NSFileSize] as? Number)?.toLong() ?: return@mapNotNull null
+                val date = (attributes[NSFileModificationDate] as? NSDate)?.timeIntervalSince1970 ?: 0.0
+                Triple(path, size, date)
+            }
+        var total = files.sumOf { it.second }
+        for ((path, size) in files.sortedBy { it.third }) {
+            if (total <= fileCacheLimitBytes) break
+            if (path != keepPath && fileManager.removeItemAtPath(path, error = null)) total -= size
+        }
+    }
+
+    private fun isUsableFile(path: String): Boolean {
+        val attrs = fileManager.attributesOfItemAtPath(path, error = null) ?: return false
+        val size = (attrs[NSFileSize] as? NSNumber)?.longLongValue
+            ?: (attrs[NSFileSize] as? Number)?.toLong() ?: 0L
+        return size > 0L
     }
 
     private fun getTargetFilePath(url: String, mediaType: DownloadableMediaType): String {
@@ -262,7 +322,22 @@ class IosMediaDownloadManager(
             DownloadableMediaType.VOICE -> ".ogg"
             DownloadableMediaType.VIDEO_CIRCLE -> ".mp4"
         }
-        val safeHash = (url.hashCode().toLong() and 0xFFFFFFFFL).toString(16)
+        val bytes = url.encodeToByteArray()
+        val hash = ByteArray(32)
+        val input = if (bytes.isEmpty()) byteArrayOf(0) else bytes
+        input.usePinned { source ->
+            hash.usePinned { target ->
+                CC_SHA256(source.addressOf(0), bytes.size.toUInt(), target.addressOf(0).reinterpret())
+            }
+        }
+        val hex = "0123456789abcdef"
+        val safeHash = buildString(64) {
+            hash.forEach { value ->
+                val byte = value.toInt() and 0xff
+                append(hex[byte ushr 4])
+                append(hex[byte and 15])
+            }
+        }
         return "${cacheBaseDir}media_${safeHash}$ext"
     }
 }

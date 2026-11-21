@@ -28,8 +28,8 @@ class MicroThumbDecoderTest {
     }
 
     @Test
-    fun testRejectsBloatedStringsOver2048Chars() {
-        val bloatedString = "data:image/jpeg;base64," + "A".repeat(2049)
+    fun testRejectsBloatedStringsOverServerLimit() {
+        val bloatedString = "data:image/jpeg;base64," + "A".repeat(16 * 1024 + 33)
         assertNull(MicroThumbDecoder.decode(bloatedString))
     }
 
@@ -61,6 +61,8 @@ class MicroThumbDecoderTest {
         assertEquals(fakeBitmap, retrieved)
         assertEquals(8, retrieved!!.width)
         assertEquals(8, retrieved.height)
+        // The same encoded data with another blur radius must not reuse this bitmap.
+        assertNull(MicroThumbDecoder.decode(dataUri, MicroThumbMediaType.AVATAR, blurRadius = 2))
     }
 
     @Test

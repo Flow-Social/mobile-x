@@ -50,6 +50,8 @@ class AndroidChatThreadRepository(
 ) : ChatThreadRepository {
     override val networkOnline get() = networkMonitor.isOnline
 
+    private val outboxFiles by lazy { me.floow.shared.profile.image.createPendingPostFileStorage() }
+
     private val progress = DirectChatProgress(progressDao, chatsRepository, authenticationManager, networkMonitor, backgroundScope)
 
     override suspend fun loadCachedInitial(request: DirectChatInitialRequest): Result<ChatThreadSnapshot?> = runCatching {
@@ -268,6 +270,12 @@ class AndroidChatThreadRepository(
 		header: ChatThreadHeaderModel,
 		message: ChatMessageItemModel,
 	): Result<Unit> = runCatching {
+		val outgoingContent = when (val content = message.content) {
+			is ChatMessageContent.Image -> content.copy(localPath = stageOutboxFile(message.clientMessageId, content.localPath))
+			is ChatMessageContent.Voice -> content.copy(localPath = stageOutboxFile(message.clientMessageId, content.localPath))
+			is ChatMessageContent.VideoCircle -> content.copy(localPath = stageOutboxFile(message.clientMessageId, content.localPath))
+			else -> content
+		}
 		chatsRepository.storeOutgoingOptimisticMessage(
 			buildOutgoingLocalMessage(
 				conversationId = conversationId,
@@ -276,7 +284,7 @@ class AndroidChatThreadRepository(
 				clientMessageId = message.clientMessageId,
 				replyToMessageId = message.replyToMessageId,
 				replyToMessageText = message.replyToMessageText,
-				content = message.content,
+				content = outgoingContent,
 				createdAtMillis = message.createdAtMillis,
 				optimisticId = message.id,
 			)
@@ -284,6 +292,19 @@ class AndroidChatThreadRepository(
 		sessionCache.updateThreadMessages(conversationId, transform = { cachedMessages ->
 			upsertCachedMessage(cachedMessages, message)
 		})
+	}
+
+	private suspend fun stageOutboxFile(clientMessageId: String?, path: String?): String? {
+		if (path.isNullOrBlank()) return path
+		val id = clientMessageId?.takeIf { it.isNotBlank() } ?: error("Missing media message identifier")
+		val directory = me.floow.shared.profile.image.chatOutboxDirectory(id)
+		val cleanPath = path.removePrefix("file://")
+		if (cleanPath.contains("/$directory/")) return cleanPath
+		val extension = cleanPath.substringBefore('?').substringAfterLast('.', "bin").lowercase()
+			.takeIf { it.length in 1..8 && it.all(Char::isLetterOrDigit) } ?: "bin"
+		val staged = outboxFiles.copyFile(directory, "attachment_${kotlin.random.Random.nextLong().toULong()}.$extension", cleanPath)
+		check(outboxFiles.getFileSize(staged) > 0L) { "Could not copy media into the outbox" }
+		return staged
 	}
 
 	override suspend fun deleteLocalMessageByClientMessageId(
@@ -819,7 +840,7 @@ private fun buildOutgoingLocalMessage(
 		is ChatMessageContent.Voice -> DirectChatMessageMedia(
 			url = content.remoteUrl.orEmpty(),
 			objectKey = "",
-			mimeType = "audio/ogg",
+			mimeType = if (content.localPath?.endsWith(".m4a", ignoreCase = true) == true) "audio/mp4" else "audio/ogg",
 			sizeBytes = 0L,
 			durationMs = content.durationMs,
 			localPath = content.localPath,
@@ -836,6 +857,7 @@ private fun buildOutgoingLocalMessage(
 			height = content.height.takeIf { it > 0 },
 			groupId = content.groupId,
 			position = content.position,
+			thumbnailUrl = content.thumbnailUrl,
 		)
 		is ChatMessageContent.PostPreview,
 		ChatMessageContent.Text -> null

@@ -86,6 +86,8 @@ interface DirectChatsLocalStore {
 
 	fun observeActiveMediaCommands(): Flow<List<DirectChatOutboxCommand>>
 
+	suspend fun recordUploadedMedia(clientMessageId: String, mediaUrl: String, objectKey: String, sizeBytes: Long): Boolean = false
+
 	suspend fun updateOutboxMediaStage(
 		clientMessageId: String,
 		uploadStage: me.floow.domain.models.DirectChatUploadStage,

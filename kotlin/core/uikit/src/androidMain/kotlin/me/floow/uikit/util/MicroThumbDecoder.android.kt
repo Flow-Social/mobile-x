@@ -8,6 +8,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 actual fun decodeAndBlurMicroThumb(bytes: ByteArray, blurRadius: Int): ImageBitmap? {
     if (bytes.isEmpty()) return null
     return runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth !in 1..256 || bounds.outHeight !in 1..256) return null
         val rawBitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
         val rawW = rawBitmap.width
         val rawH = rawBitmap.height
