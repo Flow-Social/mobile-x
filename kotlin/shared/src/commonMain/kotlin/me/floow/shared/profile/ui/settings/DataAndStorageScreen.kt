@@ -230,7 +230,7 @@ private fun DataAndStorageTopBar(onBackClick: () -> Unit) {
     ) {
         IconButton(onClick = onBackClick) {
             Icon(
-                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                imageVector = me.floow.assetboard.shared.AssetIconsAutoMirroredFilledArrowBack,
                 contentDescription = "Назад",
                 tint = MaterialTheme.colorScheme.onBackground,
             )

@@ -130,14 +130,14 @@ fun RecordingLockPill(
         ) { locked ->
             if (locked) {
                 Icon(
-                    imageVector = Icons.Filled.Pause,
+                    imageVector = me.floow.assetboard.coreuikit.AssetIconsFilledPause,
                     contentDescription = "Пауза",
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(20.dp),
                 )
             } else {
                 Icon(
-                    imageVector = Icons.Filled.Lock,
+                    imageVector = me.floow.assetboard.coreuikit.AssetIconsFilledLock,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(19.dp),

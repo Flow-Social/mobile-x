@@ -137,7 +137,7 @@ fun FlowPinnedMessagesBar(
 				modifier = Modifier.size(36.dp),
 			) {
 				Icon(
-					imageVector = Icons.Default.Close,
+					imageVector = me.floow.assetboard.coreuikit.AssetIconsFilledClose,
 					contentDescription = "Unpin",
 					tint = MaterialTheme.colorScheme.onSurfaceVariant,
 					modifier = Modifier.size(18.dp),
@@ -162,7 +162,7 @@ private fun PinnedMessagePreview(message: ChatMessage) {
 		when (message) {
 			is ImageMessage -> {
 				Icon(
-					imageVector = Icons.Outlined.Image,
+					imageVector = me.floow.assetboard.coreuikit.AssetIconsOutlinedImage,
 					contentDescription = null,
 					tint = MaterialTheme.colorScheme.onSurfaceVariant,
 					modifier = Modifier.size(14.dp)
@@ -179,7 +179,7 @@ private fun PinnedMessagePreview(message: ChatMessage) {
 			}
 			is VoiceMessage -> {
 				Icon(
-					imageVector = Icons.Outlined.Audiotrack,
+					imageVector = me.floow.assetboard.coreuikit.AssetIconsOutlinedAudiotrack,
 					contentDescription = null,
 					tint = MaterialTheme.colorScheme.onSurfaceVariant,
 					modifier = Modifier.size(14.dp)
@@ -194,7 +194,7 @@ private fun PinnedMessagePreview(message: ChatMessage) {
 			}
 			is VideoCircleOutMessage -> {
 				Icon(
-					imageVector = Icons.Outlined.Videocam,
+					imageVector = me.floow.assetboard.coreuikit.AssetIconsOutlinedVideocam,
 					contentDescription = null,
 					tint = MaterialTheme.colorScheme.onSurfaceVariant,
 					modifier = Modifier.size(14.dp)

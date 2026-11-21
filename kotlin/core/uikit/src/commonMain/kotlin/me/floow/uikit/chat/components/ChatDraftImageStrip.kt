@@ -207,7 +207,7 @@ fun ChatDraftImageStrip(
 							contentAlignment = Alignment.Center,
 						) {
 							Icon(
-								Icons.Default.Close,
+								me.floow.assetboard.coreuikit.AssetIconsFilledClose,
 								contentDescription = "Удалить изображение",
 								tint = Color.White,
 								modifier = Modifier.size(ChatDraftRemoveIconSize),
@@ -243,7 +243,7 @@ fun ChatDraftImageStrip(
 					contentAlignment = Alignment.Center,
 				) {
 					Icon(
-						Icons.Default.Add,
+						me.floow.assetboard.coreuikit.AssetIconsFilledAdd,
 						contentDescription = "Добавить изображение",
 						tint = MaterialTheme.colorScheme.onSurfaceVariant,
 						modifier = Modifier.size(28.dp),

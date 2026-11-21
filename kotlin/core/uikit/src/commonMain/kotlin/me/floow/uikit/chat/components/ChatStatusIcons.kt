@@ -60,7 +60,7 @@ fun MessageDeliveryStatusIcon(
                     label = "sending_rotation"
                 )
                 Icon(
-                    imageVector = Icons.Outlined.Schedule,
+                    imageVector = me.floow.assetboard.coreuikit.AssetIconsOutlinedSchedule,
                     contentDescription = "Sending",
                     tint = tint,
                     modifier = Modifier
@@ -70,7 +70,7 @@ fun MessageDeliveryStatusIcon(
             }
             ChatMessageDeliveryStatus.FAILED -> {
                 Icon(
-                    imageVector = Icons.Outlined.ErrorOutline,
+                    imageVector = me.floow.assetboard.coreuikit.AssetIconsOutlinedErrorOutline,
                     contentDescription = "Failed",
                     tint = FlowStatusErrorColor,
                     modifier = Modifier

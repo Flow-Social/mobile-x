@@ -142,7 +142,7 @@ private fun SettingsTopBar(onBackClick: () -> Unit) {
     ) {
         IconButton(onClick = onBackClick) {
             Icon(
-                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                imageVector = me.floow.assetboard.shared.AssetIconsAutoMirroredFilledArrowBack,
                 contentDescription = "Назад",
                 tint = MaterialTheme.colorScheme.onBackground,
             )
@@ -182,21 +182,21 @@ private fun ThemeSection(
         ) {
             ThemeCard(
                 label = "Системная",
-                icon = Icons.Default.BrightnessAuto,
+                icon = me.floow.assetboard.shared.AssetIconsFilledBrightnessAuto,
                 selected = currentTheme == AppThemeMode.SYSTEM,
                 onClick = { onThemeChange(AppThemeMode.SYSTEM) },
                 modifier = Modifier.weight(1f)
             )
             ThemeCard(
                 label = "Светлая",
-                icon = Icons.Default.LightMode,
+                icon = me.floow.assetboard.shared.AssetIconsFilledLightMode,
                 selected = currentTheme == AppThemeMode.LIGHT,
                 onClick = { onThemeChange(AppThemeMode.LIGHT) },
                 modifier = Modifier.weight(1f)
             )
             ThemeCard(
                 label = "Темная",
-                icon = Icons.Default.DarkMode,
+                icon = me.floow.assetboard.shared.AssetIconsFilledDarkMode,
                 selected = currentTheme == AppThemeMode.DARK,
                 onClick = { onThemeChange(AppThemeMode.DARK) },
                 modifier = Modifier.weight(1f)
@@ -331,7 +331,7 @@ private fun AppIconCard(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Check,
+                            imageVector = me.floow.assetboard.shared.AssetIconsFilledCheck,
                             contentDescription = null,
                             tint = Color.White,
                             modifier = Modifier.size(12.dp)
@@ -380,7 +380,7 @@ private fun DataAndStorageSection(onClick: () -> Unit) {
                     )
                 }
                 Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowForwardIos,
+                    imageVector = me.floow.assetboard.shared.AssetIconsAutoMirroredFilledArrowForwardIos,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(14.dp)

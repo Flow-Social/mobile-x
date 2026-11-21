@@ -1,13 +1,2 @@
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="15dp"
-    android:height="8dp"
-    android:viewportWidth="15"
-    android:viewportHeight="8">
-  <path
-      android:pathData="M0.882,4.646L3.345,6.944L9.808,0.912M14.118,1.055L7.654,7.088L6.884,6.37"
-      android:strokeLineJoin="round"
-      android:strokeWidth="1.5"
-      android:fillColor="#00000000"
-      android:strokeColor="#9C9BF5"
-      android:strokeLineCap="round"/>
-</vector>
+<?xml version='1.0' encoding='utf-8'?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="15dp" android:height="8dp" android:viewportWidth="48.0" android:viewportHeight="48.0"><group android:rotation="45.0" android:pivotX="8.03064" android:pivotY="22.4177"><path android:pathData="M10.01524,22.4177H19.80914A1.9846,1.9846 0 0 1 21.79374,24.4023V24.4023A1.9846,1.9846 0 0 1 19.80914,26.3869H10.01524A1.9846,1.9846 0 0 1 8.03064,24.4023V24.4023A1.9846,1.9846 0 0 1 10.01524,22.4177Z" android:fillColor="#242933" android:strokeColor="#00000000" android:fillType="nonZero" /></group><group android:rotation="-45.0" android:pivotX="19.9937" android:pivotY="32.147"><path android:pathData="M21.9783,32.147H46.126000000000005A1.9846,1.9846 0 0 1 48.110600000000005,34.1316V34.1316A1.9846,1.9846 0 0 1 46.126000000000005,36.1162H21.9783A1.9846,1.9846 0 0 1 19.9937,34.1316V34.1316A1.9846,1.9846 0 0 1 21.9783,32.147Z" android:fillColor="#242933" android:strokeColor="#00000000" android:fillType="nonZero" /></group><group android:rotation="-45.0" android:pivotX="12.1475" android:pivotY="32.147"><path android:pathData="M14.132100000000001,32.147H36.978300000000004A1.9846,1.9846 0 0 1 38.962900000000005,34.1316V34.1316A1.9846,1.9846 0 0 1 36.978300000000004,36.1162H14.132100000000001A1.9846,1.9846 0 0 1 12.1475,34.1316V34.1316A1.9846,1.9846 0 0 1 14.132100000000001,32.147Z" android:fillColor="#242933" android:strokeColor="#00000000" android:fillType="nonZero" /></group><group android:rotation="45.0" android:pivotX="20.9537" android:pivotY="27.4946"><path android:pathData="M22.9383,27.4946H25.550600000000003A1.9846,1.9846 0 0 1 27.535200000000003,29.4792V29.4792A1.9846,1.9846 0 0 1 25.550600000000003,31.4638H22.9383A1.9846,1.9846 0 0 1 20.9537,29.4792V29.4792A1.9846,1.9846 0 0 1 22.9383,27.4946Z" android:fillColor="#242933" android:strokeColor="#00000000" android:fillType="nonZero" /></group></vector>

@@ -377,7 +377,7 @@ fun PostScreen(
                                 contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.MoreHoriz,
+                                    imageVector = me.floow.assetboard.shared.AssetIconsFilledMoreHoriz,
                                     contentDescription = "Действия",
                                     tint = MaterialTheme.colorScheme.onBackground,
                                     modifier = Modifier.size(20.dp)
@@ -524,7 +524,7 @@ fun PostScreen(
                         navigationIcon = {
                             IconButton(onClick = onBackClick) {
                                 Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    imageVector = me.floow.assetboard.shared.AssetIconsAutoMirroredFilledArrowBack,
                                     contentDescription = "Назад"
                                 )
                             }
@@ -649,7 +649,7 @@ fun PostScreen(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.Favorite,
+                                    imageVector = me.floow.assetboard.shared.AssetIconsFilledFavorite,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(18.dp)
@@ -841,7 +841,7 @@ private fun ProfileModalFeedPostFooter(
                 )
             }
             Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                imageVector = me.floow.assetboard.shared.AssetIconsAutoMirroredFilledKeyboardArrowRight,
                 contentDescription = "Открыть комментарии",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -930,7 +930,7 @@ private fun PostCommentsFooter(
             }
 
             Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                imageVector = me.floow.assetboard.shared.AssetIconsAutoMirroredFilledKeyboardArrowRight,
                 contentDescription = "Открыть комментарии",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant
             )

@@ -87,7 +87,7 @@ internal fun SharedPostFooter(
                     color = colors.content,
                 )
             }
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Открыть комментарии", tint = colors.content)
+            Icon(me.floow.assetboard.shared.AssetIconsAutoMirroredFilledKeyboardArrowRight, contentDescription = "Открыть комментарии", tint = colors.content)
         }
     }
 }

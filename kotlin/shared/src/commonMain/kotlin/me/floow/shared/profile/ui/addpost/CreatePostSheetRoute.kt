@@ -595,7 +595,7 @@ private fun CreatePostEmptyPlaceholder(
         contentAlignment = Alignment.Center,
     ) {
         Icon(
-            imageVector = Icons.Default.Add,
+            imageVector = me.floow.assetboard.shared.AssetIconsFilledAdd,
             contentDescription = "Добавить фото",
             tint = colors.placeholderIcon,
             modifier = Modifier.size(44.dp),
@@ -695,7 +695,7 @@ private fun CreatePostPublishButton(
             FlowLoadingIndicator(color = Color.White)
         } else {
             Icon(
-                imageVector = Icons.Filled.ArrowUpward,
+                imageVector = me.floow.assetboard.shared.AssetIconsFilledArrowUpward,
                 contentDescription = null,
                 tint = Color.White,
                 modifier = Modifier.size(24.dp),

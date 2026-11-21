@@ -50,7 +50,7 @@ internal fun MessageActionArrowButton(
 		modifier = modifier.size(32.dp)
 	) {
 		Icon(
-			imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+			imageVector = me.floow.assetboard.coreuikit.AssetIconsAutoMirroredFilledKeyboardArrowRight,
 			contentDescription = "Открыть тред",
 			tint = MaterialTheme.colorScheme.onSurfaceVariant
 		)
@@ -132,7 +132,7 @@ internal fun MessageSelectionIndicator(
 	) {
 		if (selected) {
 			Icon(
-				imageVector = Icons.Default.Check,
+				imageVector = me.floow.assetboard.coreuikit.AssetIconsFilledCheck,
 				contentDescription = null,
 				tint = MaterialTheme.colorScheme.onPrimary,
 				modifier = Modifier.align(Alignment.Center).size(16.dp)

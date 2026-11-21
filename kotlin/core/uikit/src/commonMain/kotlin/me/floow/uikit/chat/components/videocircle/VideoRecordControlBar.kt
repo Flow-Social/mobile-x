@@ -65,7 +65,7 @@ fun VideoRecordControlBar(
                 contentDescription = "switch",
             ) {
                 Icon(
-                    imageVector = Icons.Filled.Cameraswitch,
+                    imageVector = me.floow.assetboard.coreuikit.AssetIconsFilledCameraswitch,
                     contentDescription = "switch",
                     tint = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.size(24.dp),
@@ -107,7 +107,7 @@ fun VideoRecordControlBar(
                 contentDescription = if (isLocked) "Send" else "Stop recording",
             ) {
                 if (isLocked) {
-                    Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(32.dp))
+                    Icon(me.floow.assetboard.coreuikit.AssetIconsFilledCheck, null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(32.dp))
                 } else {
                     Box(
                         modifier = Modifier

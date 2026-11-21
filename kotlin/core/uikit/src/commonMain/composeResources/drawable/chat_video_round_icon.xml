@@ -1,16 +1,2 @@
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="24dp"
-    android:height="24dp"
-    android:viewportWidth="24"
-    android:viewportHeight="24">
-  <!-- Telegram video note: outer aperture circle ring -->
-  <path
-      android:strokeColor="#FFFFFFFF"
-      android:strokeWidth="1.7"
-      android:strokeLineCap="round"
-      android:pathData="M12,3.2A8.8,8.8 0 1,1 11.99,3.2"/>
-  <!-- Telegram video note: inner camera lens pupil / circle -->
-  <path
-      android:fillColor="#FFFFFFFF"
-      android:pathData="M12,8.4A3.6,3.6 0 1,1 11.99,8.4Z"/>
-</vector>
+<?xml version='1.0' encoding='utf-8'?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="48.0" android:viewportHeight="48.0"><path android:pathData="M13.991 12.6253C16.491 10.5384 20.1853 9.42013 24.0013 9.42013C27.8173 9.42013 31.5116 10.5384 34.0116 12.6253C36.7602 14.9226 38.3373 18.8175 38.5553 23.0065C38.7759 27.1904 37.6197 31.3541 35.2997 34.0774C32.8148 36.996 28.5044 38.5808 24.0013 38.5808C19.4982 38.5808 15.1877 36.996 12.7029 34.0774C10.3854 31.3541 9.2292 27.1904 9.44726 23.0065C9.66532 18.8175 11.2424 14.9226 13.991 12.6253ZM36.0426 10.191C32.8377 7.51835 28.3599 6.25049 24.0013 6.25049C19.6427 6.25049 15.1675 7.51581 11.96 10.1935C8.34176 13.2161 6.53392 18.0618 6.28037 22.8391C6.03188 27.619 7.31994 32.6447 10.2916 36.1339C13.5498 39.9628 18.8719 41.7505 24.0013 41.7505C29.1307 41.7505 34.4528 39.9628 37.711 36.1339C40.6826 32.6447 41.9707 27.619 41.7197 22.8391C41.4712 18.0618 39.6608 13.2136 36.0426 10.191ZM18.4129 18.4143C19.7923 17.0323 21.737 16.3933 23.9988 16.3933C26.263 16.3933 28.2078 17.0323 29.5871 18.4118C30.9664 19.7912 31.6054 21.7386 31.6054 24.0005C31.6054 26.2623 30.9664 28.2098 29.5871 29.5892C28.2078 30.9686 26.263 31.6076 23.9988 31.6076C21.737 31.6076 19.7897 30.9686 18.4129 29.5892C17.0336 28.2098 16.3921 26.2623 16.3921 24.0005C16.3921 21.7386 17.0336 19.7937 18.4129 18.4143Z" android:fillColor="#242933" android:strokeColor="#00000000" android:fillType="evenOdd" /></vector>

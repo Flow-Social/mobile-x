@@ -635,7 +635,7 @@ private fun SingleImageCell(
 			) {
 				if (isSelected) {
 					Icon(
-						imageVector = Icons.Default.Check,
+						imageVector = me.floow.assetboard.coreuikit.AssetIconsFilledCheck,
 						contentDescription = null,
 						tint = Color.White,
 						modifier = Modifier.size(16.dp)

@@ -153,7 +153,7 @@ fun VoiceMessageBubble(
                         )
                     }
                     Icon(
-                        imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                        imageVector = if (isPlaying) me.floow.assetboard.coreuikit.AssetIconsFilledPause else me.floow.assetboard.coreuikit.AssetIconsFilledPlayArrow,
                         contentDescription = if (isPlaying) "Pause" else "Play",
                         tint = Color.White,
                         modifier = Modifier.size(24.dp)

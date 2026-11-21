@@ -45,7 +45,7 @@ fun ModalSheetTopBar(
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = Icons.Default.Close,
+                imageVector = me.floow.assetboard.coreuikit.AssetIconsFilledClose,
                 contentDescription = "Закрыть",
                 tint = MaterialTheme.colorScheme.onBackground,
                 modifier = Modifier.size(24.dp)

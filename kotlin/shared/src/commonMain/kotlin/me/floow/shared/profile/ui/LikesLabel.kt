@@ -53,7 +53,7 @@ fun LikesLabel(
         modifier = modifier.wrapContentWidth()
     ) {
         Icon(
-            imageVector = Icons.Default.Favorite,
+            imageVector = me.floow.assetboard.shared.AssetIconsFilledFavorite,
             contentDescription = null,
             tint = Color.White,
             modifier = Modifier
@@ -92,7 +92,7 @@ fun LikesLabel(
         }
 
         Icon(
-            imageVector = Icons.Default.Favorite,
+            imageVector = me.floow.assetboard.shared.AssetIconsFilledFavorite,
             contentDescription = null,
             tint = Color.White,
             modifier = Modifier

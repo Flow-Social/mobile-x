@@ -47,7 +47,7 @@ fun ViewerTopBar(
         ) {
             IconButton(onClick = onBackClick) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    imageVector = me.floow.assetboard.coreuikit.AssetIconsAutoMirroredFilledArrowBack,
                     contentDescription = "Назад",
                     tint = Color.White
                 )
@@ -85,7 +85,7 @@ fun ViewerTopBar(
 
             IconButton(onClick = onMenuClick) {
                 Icon(
-                    imageVector = Icons.Default.MoreVert,
+                    imageVector = me.floow.assetboard.coreuikit.AssetIconsFilledMoreVert,
                     contentDescription = "Меню",
                     tint = Color.White
                 )

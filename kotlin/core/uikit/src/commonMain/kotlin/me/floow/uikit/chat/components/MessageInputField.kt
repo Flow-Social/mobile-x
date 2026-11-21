@@ -107,7 +107,6 @@ import flow.core.uikit.generated.resources.chat_keyboard_icon
 import flow.core.uikit.generated.resources.chat_mic_icon
 import flow.core.uikit.generated.resources.chat_video_round_icon
 import flow.core.uikit.generated.resources.chat_send_arrow
-import flow.core.uikit.generated.resources.gallery_icon
 import flow.core.uikit.generated.resources.send_icon
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.ui.graphics.luminance
@@ -580,7 +579,7 @@ fun MessageInputField(
                                 },
 						) {
 							Icon(
-								imageVector = Icons.Outlined.Delete,
+								imageVector = me.floow.assetboard.coreuikit.AssetIconsOutlinedDelete,
 								contentDescription = "Удалить черновик",
 								tint = MaterialTheme.colorScheme.error,
 								modifier = Modifier
@@ -600,7 +599,7 @@ fun MessageInputField(
 								contentAlignment = Alignment.Center
 							) {
 								Icon(
-									imageVector = if (voiceDraft.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+									imageVector = if (voiceDraft.isPlaying) me.floow.assetboard.coreuikit.AssetIconsFilledPause else me.floow.assetboard.coreuikit.AssetIconsFilledPlayArrow,
 									contentDescription = if (voiceDraft.isPlaying) "Пауза" else "Слушать",
 									tint = Color.White,
 									modifier = Modifier.size(18.dp)

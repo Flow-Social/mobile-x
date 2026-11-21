@@ -73,7 +73,7 @@ fun VideoRecordLockRail(
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                imageVector = Icons.Filled.Lock,
+                imageVector = me.floow.assetboard.coreuikit.AssetIconsFilledLock,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurface,
             )

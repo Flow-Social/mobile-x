@@ -55,7 +55,7 @@ fun ChatSelectionTopBar(
 		) {
 			IconButton(onClick = onCloseClick) {
 				Icon(
-					imageVector = Icons.Default.Close,
+					imageVector = me.floow.assetboard.coreuikit.AssetIconsFilledClose,
 					contentDescription = closeContentDescription,
 				)
 			}

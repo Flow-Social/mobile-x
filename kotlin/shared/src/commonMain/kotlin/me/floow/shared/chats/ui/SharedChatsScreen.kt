@@ -135,7 +135,7 @@ fun SharedChatsScreen(
 						.padding(vertical = 12.dp, horizontal = 8.dp),
 				) {
 					Icon(
-						imageVector = Icons.Default.PushPin,
+						imageVector = me.floow.assetboard.shared.AssetIconsFilledPushPin,
 						contentDescription = null,
 						tint = MaterialTheme.colorScheme.primary,
 						modifier = Modifier.size(22.dp),
@@ -162,7 +162,7 @@ fun SharedChatsScreen(
 						.padding(vertical = 12.dp, horizontal = 8.dp),
 				) {
 					Icon(
-						imageVector = Icons.Outlined.Delete,
+						imageVector = me.floow.assetboard.shared.AssetIconsOutlinedDelete,
 						contentDescription = null,
 						tint = MaterialTheme.colorScheme.error,
 						modifier = Modifier.size(22.dp),

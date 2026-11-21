@@ -132,7 +132,7 @@ private fun ChatPlaybackBar(
         ) {
             IconButton(onClick = onPlayPause, modifier = Modifier.size(44.dp)) {
                 Icon(
-                    if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                    if (isPlaying) me.floow.assetboard.shared.AssetIconsFilledPause else me.floow.assetboard.shared.AssetIconsFilledPlayArrow,
                     contentDescription = stringResource(
                         if (isPlaying) Res.string.chat_playback_pause else Res.string.chat_playback_play,
                     ),
@@ -169,7 +169,7 @@ private fun ChatPlaybackBar(
             }
             IconButton(onClick = onClose, modifier = Modifier.size(44.dp)) {
                 Icon(
-                    Icons.Default.Close,
+                    me.floow.assetboard.shared.AssetIconsFilledClose,
                     contentDescription = stringResource(Res.string.chat_playback_close),
                     tint = colors.onSurfaceVariant,
                     modifier = Modifier.size(19.dp),

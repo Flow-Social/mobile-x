@@ -335,11 +335,11 @@ private fun MediaTransferActionIcon.toImageVector(): ImageVector? {
 	return when (this) {
 		MediaTransferActionIcon.None,
 		MediaTransferActionIcon.Loader -> null
-		MediaTransferActionIcon.Upload -> Icons.Filled.KeyboardArrowUp
-		MediaTransferActionIcon.Download -> Icons.Filled.KeyboardArrowDown
-		MediaTransferActionIcon.Retry -> Icons.Filled.Refresh
-		MediaTransferActionIcon.Cancel -> Icons.Filled.Close
-		MediaTransferActionIcon.Play -> Icons.Filled.PlayArrow
+		MediaTransferActionIcon.Upload -> me.floow.assetboard.coreuikit.AssetIconsFilledKeyboardArrowUp
+		MediaTransferActionIcon.Download -> me.floow.assetboard.coreuikit.AssetIconsFilledKeyboardArrowDown
+		MediaTransferActionIcon.Retry -> me.floow.assetboard.coreuikit.AssetIconsFilledRefresh
+		MediaTransferActionIcon.Cancel -> me.floow.assetboard.coreuikit.AssetIconsFilledClose
+		MediaTransferActionIcon.Play -> me.floow.assetboard.coreuikit.AssetIconsFilledPlayArrow
 	}
 }
 

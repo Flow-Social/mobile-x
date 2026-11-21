@@ -198,7 +198,7 @@ fun ProfilePostCard(
                     backgroundBoundsInWindow = backgroundImageBounds.value,
                     icon = {
                         Icon(
-                            imageVector = Icons.Default.Favorite,
+                            imageVector = me.floow.assetboard.shared.AssetIconsFilledFavorite,
                             contentDescription = null,
                             tint = Color.White,
                             modifier = Modifier.size(18.dp)

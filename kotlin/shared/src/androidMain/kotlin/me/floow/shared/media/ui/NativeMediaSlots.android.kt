@@ -84,7 +84,7 @@ actual fun NativeCameraRecordingPreview(
         contentAlignment = Alignment.Center,
     ) {
         Icon(
-            imageVector = Icons.Default.Videocam,
+            imageVector = me.floow.assetboard.shared.AssetIconsFilledVideocam,
             contentDescription = "Camera Preview",
             tint = Color.White.copy(alpha = 0.7f),
             modifier = Modifier.size(48.dp),

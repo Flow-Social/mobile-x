@@ -66,7 +66,7 @@ fun FlowEmojiPanel(
     val recentLabel = stringResource(Res.string.chat_emoji_recent)
     val sections = remember(recentEmojis, recentLabel) {
         if (recentEmojis.isEmpty()) FlowEmojiCatalog.categories
-        else listOf(FlowEmojiCategory("recent", recentLabel, Icons.Outlined.Schedule, recentEmojis)) + FlowEmojiCatalog.categories
+        else listOf(FlowEmojiCategory("recent", recentLabel, me.floow.assetboard.shared.AssetIconsOutlinedSchedule, recentEmojis)) + FlowEmojiCatalog.categories
     }
 
     BoxWithConstraints(modifier.fillMaxSize().background(colors.surface)) {
@@ -128,7 +128,7 @@ fun FlowEmojiPanel(
                 if (onDelete != null) {
                     IconButton(onClick = onDelete, enabled = canDelete) {
                         Icon(
-                            Icons.AutoMirrored.Outlined.Backspace,
+                            me.floow.assetboard.shared.AssetIconsAutoMirroredOutlinedBackspace,
                             contentDescription = stringResource(Res.string.chat_emoji_delete),
                             modifier = Modifier.size(20.dp),
                         )

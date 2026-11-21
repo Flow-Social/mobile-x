@@ -165,7 +165,7 @@ fun ChatAttachmentPickerSheet(
                                 .size(36.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Close,
+                                imageVector = me.floow.assetboard.shared.AssetIconsFilledClose,
                                 contentDescription = "Закрыть",
                                 tint = textColor.copy(alpha = 0.8f),
                                 modifier = Modifier.size(20.dp),
@@ -421,7 +421,7 @@ fun ChatAttachmentPickerSheet(
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Spacer(Modifier.width(8.dp))
-                            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(me.floow.assetboard.shared.AssetIconsFilledCheck, contentDescription = null, modifier = Modifier.size(18.dp))
                         }
                     }
                 }

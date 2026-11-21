@@ -201,7 +201,7 @@ internal fun SharedPostHeader(
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                Icons.Default.MoreVert,
+                me.floow.assetboard.shared.AssetIconsFilledMoreVert,
                 contentDescription = "Меню",
                 tint = colors.content,
                 modifier = Modifier

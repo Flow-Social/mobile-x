@@ -306,7 +306,7 @@ private fun SwitchCameraButton(
         contentAlignment = Alignment.Center,
     ) {
         Icon(
-            imageVector = Icons.Filled.Cameraswitch,
+            imageVector = me.floow.assetboard.coreuikit.AssetIconsFilledCameraswitch,
             contentDescription = "switch camera",
             tint = Color.White,
             modifier = Modifier.size(24.dp),

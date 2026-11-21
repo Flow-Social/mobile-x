@@ -194,13 +194,13 @@ private fun ChatListItem(
 					Spacer(Modifier.width(4.dp))
 					when (chat.deliveryStatus) {
 						ChatDeliveryStatus.Sending -> Icon(
-							imageVector = Icons.Outlined.Schedule,
+							imageVector = me.floow.assetboard.shared.AssetIconsOutlinedSchedule,
 							contentDescription = null,
 							tint = MaterialTheme.colorScheme.onSurfaceVariant,
 							modifier = Modifier.size(16.dp),
 						)
 						ChatDeliveryStatus.Failed -> Icon(
-							imageVector = Icons.Outlined.ErrorOutline,
+							imageVector = me.floow.assetboard.shared.AssetIconsOutlinedErrorOutline,
 							contentDescription = null,
 							tint = MaterialTheme.colorScheme.error,
 							modifier = Modifier.size(16.dp),
@@ -217,7 +217,7 @@ private fun ChatListItem(
 				if (chat.isPinned) {
 					Spacer(Modifier.width(4.dp))
 					Icon(
-						imageVector = Icons.Default.PushPin,
+						imageVector = me.floow.assetboard.shared.AssetIconsFilledPushPin,
 						contentDescription = null,
 						tint = MaterialTheme.colorScheme.primary,
 						modifier = Modifier.size(15.dp),
@@ -332,7 +332,7 @@ private fun AvatarBox(
 					contentAlignment = Alignment.Center,
 				) {
 					Icon(
-						imageVector = Icons.Default.Bookmark,
+						imageVector = me.floow.assetboard.shared.AssetIconsFilledBookmark,
 						contentDescription = null,
 						tint = MaterialTheme.colorScheme.onPrimary,
 						modifier = Modifier.size(26.dp),
