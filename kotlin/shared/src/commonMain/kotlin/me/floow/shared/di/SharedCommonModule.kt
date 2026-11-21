@@ -160,8 +160,8 @@ val sharedCommonModule = module {
     factory { params ->
         DirectChatStateHolder(
             repository = get(),
-            realtimeContract = params.getOrNull(),
-            presenceContract = params.getOrNull(),
+            realtimeContract = getOrNull<ChatRealtimeContract>(),
+            presenceContract = getOrNull<ChatPresenceContract>(),
             activityStore = get(),
             logger = get<Logger>(),
             mediaOutboxEngine = get<me.floow.shared.media.outbox.MediaOutboxEngine>(),
