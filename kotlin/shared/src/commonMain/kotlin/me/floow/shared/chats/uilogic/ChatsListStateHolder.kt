@@ -98,6 +98,10 @@ class ChatsListStateHolder(
 		load(force = true)
 	}
 
+	fun setVisiblePresencePeerIds(userIds: List<String>) {
+		repository.setVisiblePresencePeerIds(userIds)
+	}
+
 	fun loadMore() {
 		if (isLoadingMore) return
 		val current = _state.value as? ChatsScreenState.HasData ?: return

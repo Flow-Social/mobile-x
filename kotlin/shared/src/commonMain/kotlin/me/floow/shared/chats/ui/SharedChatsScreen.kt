@@ -74,6 +74,7 @@ fun SharedChatsScreen(
 	onChatLongClick: (ChatListItemModel) -> Unit = {},
 	onDeleteConversation: (ChatListItemModel, Boolean) -> Unit = { _, _ -> },
 	onLoadMore: () -> Unit = {},
+	onVisiblePeerIdsChanged: (List<String>) -> Unit = {},
 	modifier: Modifier = Modifier,
 	playbackBar: @Composable () -> Unit = {},
 	floatingVideo: @Composable () -> Unit = {},
@@ -358,6 +359,7 @@ fun SharedChatsScreen(
 							}
 						},
 						onLoadMore = onLoadMore,
+							onVisiblePeerIdsChanged = onVisiblePeerIdsChanged,
 						isLoadingMore = state.isLoadingMore,
 						hasMore = state.hasMore,
 						loadMoreError = state.loadMoreError,

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,6 +33,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -67,10 +70,26 @@ fun ChatsListContent(
 	isLoadingMore: Boolean = false,
 	hasMore: Boolean = false,
 	loadMoreError: Boolean = false,
+	onVisiblePeerIdsChanged: (List<String>) -> Unit = {},
 	modifier: Modifier = Modifier,
 ) {
+	val listState = rememberLazyListState()
+	LaunchedEffect(listState, items) {
+		snapshotFlow {
+			listState.layoutInfo.visibleItemsInfo.mapNotNull { info -> info.key as? String }
+				.toSet()
+				.let { visibleKeys ->
+					items.asSequence()
+						.filter { it.id in visibleKeys }
+						.mapNotNull { it.peerUserId?.trim()?.takeIf(String::isNotEmpty) }
+						.distinct()
+						.toList()
+				}
+		}.distinctUntilChanged().collect(onVisiblePeerIdsChanged)
+	}
 	LazyColumn(
 		modifier = modifier,
+		state = listState,
 	) {
 		item { Spacer(Modifier.height(8.dp)) }
 		items(

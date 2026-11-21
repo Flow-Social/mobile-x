@@ -11,6 +11,7 @@ interface ChatsListRepository {
 	suspend fun setConversationPinned(conversationId: Long, isPinned: Boolean): Result<Unit> = Result.success(Unit)
 	suspend fun deleteConversation(conversationId: Long, forEveryone: Boolean): Result<Unit> = Result.success(Unit)
 	suspend fun ensureSavedMessagesConversation(): Result<Unit> = Result.success(Unit)
+	fun setVisiblePresencePeerIds(userIds: List<String>) = Unit
 }
 
 private val EmptyChatsPagingState = kotlinx.coroutines.flow.MutableStateFlow(ChatsPagingState())

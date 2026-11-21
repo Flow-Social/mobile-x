@@ -62,6 +62,7 @@ class AndroidChatsListRepository(
 	private val typingClearJobs = mutableMapOf<Long, Job>()
 	private var nextCursor: String? = null
 	private var hasMore = false
+	private var visiblePresencePeerIds: List<String> = emptyList()
 
 	init {
 		conversationsFlow.value?.let { initialConversations ->
@@ -226,7 +227,17 @@ class AndroidChatsListRepository(
 			.filter(String::isNotEmpty)
 			.distinct()
 			.toList()
-		presenceRepository.setTargets(owner = PRESENCE_OWNER, userIds = targets)
+		presenceRepository.setTargets(owner = PRESENCE_OWNER, userIds = targets, priority = false)
+		presenceRepository.setTargets(owner = VISIBLE_PRESENCE_OWNER, userIds = visiblePresencePeerIds, priority = true)
+	}
+
+	override fun setVisiblePresencePeerIds(userIds: List<String>) {
+		visiblePresencePeerIds = userIds.map(String::trim).filter(String::isNotEmpty).distinct()
+		presenceRepository.setTargets(
+			owner = VISIBLE_PRESENCE_OWNER,
+			userIds = visiblePresencePeerIds,
+			priority = true,
+		)
 	}
 
 	private fun syncTypingSubscriptions(conversations: List<DirectChatConversation>) {
@@ -343,6 +354,7 @@ class AndroidChatsListRepository(
 
 	private companion object {
 		const val PRESENCE_OWNER = "android_chats_list"
+		const val VISIBLE_PRESENCE_OWNER = "android_chats_list_visible"
 		const val DEFAULT_TYPING_TTL_MS = 4_500L
 		const val PAGE_SIZE = 50
 	}
