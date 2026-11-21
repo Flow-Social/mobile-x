@@ -53,6 +53,7 @@ import me.floow.shared.login.ui.createprofile.CreateProfileScreen
 import me.floow.domain.data.GetDataResponse
 import me.floow.domain.data.repos.PostsRepository
 import me.floow.domain.models.Post
+import me.floow.domain.models.CommentId
 import me.floow.domain.models.PostAuthor
 import me.floow.domain.models.PostCategories
 import me.floow.domain.models.PostContent
@@ -570,7 +571,7 @@ private fun SubscreenContent(
                 stateHolder = repliesStateHolder,
                 onBackClick = handleBack,
                 onOpenThread = { target ->
-                    pushOverlay(FlowSubscreen.Comments(postId = target.postId))
+					pushOverlay(FlowSubscreen.Comments(postId = target.postId, targetCommentId = target.commentId))
                 },
                 onOpenActorProfile = { target ->
                     pushOverlay(FlowSubscreen.Profile(userId = target.userId))
@@ -675,7 +676,8 @@ private fun SubscreenContent(
                             postDescription = cachedPost.content.description,
                             postCreatedAt = cachedPost.createdAt,
                             postLikesCount = cachedPost.likesCount,
-                            postIsSelf = false,
+							postIsSelf = false,
+							initialTargetCommentId = subscreen.targetCommentId?.toLongOrNull()?.let(::CommentId),
                         )
                     } else {
                         CommentsRouteInitialData(
@@ -689,7 +691,8 @@ private fun SubscreenContent(
                             postDescription = null,
                             postCreatedAt = 0L,
                             postLikesCount = 0,
-                            postIsSelf = false,
+							postIsSelf = false,
+							initialTargetCommentId = subscreen.targetCommentId?.toLongOrNull()?.let(::CommentId),
                         )
                     }
                 )
@@ -713,6 +716,7 @@ private fun SubscreenContent(
                             postCreatedAt = post.createdAt,
                             postLikesCount = post.likesCount,
                             postIsSelf = false,
+							initialTargetCommentId = subscreen.targetCommentId?.toLongOrNull()?.let(::CommentId),
                         )
                     }
                     else -> Unit
