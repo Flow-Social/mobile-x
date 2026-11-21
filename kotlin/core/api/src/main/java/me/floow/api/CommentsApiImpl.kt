@@ -81,7 +81,8 @@ private data class ApiCommentsListResponse(
 	@SerialName("unread_count") val unreadCount: Int = 0,
 	@SerialName("last_read_seq") val lastReadSeq: String? = null,
 	@SerialName("first_unread_seq") val firstUnreadSeq: String? = null,
-	@SerialName("max_seq") val maxSeq: String? = null
+	@SerialName("max_seq") val maxSeq: String? = null,
+	@SerialName("realtime_seq") val realtimeSeq: String? = null
 )
 
 @Serializable
@@ -163,7 +164,8 @@ class CommentsApiImpl(
 						unreadCount = cachedPage.payload.unreadCount.coerceAtLeast(0),
 						lastReadSeq = cachedPage.payload.lastReadSeq?.toLongOrNull() ?: 0L,
 						firstUnreadSeq = cachedPage.payload.firstUnreadSeq?.toLongOrNull(),
-						maxSeq = cachedPage.payload.maxSeq?.toLongOrNull() ?: 0L
+						maxSeq = cachedPage.payload.maxSeq?.toLongOrNull() ?: 0L,
+						realtimeSeq = cachedPage.payload.realtimeSeq?.toLongOrNull() ?: 0L
 					)
 				}
 
@@ -211,7 +213,8 @@ class CommentsApiImpl(
 				unreadCount = payload.unreadCount.coerceAtLeast(0),
 				lastReadSeq = payload.lastReadSeq?.toLongOrNull() ?: 0L,
 				firstUnreadSeq = payload.firstUnreadSeq?.toLongOrNull(),
-				maxSeq = payload.maxSeq?.toLongOrNull() ?: 0L
+					maxSeq = payload.maxSeq?.toLongOrNull() ?: 0L,
+					realtimeSeq = payload.realtimeSeq?.toLongOrNull() ?: 0L
 			)
 		}
 	}
@@ -256,7 +259,8 @@ class CommentsApiImpl(
 				unreadCount = payload.unreadCount.coerceAtLeast(0),
 				lastReadSeq = payload.lastReadSeq?.toLongOrNull() ?: 0L,
 				firstUnreadSeq = payload.firstUnreadSeq?.toLongOrNull(),
-				maxSeq = payload.maxSeq?.toLongOrNull() ?: 0L
+					maxSeq = payload.maxSeq?.toLongOrNull() ?: 0L,
+				realtimeSeq = payload.realtimeSeq?.toLongOrNull() ?: 0L
 			)
 		}
 	}

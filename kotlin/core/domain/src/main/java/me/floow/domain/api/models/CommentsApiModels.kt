@@ -7,7 +7,8 @@ sealed interface GetCommentsResponse {
 		val unreadCount: Int,
 		val lastReadSeq: Long,
 		val firstUnreadSeq: Long?,
-		val maxSeq: Long
+		val maxSeq: Long,
+		val realtimeSeq: Long
 	) : GetCommentsResponse
 
 	data object Error : GetCommentsResponse

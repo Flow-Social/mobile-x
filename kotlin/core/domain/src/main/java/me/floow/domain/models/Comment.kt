@@ -37,5 +37,6 @@ data class CommentsPage(
 	val unreadCount: Int = 0,
 	val lastReadSeq: Long = 0L,
 	val firstUnreadSeq: Long? = null,
-	val maxSeq: Long = 0L
+	val maxSeq: Long = 0L,
+	val realtimeSeq: Long = 0L
 )

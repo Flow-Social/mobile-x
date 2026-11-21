@@ -50,6 +50,7 @@ import me.floow.uikit.components.media.viewer2.calculateViewerBackgroundScale
 import me.floow.uikit.components.media.viewer2.reduce
 import me.floow.uikit.components.media.viewer2.rememberFullscreenImageViewerState
 import me.floow.uikit.components.media.viewer2.viewerSourceRevealProgress
+import me.floow.uikit.components.loading.FlowLoadingIndicator
 import me.floow.uikit.components.misc.PostActionsSheetContent
 
 @Composable
@@ -76,7 +77,15 @@ internal fun SharedFeedScreen(
 ) {
     when (state) {
         SharedFeedScreenState.Loading -> SharedFeedLoadingState(contentPadding = contentPadding, modifier = modifier)
-        SharedFeedScreenState.Error -> Box(modifier.fillMaxSize().padding(contentPadding), contentAlignment = Alignment.Center) { Text("ошибка загрузки ленты") }
+        SharedFeedScreenState.Error -> Column(
+            modifier.fillMaxSize().padding(contentPadding),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Text("ошибка загрузки ленты")
+            Spacer(Modifier.height(12.dp))
+            TextButton(onClick = onRefreshClick) { Text("Повторить") }
+        }
         SharedFeedScreenState.NoMorePosts -> {
             Column(
                 modifier = modifier
@@ -354,6 +363,9 @@ private fun SharedFeedSuccessState(
                             }
                         },
                 )
+            }
+            if (state.isLoadingNext) {
+                FlowLoadingIndicator(modifier = Modifier.align(Alignment.CenterHorizontally))
             }
         }
 

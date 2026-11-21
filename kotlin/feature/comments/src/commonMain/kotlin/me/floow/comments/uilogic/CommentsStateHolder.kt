@@ -403,7 +403,7 @@ class CommentsStateHolder(
 				is GetDataResponse.Success -> {
 					if (_state.value.postId != current.postId) return@launch
 					lastQueuedReadUpToSeq = maxOf(lastQueuedReadUpToSeq, result.data.lastReadSeq)
-					lastRealtimeSeq = maxOf(lastRealtimeSeq, result.data.maxSeq)
+					lastRealtimeSeq = maxOf(lastRealtimeSeq, result.data.realtimeSeq)
 					val orderState = createInitialCommentOrder(result.data.items.map { it.id })
 					val orderedComments = sortCommentsByOrder(
 						comments = result.data.items,
@@ -478,7 +478,7 @@ class CommentsStateHolder(
 				is GetDataResponse.Success -> {
 					if (_state.value.postId != current.postId) return@launch
 					lastQueuedReadUpToSeq = maxOf(lastQueuedReadUpToSeq, result.data.lastReadSeq)
-					lastRealtimeSeq = maxOf(lastRealtimeSeq, result.data.maxSeq)
+						lastRealtimeSeq = maxOf(lastRealtimeSeq, result.data.realtimeSeq)
 					_state.update { state ->
 						if (state.postId != current.postId) return@update state
 						val merged = mergeCommentsById(
@@ -1128,7 +1128,13 @@ class CommentsStateHolder(
 		return nextOptimisticCommentIdValue.toString()
 	}
 
-	fun dispose() {
+	override fun dispose() {
+		// Persist the latest observed cursor before cancelling the screen scope.
+		val postId = _state.value.postId
+		val pendingRead = pendingReadUpToSeq
+		if (postId.isNotBlank() && pendingRead != null && pendingRead > lastQueuedReadUpToSeq) {
+			scope.launch { commentsReadCursorStore.enqueueReadUpTo(postId, pendingRead) }
+		}
 		val pending = pendingDelete
 		if (pending != null) {
 			pendingDeleteJob?.cancel()

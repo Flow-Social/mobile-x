@@ -49,4 +49,5 @@ interface CommentsRouteComponent {
 	fun onVisibleMessageIdsChanged(visibleMessageIds: Set<Long>)
 	fun getForeignAuthorIdByMessageId(messageId: Long): String?
 	fun resolveContextMenuActions(message: ChatMessage): List<ChatContextMenuAction>
+	fun dispose()
 }

@@ -11,6 +11,7 @@ import me.floow.uikit.chat.model.ChatScreenUiState
 class CommentsViewModel(
 	private val stateHolder: CommentsStateHolder,
 ) : ViewModel(), CommentsRouteComponent {
+	override fun dispose() = stateHolder.dispose()
 	override val state: StateFlow<ChatScreenUiState>
 		get() = stateHolder.state
 

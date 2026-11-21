@@ -2,7 +2,11 @@ package me.floow.comments
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -214,7 +218,10 @@ fun SharedCommentsRoute(
 
 	DisposableEffect(component, onCommentCountDelta) {
 		component.setOnCommentCountDelta(onCommentCountDelta)
-		onDispose { component.setOnCommentCountDelta(null) }
+		onDispose {
+			component.setOnCommentCountDelta(null)
+			component.dispose()
+		}
 	}
 
 	DisposableEffect(onPresentFullscreenViewer) {
@@ -323,10 +330,11 @@ fun SharedCommentsRoute(
 					modifier = contentModifier,
 					contentAlignment = Alignment.Center
 				) {
-					Text(
-						text = "Failed to load comments",
-						color = MaterialTheme.colorScheme.onSurfaceVariant
-					)
+						Column(horizontalAlignment = Alignment.CenterHorizontally) {
+							Text("Failed to load comments", color = MaterialTheme.colorScheme.onSurfaceVariant)
+							Spacer(Modifier.height(12.dp))
+							Button(onClick = component::loadInitial) { Text("Retry") }
+						}
 				}
 
 				is ChatScreenUiState.NoMessages -> Box(

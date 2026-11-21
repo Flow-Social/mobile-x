@@ -5,12 +5,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.Button
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.unit.dp
 import flow.shared.generated.resources.Res
 import flow.shared.generated.resources.replyplz
 import me.floow.shared.chats.model.RepliesThreadItemModel
@@ -32,6 +37,7 @@ fun SharedRepliesScreen(
 	onUserStartedScroll: () -> Unit = {},
 	onViewportSnapshotChanged: (ChatViewportSnapshot) -> Unit = {},
 	onAnchorRestoreSettled: (Long, Int) -> Unit = { _, _ -> },
+	onRetry: () -> Unit = {},
 	modifier: Modifier = Modifier,
 ) {
 	val strings = rememberSharedChatStrings()
@@ -89,10 +95,14 @@ fun SharedRepliesScreen(
 					modifier = contentModifier,
 					contentAlignment = Alignment.Center,
 				) {
-					Text(
-						text = (state as? RepliesScreenState.Error)?.message ?: strings.repliesLoadFailed,
-						color = MaterialTheme.colorScheme.onSurfaceVariant,
-					)
+					Column(horizontalAlignment = Alignment.CenterHorizontally) {
+						Text(
+							text = (state as? RepliesScreenState.Error)?.message ?: strings.repliesLoadFailed,
+							color = MaterialTheme.colorScheme.onSurfaceVariant,
+						)
+						Spacer(Modifier.height(12.dp))
+						Button(onClick = onRetry) { Text("Retry") }
+					}
 				}
 
 				is me.floow.uikit.chat.model.ChatScreenUiState.NoMessages -> Box(

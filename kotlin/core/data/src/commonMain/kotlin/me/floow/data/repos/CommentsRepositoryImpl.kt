@@ -206,7 +206,8 @@ class CommentsRepositoryImpl(
 				unreadCount = response.unreadCount,
 				lastReadSeq = response.lastReadSeq,
 				firstUnreadSeq = response.firstUnreadSeq,
-				maxSeq = response.maxSeq
+					maxSeq = response.maxSeq,
+					realtimeSeq = response.realtimeSeq
 			)
 		)
 	}

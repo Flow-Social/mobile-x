@@ -59,6 +59,7 @@ fun SharedRepliesRoute(
 			onUserStartedScroll = stateHolder::onUserStartedScroll,
 			onViewportSnapshotChanged = stateHolder::onViewportSnapshotChanged,
 			onAnchorRestoreSettled = stateHolder::onAnchorRestoreSettled,
+			onRetry = { stateHolder.load(openMode = openMode, anchorSeq = anchorSeq) },
 			modifier = modifier,
 		)
 	}
