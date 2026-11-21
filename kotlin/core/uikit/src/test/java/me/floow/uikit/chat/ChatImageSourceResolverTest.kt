@@ -3,11 +3,19 @@ package me.floow.uikit.chat
 import me.floow.uikit.chat.components.resolveChatImageSource
 import me.floow.uikit.chat.components.resolveLegacyChatImageSource
 import me.floow.uikit.chat.components.resolveViewerImageSource
+import me.floow.uikit.chat.components.resolveAlbumImageDisplayTarget
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Test
 
 class ChatImageSourceResolverTest {
+	@Test
+	fun postPreviewWithoutDownloadControllerDisplaysRemoteImage() {
+		val url = "https://cdn.example/post.jpg"
+		assertEquals(url, resolveAlbumImageDisplayTarget(url, hasLocalFile = false, hasDownloadController = false))
+		assertEquals(null, resolveAlbumImageDisplayTarget(url, hasLocalFile = false, hasDownloadController = true))
+		assertEquals("/cache/photo.jpg", resolveAlbumImageDisplayTarget("/cache/photo.jpg", hasLocalFile = true, hasDownloadController = true))
+	}
 
 	private val existingFilePath = "/data/user/0/me.floow.app/cache/chat_media_outbox/editor_processed/img_existing.jpg"
 	private val deadFilePath = "/data/user/0/me.floow.app/cache/chat_media_outbox/editor_processed/img_cleaned_up_after_1_hour.jpg"

@@ -473,6 +473,10 @@ private fun SingleImageCell(
 							currentOnClick()
 						}
 					} else {
+						if (onDownloadClick == null) {
+							currentOnImageClick(index, bounds, painter)
+							return@combinedClickable
+						}
 						val remoteUrl = item.remoteUrl
 						val downloadedPath = (downloadState as? MediaDownloadState.Completed)?.localPath?.takeIf { it.isNotBlank() }
 						val initialPath = item.localPath?.takeIf { it.isNotBlank() }
@@ -512,7 +516,7 @@ private fun SingleImageCell(
 
 		// Remote files are fetched by the download controller, so Coil must not
 		// start another request while that download is pending or disallowed.
-		val displayTarget = fullSource?.takeIf { hasLocalFile }
+		val displayTarget = resolveAlbumImageDisplayTarget(fullSource, hasLocalFile, onDownloadClick != null)
 
 		if (displayTarget != null || !item.thumbnailUrl.isNullOrBlank()) {
 			ProgressiveImage(
@@ -563,7 +567,7 @@ private fun SingleImageCell(
 					item.clientMessageId?.let { onRetryUpload?.invoke(it) }
 				},
 			)
-		} else if (!isFullReady && downloadState is MediaDownloadState.Downloading) {
+		} else if (onDownloadClick != null && !isFullReady && downloadState is MediaDownloadState.Downloading) {
 			MediaTransferOverlay(
 				state = MediaTransferUiState(
 					phase = MediaTransferPhase.Downloading,
@@ -579,7 +583,7 @@ private fun SingleImageCell(
 					remoteUrl?.let { onCancelDownload?.invoke(it) }
 				},
 			)
-		} else if (!isFullReady && downloadState is MediaDownloadState.Failed) {
+		} else if (onDownloadClick != null && !isFullReady && downloadState is MediaDownloadState.Failed) {
 			MediaTransferOverlay(
 				state = MediaTransferUiState(
 					phase = MediaTransferPhase.Failed,
@@ -594,7 +598,7 @@ private fun SingleImageCell(
 					remoteUrl?.let { onDownloadClick?.invoke(it) }
 				},
 			)
-		} else if (!isFullReady && !remoteUrl.isNullOrBlank()) {
+		} else if (onDownloadClick != null && !isFullReady && !remoteUrl.isNullOrBlank()) {
 			val sizeStr = formatMediaFileSize(item.sizeBytes)
 			MediaTransferOverlay(
 				state = MediaTransferUiState(
