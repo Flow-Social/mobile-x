@@ -349,7 +349,8 @@ fun SharedCommentsRoute(
 
 				is ChatScreenUiState.HasData -> {
 					val currentHasDataState = hasDataState ?: return@ChatScreenBody
- 					HasDataState(
+						Box {
+						HasDataState(
  						state = currentHasDataState,
  						onChatBubbleClick = {},
 						onChatBubbleLongClick = {},
@@ -463,8 +464,12 @@ fun SharedCommentsRoute(
 								onRetryUpload = onRetry,
 							)
 						},
-						modifier = contentModifier.background(MaterialTheme.colorScheme.surfaceContainer)
-					)
+							modifier = contentModifier.background(MaterialTheme.colorScheme.surfaceContainer)
+						)
+							currentHasDataState.mutationError?.let { error ->
+								Text(error, color = MaterialTheme.colorScheme.error, modifier = Modifier.align(Alignment.BottomCenter))
+							}
+						}
 				}
 			}
 		},

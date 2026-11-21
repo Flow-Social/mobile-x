@@ -110,6 +110,7 @@ interface ChatScreenUiState {
 		val typingUserNames: List<String> = emptyList(),
 		val pinnedMessages: List<ChatMessage> = emptyList(),
 		val messageToEditId: Long? = null,
+		val mutationError: String? = null,
 		val scrollToBottomRequestToken: Long = 0L,
 		val scrollToBottomBadgeCount: Int = 0,
 		val peerLastReadMessageId: Long = 0L,

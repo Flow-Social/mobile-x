@@ -35,6 +35,7 @@ internal data class CommentsVmState(
 	val messageFieldReply: MessageFieldReply? = null,
 	val highlightedMessageId: Long? = null,
 	val messageToEditId: Long? = null,
+	val mutationError: String? = null,
 	val scrollToBottomRequestToken: Long = 0L,
 	val lastSuccessfulLoadAt: Long = 0L,
 	val timelineSessionToken: Long = 0L
@@ -94,6 +95,7 @@ internal data class CommentsVmState(
 					typingUserNames = emptyList(),
 					pinnedMessages = emptyList(),
 					messageToEditId = messageToEditId,
+					mutationError = mutationError,
 					scrollRequest = scrollToBottomRequestToken
 						.takeIf { token -> token > 0L }
 						?.let(::ChatScrollRequest),

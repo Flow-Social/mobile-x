@@ -540,7 +540,7 @@ class CommentsStateHolder(
 
 	override fun updateMessageInputField(newValue: String) {
 		val trimmed = newValue.trimToCodePointLimit(DEFAULT_CHAT_MESSAGE_MAX_LENGTH)
-		_state.update { it.copy(messageFieldValue = trimmed) }
+		_state.update { it.copy(messageFieldValue = trimmed, mutationError = null) }
 	}
 
 	override fun setOnCommentCountDelta(listener: ((postId: String, delta: Int) -> Unit)?) {
@@ -719,7 +719,8 @@ class CommentsStateHolder(
 			it.copy(
 				messageToEditId = messageId,
 				messageFieldValue = currentText,
-				messageFieldReply = null
+				messageFieldReply = null,
+				mutationError = null
 			)
 		}
 	}
@@ -770,6 +771,7 @@ class CommentsStateHolder(
 
 				is UpdateDataResponse.Failure -> {
 					logger.d("CommentsViewModel.editComment", "Failed to update comment")
+					_state.update { it.copy(mutationError = "Не удалось изменить комментарий") }
 				}
 			}
 		}
