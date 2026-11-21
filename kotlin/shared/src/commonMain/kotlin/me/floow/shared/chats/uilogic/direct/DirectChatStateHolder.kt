@@ -1340,6 +1340,20 @@ class DirectChatStateHolder(
 					if (event.lastReadMessageId > readTracker.lastMarkedReadMessageId) {
 						readTracker.initializeLastMarkedRead(event.lastReadMessageId)
 					}
+					if (event.peerLastReadMessageId != null) {
+						_state.update { current ->
+							when (current) {
+								is DirectChatScreenState.HasData -> {
+									val peerRead = event.peerLastReadMessageId.coerceAtLeast(0L)
+									current.copy(
+										peerLastReadMessageId = peerRead,
+										messages = timelineReducer.applyPeerReadState(current.messages, peerRead),
+									)
+								}
+								else -> current
+							}
+						}
+					}
 				}
 				is ChatRealtimeEvent.MessageUpserted -> {
 					_state.update { current ->

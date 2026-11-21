@@ -179,7 +179,8 @@ interface DirectChatsLocalStore {
 
 	suspend fun applyPeerLastReadUpTo(
 		conversationId: Long,
-		messageId: Long
+		messageId: Long,
+		actorUserId: String? = null,
 	)
 
 	suspend fun updateMessageDeliveryStatus(

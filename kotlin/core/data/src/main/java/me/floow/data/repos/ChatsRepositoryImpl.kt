@@ -1200,7 +1200,8 @@ class ChatsRepositoryImpl(
 				unreadCount = event.unreadCount,
 				firstUnreadId = event.firstUnreadId,
 				maxMessageId = event.maxMessageId,
-				readStateVersion = event.readStateVersion
+				readStateVersion = event.readStateVersion,
+				peerLastReadMessageId = event.peerLastReadMessageId
 			).also {
 				applyReadState(event)
 			}
@@ -1237,10 +1238,13 @@ class ChatsRepositoryImpl(
 				readStateVersion = event.readStateVersion
 			).also {
 				applyReadState(event)
-				event.actorLastReadMessageId?.let { messageId ->
+					event.actorLastReadMessageId
+						.takeIf { it != null && it > 0L }
+						?.let { messageId ->
 					localStore.applyPeerLastReadUpTo(
 						conversationId = event.conversationId,
-						messageId = messageId
+						messageId = messageId,
+						actorUserId = event.actorUserId,
 					)
 				}
 				invalidateConversationsMemoryCache()

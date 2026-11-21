@@ -73,6 +73,7 @@ private fun DirectChatRealtimeEvent.toSharedEvent(selfUserId: String?): ChatReal
 		lastReadMessageId = lastReadMessageId,
 		unreadCount = unreadCount,
 		maxMessageId = maxMessageId,
+		peerLastReadMessageId = peerLastReadMessageId,
 	)
 	is DirectChatRealtimeEvent.ResyncRequired -> ChatRealtimeEvent.ResyncRequired
 }

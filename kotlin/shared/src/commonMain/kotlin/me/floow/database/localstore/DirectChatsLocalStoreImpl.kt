@@ -1042,10 +1042,12 @@ class DirectChatsLocalStoreImpl(
 
 	override suspend fun applyPeerLastReadUpTo(
 		conversationId: Long,
-		messageId: Long
+		messageId: Long,
+		actorUserId: String?,
 	) {
 		if (conversationId <= 0L || messageId <= 0L) return
 		database.withTransaction {
+			if (actorUserId != null && dao.getConversationById(conversationId)?.peerId != actorUserId) return@withTransaction
 			dao.applyPeerLastReadState(
 				conversationId = conversationId,
 				messageId = messageId

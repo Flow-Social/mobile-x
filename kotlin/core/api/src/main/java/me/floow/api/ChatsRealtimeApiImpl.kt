@@ -234,6 +234,7 @@ private fun parseRealtimeEvent(rawText: String): ChatsRealtimeEvent? {
 		?: 0
 	val firstUnreadId = root.longOrNullFlexible("first_unread_id")
 	val maxMessageId = root.longOrNullFlexible("max_message_id") ?: 0L
+		val peerLastReadMessageId = root.longOrNullFlexible("peer_last_read_message_id")
 
 	return when (type) {
 		REALTIME_EVENT_HELLO -> {
@@ -245,7 +246,8 @@ private fun parseRealtimeEvent(rawText: String): ChatsRealtimeEvent? {
 				lastReadMessageId = lastReadMessageId,
 				unreadCount = unreadCount,
 				firstUnreadId = firstUnreadId,
-				maxMessageId = maxMessageId
+				maxMessageId = maxMessageId,
+				peerLastReadMessageId = peerLastReadMessageId
 			)
 		}
 

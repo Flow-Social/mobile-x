@@ -229,7 +229,7 @@ class ChatsRepositoryIdempotencyTest {
 		var appliedPeerLastRead: Pair<Long, Long>? = null
 		override suspend fun applyReadState(state: DirectChatReadState) {}
 		override suspend fun applyLocalReadUpTo(conversationId: Long, messageId: Long): DirectChatReadState? = throw NotImplementedError()
-		override suspend fun applyPeerLastReadUpTo(conversationId: Long, messageId: Long) {
+		override suspend fun applyPeerLastReadUpTo(conversationId: Long, messageId: Long, actorUserId: String?) {
 			appliedPeerLastRead = conversationId to messageId
 		}
 		override suspend fun updateMessageDeliveryStatus(conversationId: Long, messageId: Long, deliveryStatus: me.floow.domain.models.MessageDeliveryStatus) = throw NotImplementedError()

@@ -181,7 +181,8 @@ sealed interface DirectChatRealtimeEvent {
 		val unreadCount: Int,
 		val firstUnreadId: Long?,
 		val maxMessageId: Long,
-		val readStateVersion: Long = 0L
+		val readStateVersion: Long = 0L,
+		val peerLastReadMessageId: Long? = null,
 	) : DirectChatRealtimeEvent
 
 	data class MessageCreated(

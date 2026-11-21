@@ -382,6 +382,7 @@ class AndroidChatThreadRepository(
     override suspend fun markReadUpTo(conversationId: Long, messageId: Long): Result<Unit> = runCatching {
         if (conversationId <= 0L || messageId <= 0L) return@runCatching
         val accountId = authenticationManager.getSelfUserIdOrNull() ?: return@runCatching
+        chatsRepository.applyLocalReadUpTo(conversationId, messageId)
         progress.enqueue(accountId, conversationId, messageId)
     }
 

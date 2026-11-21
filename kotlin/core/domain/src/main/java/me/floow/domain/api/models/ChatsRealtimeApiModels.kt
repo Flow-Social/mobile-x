@@ -18,7 +18,8 @@ sealed interface ChatsRealtimeEvent {
 		override val unreadCount: Int,
 		override val firstUnreadId: Long?,
 		override val maxMessageId: Long,
-		override val readStateVersion: Long = 0L
+		override val readStateVersion: Long = 0L,
+		val peerLastReadMessageId: Long? = null,
 	) : ChatsRealtimeEvent
 
 	data class MessageCreated(

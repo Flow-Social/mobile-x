@@ -374,7 +374,7 @@ private fun parseRealtimeEvent(raw: String): ParsedRealtimeEvent? {
 				displayName = root.stringOrNullFlexible("actor_name").orEmpty(),
 				isTyping = root.booleanOrNullFlexible("typing") ?: true,
 				action = root.stringOrNullFlexible("typing_action") ?: "typing",
-				typingTtlMs = root.longOrNullFlexible("typing_ttl_ms") ?: 2_200L,
+				typingTtlMs = root.longOrNullFlexible("typing_ttl_ms") ?: 4_500L,
 			),
 		)
 		"conversation_deleted" -> ParsedRealtimeEvent(
