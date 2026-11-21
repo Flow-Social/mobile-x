@@ -78,6 +78,7 @@ class IosMediaDownloadManager(
 
     private val activeJobs = mutableMapOf<String, Job>()
     private val jobsLock = NSLock()
+    private val pendingAutoDownloads = linkedMapOf<String, Pair<DownloadableMediaType, Long>>()
     private val downloadLimit = Semaphore(3)
     private val cacheTrimMutex = Mutex()
     private val fileCacheLimitBytes = 256L * 1024L * 1024L
@@ -90,6 +91,10 @@ class IosMediaDownloadManager(
                 nw_path_uses_interface_type(path, nw_interface_type_wifi) -> 1
                 nw_path_uses_interface_type(path, nw_interface_type_cellular) -> 2
                 else -> 0
+            }
+            if (networkKind.value != 0) {
+                val pending = withJobsLock { pendingAutoDownloads.toMap().also { pendingAutoDownloads.clear() } }
+                pending.forEach { (url, request) -> enqueueAutoDownload(url, request.first, request.second) }
             }
         }
         nw_path_monitor_set_queue(monitor, dispatch_get_main_queue())
@@ -268,19 +273,30 @@ class IosMediaDownloadManager(
         // NWPath does not expose roaming status. Require roaming permission for
         // cellular downloads until that status is available from the platform.
         val currentNetwork = networkKind.value
-        if (currentNetwork == 1 && !config.wifiEnabled) return
-        if (currentNetwork == 2 && (!config.cellularEnabled || !config.roamingEnabled)) return
-        if (currentNetwork == 0) return
+        val allowedNetwork = when (currentNetwork) {
+            1 -> config.wifiEnabled
+            2 -> config.cellularEnabled && config.roamingEnabled
+            else -> false
+        }
+        if (!allowedNetwork) {
+            withJobsLock {
+                if (pendingAutoDownloads.size < 100 || pendingAutoDownloads.containsKey(url)) {
+                    pendingAutoDownloads[url] = mediaType to sizeBytes
+                }
+            }
+            return
+        }
+        withJobsLock { pendingAutoDownloads.remove(url) }
         enqueue(url, mediaType, MediaDownloadPriority.BACKGROUND)
     }
 
     override fun cancel(url: String) {
-        withJobsLock { activeJobs.remove(url) }?.cancel()
+        withJobsLock { pendingAutoDownloads.remove(url); activeJobs.remove(url) }?.cancel()
         _states.update { it - url }
     }
 
     override fun resetAll() {
-        val jobs = withJobsLock { activeJobs.values.toList().also { activeJobs.clear() } }
+        val jobs = withJobsLock { activeJobs.values.toList().also { activeJobs.clear(); pendingAutoDownloads.clear() } }
         jobs.forEach { it.cancel() }
         _states.value = emptyMap()
     }

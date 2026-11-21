@@ -397,13 +397,14 @@ class MediaDownloadManager(
         }
 
         val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            ?: return true
-        val network = cm.activeNetwork ?: return true
-        val caps = cm.getNetworkCapabilities(network) ?: return true
+            ?: return false
+        val network = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
 
         val isWifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
             caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
         val isCellular = caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+        if (!isWifi && !isCellular) return false
         val isRoaming = isCellular && !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING)
 
         if (isRoaming && !config.roamingEnabled) {
