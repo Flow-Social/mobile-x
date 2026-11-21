@@ -34,6 +34,7 @@ import me.floow.uikit.chat.input.rememberChatInputController
 import me.floow.uikit.chat.input.rememberChatInputLayoutState
 import me.floow.uikit.chat.model.ChatContextMenuAction
 import me.floow.uikit.chat.model.ChatLayoutMode
+import me.floow.uikit.chat.model.ChatPaginationEdge
 import me.floow.uikit.chat.model.ChatMessage
 import me.floow.uikit.chat.model.ChatScreenConfig
 import me.floow.uikit.chat.model.ChatScreenUiState
@@ -78,6 +79,7 @@ fun SharedCommentsRoute(
 	val config = remember {
 		ChatScreenConfig(
 			layoutMode = ChatLayoutMode.OldestAtTop,
+			paginationEdge = ChatPaginationEdge.NewerAtEnd,
 			scrollToBottomOnInitialLoad = false,
 			showTypingIndicator = false,
 			showPinActions = false,

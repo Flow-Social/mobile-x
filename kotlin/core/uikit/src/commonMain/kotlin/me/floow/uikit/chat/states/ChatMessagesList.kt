@@ -777,12 +777,15 @@ internal fun rememberChatMessagesPositioningState(
 			.collectLatest { (totalItems, firstVisibleIndex, lastVisibleIndex) ->
 				if (totalItems <= 0) return@collectLatest
 				val threshold = olderMessagesPrefetchWindowSize.coerceAtLeast(1)
-				val remainingToTop = if (isReverseLayout) {
+					val loadAtEnd = config.paginationEdge == me.floow.uikit.chat.model.ChatPaginationEdge.NewerAtEnd
+					val remainingToLoadEdge = if (loadAtEnd) {
+						(totalItems - 1 - lastVisibleIndex).coerceAtLeast(0)
+					} else if (isReverseLayout) {
 					(totalItems - 1 - lastVisibleIndex).coerceAtLeast(0)
 				} else {
 					firstVisibleIndex.coerceAtLeast(0)
 				}
-				if (remainingToTop <= threshold) {
+					if (remainingToLoadEdge <= threshold) {
 					onLoadMore()
 				}
 			}
