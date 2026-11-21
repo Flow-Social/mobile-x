@@ -362,6 +362,7 @@ class CommentsStateHolder(
 
 		_state.update { it.copy(isLoading = true, isError = false) }
 		scope.launch {
+			try {
 			when (
 				val result = if (anchorCommentId != null) {
 					val contextResult = commentsRepository.getCommentsContext(
@@ -394,6 +395,7 @@ class CommentsStateHolder(
 				}
 			) {
 				is GetDataResponse.Success -> {
+					if (_state.value.postId != current.postId) return@launch
 					lastQueuedReadUpToSeq = maxOf(lastQueuedReadUpToSeq, result.data.lastReadSeq)
 					lastRealtimeSeq = maxOf(lastRealtimeSeq, result.data.maxSeq)
 					val orderState = createInitialCommentOrder(result.data.items.map { it.id })
@@ -426,9 +428,16 @@ class CommentsStateHolder(
 				}
 
 				is GetDataResponse.Error -> {
+					if (_state.value.postId != current.postId) return@launch
 					logger.d("CommentsViewModel.loadInitial", "Failed to load comments")
 					_state.update { it.copy(isLoading = false, isError = true) }
 				}
+			}
+			} catch (cancelled: kotlinx.coroutines.CancellationException) {
+				throw cancelled
+			} catch (error: Exception) {
+				logger.d("CommentsViewModel.loadInitial", "Failed to load comments: ${error.message}")
+				_state.update { if (it.postId == current.postId) it.copy(isLoading = false, isError = true) else it }
 			}
 		}
 	}
@@ -456,8 +465,10 @@ class CommentsStateHolder(
 
 		_state.update { it.copy(isLoadingMore = true) }
 		scope.launch {
+			try {
 			when (val result = commentsRepository.getComments(current.postId, current.nextCursor, COMMENTS_PAGE_SIZE)) {
 				is GetDataResponse.Success -> {
+					if (_state.value.postId != current.postId) return@launch
 					lastQueuedReadUpToSeq = maxOf(lastQueuedReadUpToSeq, result.data.lastReadSeq)
 					lastRealtimeSeq = maxOf(lastRealtimeSeq, result.data.maxSeq)
 					_state.update { state ->
@@ -486,7 +497,7 @@ class CommentsStateHolder(
 							nextCommentOrder = orderState.nextOrder,
 							commentIdByMessageId = commentIdByMessageId,
 							messageIdByCommentId = messageIdByCommentId,
-							nextCursor = result.data.nextCursor,
+							nextCursor = result.data.nextCursor?.takeUnless { it == current.nextCursor },
 							isLoadingMore = false,
 							lastSuccessfulLoadAt = currentTimeMillis()
 						)
@@ -500,9 +511,16 @@ class CommentsStateHolder(
 				}
 
 				is GetDataResponse.Error -> {
+					if (_state.value.postId != current.postId) return@launch
 					logger.d("CommentsViewModel.loadMore", "Failed to load more comments")
 					_state.update { it.copy(isLoadingMore = false) }
 				}
+			}
+			} catch (cancelled: kotlinx.coroutines.CancellationException) {
+				throw cancelled
+			} catch (error: Exception) {
+				logger.d("CommentsViewModel.loadMore", "Failed to load more comments: ${error.message}")
+				_state.update { if (it.postId == current.postId) it.copy(isLoadingMore = false) else it }
 			}
 		}
 	}

@@ -62,6 +62,7 @@ class RepliesStateHolder(
 	) {
 		_state.value = RepliesScreenState.Loading
 		scope.launch {
+			try {
 			repository.load(openMode = openMode, anchorSeq = anchorSeq)
 				.onSuccess { data ->
 						val presentation = projectRepliesPresentation(
@@ -86,6 +87,11 @@ class RepliesStateHolder(
 				.onFailure {
 					_state.value = RepliesScreenState.Error(it.message ?: "replies load failed")
 				}
+			} catch (cancelled: kotlinx.coroutines.CancellationException) {
+				throw cancelled
+			} catch (error: Exception) {
+				_state.value = RepliesScreenState.Error(error.message ?: "replies load failed")
+			}
 		}
 	}
 

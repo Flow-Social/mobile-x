@@ -45,7 +45,17 @@ fun SharedPostDeepLinkRoute(
     LaunchedEffect(postId, username, postsRepository, profileRepository) {
         state = PostDeepLinkLoadState.Loading
 
-        val postResponse = postsRepository.getPostById(postId)
+        val postResponse = try {
+            postsRepository.getPostById(postId)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            state = PostDeepLinkLoadState.Error(
+                title = "Пост не найден",
+                description = "Не удалось загрузить пост.",
+            )
+            return@LaunchedEffect
+        }
         if (postResponse !is GetDataResponse.Success) {
             state = PostDeepLinkLoadState.Error(
                 title = "Пост не найден",
@@ -66,7 +76,13 @@ fun SharedPostDeepLinkRoute(
         }
 
         var isSelf = false
-        val selfResponse = profileRepository.getSelfData()
+        val selfResponse = try {
+            profileRepository.getSelfData()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
         if (selfResponse is GetDataResponse.Success) {
             val selfUsername = selfResponse.data.username?.value
             isSelf = !selfUsername.isNullOrBlank() && selfUsername == post.author.username?.value

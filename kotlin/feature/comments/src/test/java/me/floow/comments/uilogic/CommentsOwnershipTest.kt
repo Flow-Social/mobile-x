@@ -8,6 +8,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.runBlocking
 import me.floow.domain.auth.AuthenticationManager
 import me.floow.domain.auth.models.AuthState
@@ -34,6 +36,26 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CommentsOwnershipTest {
+
+	@Test
+	fun `unexpected request failure ends comments loading`() = runBlocking {
+		val holder = CommentsStateHolder(
+			commentsRepository = TestCommentsRepository(emptyList(), shouldThrow = true),
+			commentsReadCursorStore = TestCommentsReadCursorStore(),
+			authenticationManager = TestAuthenticationManager(signedIn = true, selfUserId = "self"),
+			logger = TestLogger(),
+			scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+		)
+		holder.setInitialData(
+			postId = "post_error", postAuthorId = "author", postAuthorName = "Author",
+			postAuthorAvatarUrl = null, postAuthorUsername = null, postImageUrls = emptyList(),
+			postImageVariants = emptyList(), postDescription = null, postCreatedAt = 0L,
+			postLikesCount = 0, defaultTitle = "Comments",
+		)
+		holder.loadInitial(null)
+		withTimeout(2_000L) { holder.state.first { it is ChatScreenUiState.Error } }
+		holder.dispose()
+	}
 
 	@Test
 	fun `loaded comments flip to mine after self user id restore`() = runBlocking {
@@ -287,7 +309,8 @@ private fun comment(
 )
 
 private class TestCommentsRepository(
-	private val initialComments: List<Comment>
+	private val initialComments: List<Comment>,
+	private val shouldThrow: Boolean = false,
 ) : CommentsRepository {
 	override suspend fun getComments(
 		postId: String,
@@ -297,6 +320,7 @@ private class TestCommentsRepository(
 		anchorBefore: Int?,
 		anchorAfter: Int?
 	): GetDataResponse<CommentsPage> {
+		if (shouldThrow) error("Simulated comments request failure")
 		return GetDataResponse.Success(
 			CommentsPage(
 				items = initialComments,

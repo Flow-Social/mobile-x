@@ -563,7 +563,7 @@ private fun SingleImageCell(
 					item.clientMessageId?.let { onRetryUpload?.invoke(it) }
 				},
 			)
-		} else if (downloadState is MediaDownloadState.Downloading) {
+		} else if (!isFullReady && downloadState is MediaDownloadState.Downloading) {
 			MediaTransferOverlay(
 				state = MediaTransferUiState(
 					phase = MediaTransferPhase.Downloading,
@@ -579,7 +579,7 @@ private fun SingleImageCell(
 					remoteUrl?.let { onCancelDownload?.invoke(it) }
 				},
 			)
-		} else if (downloadState is MediaDownloadState.Failed) {
+		} else if (!isFullReady && downloadState is MediaDownloadState.Failed) {
 			MediaTransferOverlay(
 				state = MediaTransferUiState(
 					phase = MediaTransferPhase.Failed,

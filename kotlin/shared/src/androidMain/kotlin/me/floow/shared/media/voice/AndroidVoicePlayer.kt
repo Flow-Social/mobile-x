@@ -8,6 +8,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -71,6 +72,12 @@ class AndroidVoicePlayer(
             } else {
                 stopProgressPolling()
             }
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            stopProgressPolling()
+            currentSource = null
+            _state.update { it.copy(isPlaying = false, isBuffering = false) }
         }
     }
 
@@ -140,9 +147,6 @@ class AndroidVoicePlayer(
         player.stop()
         player.setMediaItem(mediaItem)
         player.playbackParameters = PlaybackParameters(_state.value.speed)
-        player.prepare()
-        player.playWhenReady = true
-
         _state.update {
             it.copy(
                 activeMessageId = messageId,
@@ -153,6 +157,8 @@ class AndroidVoicePlayer(
                 durationMs = durationMs,
             )
         }
+        player.prepare()
+        player.playWhenReady = true
     }
 
     override fun pause() {

@@ -543,6 +543,11 @@ class SharedFeedStateHolder(
                     extras = "items=${vmState.value.items.size}",
                 )
                 vmState.update { it.copy(isLoading = false, isLoadingNext = false) }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                logger.d("SharedFeedStateHolder.loadData", "Feed load failed: ${error.message}")
+                vmState.update { it.copy(isLoading = false, isLoadingNext = false, isError = it.items.isEmpty()) }
             } finally {
                 isLoadingData = false
             }

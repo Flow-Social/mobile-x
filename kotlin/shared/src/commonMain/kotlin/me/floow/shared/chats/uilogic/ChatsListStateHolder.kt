@@ -70,6 +70,7 @@ class ChatsListStateHolder(
 			_state.value = ChatsScreenState.Loading
 		}
 		scope.launch {
+			try {
 			repository.refreshChats()
 				.onSuccess { chats ->
 					didNetworkRefresh = true
@@ -90,7 +91,15 @@ class ChatsListStateHolder(
 						_state.value = ChatsScreenState.Error
 					}
 				}
-			isLoading = false
+			} catch (cancelled: kotlinx.coroutines.CancellationException) {
+				throw cancelled
+			} catch (_: Exception) {
+				if (!hasLocalData && _state.value !is ChatsScreenState.HasData && _state.value !is ChatsScreenState.NoChats) {
+					_state.value = ChatsScreenState.Error
+				}
+			} finally {
+				isLoading = false
+			}
 		}
 	}
 
@@ -108,6 +117,7 @@ class ChatsListStateHolder(
 		if (!current.hasMore || current.isLoadingMore) return
 		isLoadingMore = true
 		scope.launch {
+			try {
 			repository.loadMoreChats()
 				.onFailure {
 					val state = _state.value as? ChatsScreenState.HasData ?: return@onFailure
@@ -116,7 +126,14 @@ class ChatsListStateHolder(
 						loadMoreError = true,
 					)
 				}
-			isLoadingMore = false
+			} catch (cancelled: kotlinx.coroutines.CancellationException) {
+				throw cancelled
+			} catch (_: Exception) {
+				val state = _state.value as? ChatsScreenState.HasData
+				if (state != null) _state.value = state.copy(isLoadingMore = false, loadMoreError = true)
+			} finally {
+				isLoadingMore = false
+			}
 		}
 	}
 

@@ -896,7 +896,16 @@ internal fun FlowPostRoute(
         if (postModel == null) {
             isLoading = true
         }
-        when (val res = postsRepository.getPostById(postId)) {
+        val result = try {
+            postsRepository.getPostById(postId)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            if (postModel == null) errorMessage = "Не удалось загрузить пост"
+            isLoading = false
+            return@LaunchedEffect
+        }
+        when (val res = result) {
             is GetDataResponse.Success<Post> -> {
                 val post = res.data
                 onPostCached?.invoke(post)
