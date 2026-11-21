@@ -1,5 +1,7 @@
 package me.floow.shared.post.ui
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -380,7 +382,7 @@ fun PostScreen(
                                     imageVector = me.floow.assetboard.shared.AssetIconsFilledMoreHoriz,
                                     contentDescription = "Действия",
                                     tint = MaterialTheme.colorScheme.onBackground,
-                                    modifier = Modifier.size(20.dp)
+                                    modifier = Modifier.size(FlowIconSize.Compact)
                                 )
                             }
                             DropdownMenu(
@@ -525,7 +527,8 @@ fun PostScreen(
                             IconButton(onClick = onBackClick) {
                                 Icon(
                                     imageVector = me.floow.assetboard.shared.AssetIconsAutoMirroredFilledArrowBack,
-                                    contentDescription = "Назад"
+                                    contentDescription = "Назад",
+                        modifier = Modifier.size(FlowIconSize.Default)
                                 )
                             }
                         },
@@ -652,7 +655,7 @@ fun PostScreen(
                                     imageVector = me.floow.assetboard.shared.AssetIconsFilledFavorite,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(FlowIconSize.Compact)
                                 )
                                 Text(
                                     text = model.likesCount.toString(),
@@ -844,6 +847,7 @@ private fun ProfileModalFeedPostFooter(
                 imageVector = me.floow.assetboard.shared.AssetIconsAutoMirroredFilledKeyboardArrowRight,
                 contentDescription = "Открыть комментарии",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(FlowIconSize.Compact),
             )
         }
     }
@@ -932,7 +936,8 @@ private fun PostCommentsFooter(
             Icon(
                 imageVector = me.floow.assetboard.shared.AssetIconsAutoMirroredFilledKeyboardArrowRight,
                 contentDescription = "Открыть комментарии",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(FlowIconSize.Compact)
             )
         }
     }

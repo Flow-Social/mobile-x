@@ -1,5 +1,7 @@
 package me.floow.shared.profile.ui
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -60,7 +62,7 @@ fun LikesLabel(
                 .align(Alignment.CenterStart)
                 .offset(x = (-18).dp, y = 4.dp)
                 .rotate(-8f)
-                .size(27.dp)
+                .size(FlowIconSize.Default)
         )
 
         Box(
@@ -99,7 +101,7 @@ fun LikesLabel(
                 .align(Alignment.TopStart)
                 .offset(x = 1.dp, y = (-9).dp)
                 .rotate(14f)
-                .size(22.dp)
+                .size(FlowIconSize.Default)
         )
     }
 }

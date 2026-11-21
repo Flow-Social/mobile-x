@@ -1,5 +1,7 @@
 package me.floow.shared.chats.ui
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -186,7 +188,8 @@ private fun ChatListItem(
 					Icon(
 						painter = mutedIcon,
 						contentDescription = null,
-						tint = Color.Unspecified,
+						tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(FlowIconSize.Status),
 					)
 				}
 
@@ -197,19 +200,20 @@ private fun ChatListItem(
 							imageVector = me.floow.assetboard.shared.AssetIconsOutlinedSchedule,
 							contentDescription = null,
 							tint = MaterialTheme.colorScheme.onSurfaceVariant,
-							modifier = Modifier.size(16.dp),
+							modifier = Modifier.size(FlowIconSize.Delivery),
 						)
 						ChatDeliveryStatus.Failed -> Icon(
 							imageVector = me.floow.assetboard.shared.AssetIconsOutlinedErrorOutline,
 							contentDescription = null,
 							tint = MaterialTheme.colorScheme.error,
-							modifier = Modifier.size(16.dp),
+							modifier = Modifier.size(FlowIconSize.Delivery),
 						)
 						ChatDeliveryStatus.Sent,
 						ChatDeliveryStatus.Read -> Icon(
 							painter = if (chat.deliveryStatus == ChatDeliveryStatus.Read) readIcon else sentIcon,
 							contentDescription = null,
-							tint = Color.Unspecified,
+							tint = if (chat.deliveryStatus == ChatDeliveryStatus.Read) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(FlowIconSize.Delivery),
 						)
 					}
 				}
@@ -220,7 +224,7 @@ private fun ChatListItem(
 						imageVector = me.floow.assetboard.shared.AssetIconsFilledPushPin,
 						contentDescription = null,
 						tint = MaterialTheme.colorScheme.primary,
-						modifier = Modifier.size(15.dp),
+						modifier = Modifier.size(FlowIconSize.Status),
 					)
 				}
 
@@ -335,7 +339,7 @@ private fun AvatarBox(
 						imageVector = me.floow.assetboard.shared.AssetIconsFilledBookmark,
 						contentDescription = null,
 						tint = MaterialTheme.colorScheme.onPrimary,
-						modifier = Modifier.size(26.dp),
+						modifier = Modifier.size(FlowIconSize.Default),
 					)
 				}
 			}

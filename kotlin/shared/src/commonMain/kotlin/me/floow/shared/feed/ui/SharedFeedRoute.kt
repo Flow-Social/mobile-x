@@ -1,5 +1,7 @@
 package me.floow.shared.feed.ui
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
@@ -12,8 +14,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.dp
 import flow.shared.generated.resources.Res
 import flow.shared.generated.resources.plus_icon
 import me.floow.domain.models.Post
@@ -24,6 +29,7 @@ import flow.shared.generated.resources.feed_bottom_nav_label
 import me.floow.shared.feed.uilogic.SharedFeedOwner
 import me.floow.shared.feed.uilogic.SharedFeedUiEffect
 import me.floow.shared.profile.ui.model.ProfilePostItem
+import me.floow.uikit.components.buttons.SolidOvalIconButton
 import me.floow.uikit.components.topbar.TitleTopBarWithActionButton
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -99,12 +105,14 @@ fun SharedFeedRoute(
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Medium,
                 ),
-                onActionButtonClick = onPostCreateClick,
-                icon = {
-                    Icon(
-                        painter = painterResource(Res.drawable.plus_icon),
-                        contentDescription = null,
-                    )
+                actionButton = {
+                    SolidOvalIconButton(onClick = onPostCreateClick) {
+                        Icon(
+                            painter = painterResource(Res.drawable.plus_icon),
+                            modifier = Modifier.size(FlowIconSize.TopBar).padding(FlowIconSize.TopBarAddInset),
+                            contentDescription = null,
+                        )
+                    }
                 },
             )
         },

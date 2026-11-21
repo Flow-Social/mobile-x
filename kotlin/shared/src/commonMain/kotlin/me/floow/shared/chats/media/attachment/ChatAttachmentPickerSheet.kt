@@ -1,5 +1,7 @@
 package me.floow.shared.chats.media.attachment
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
@@ -168,7 +170,7 @@ fun ChatAttachmentPickerSheet(
                                 imageVector = me.floow.assetboard.shared.AssetIconsFilledClose,
                                 contentDescription = "Закрыть",
                                 tint = textColor.copy(alpha = 0.8f),
-                                modifier = Modifier.size(20.dp),
+                                modifier = Modifier.size(FlowIconSize.Default),
                             )
                         }
                         Text(
@@ -421,7 +423,7 @@ fun ChatAttachmentPickerSheet(
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Spacer(Modifier.width(8.dp))
-                            Icon(me.floow.assetboard.shared.AssetIconsFilledCheck, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(me.floow.assetboard.shared.AssetIconsFilledCheck, contentDescription = null, modifier = Modifier.size(FlowIconSize.Compact))
                         }
                     }
                 }

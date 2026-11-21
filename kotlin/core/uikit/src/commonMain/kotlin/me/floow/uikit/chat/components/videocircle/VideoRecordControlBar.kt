@@ -1,5 +1,7 @@
 package me.floow.uikit.chat.components.videocircle
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -68,7 +70,7 @@ fun VideoRecordControlBar(
                     imageVector = me.floow.assetboard.coreuikit.AssetIconsFilledCameraswitch,
                     contentDescription = "switch",
                     tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(24.dp),
+                    modifier = Modifier.size(FlowIconSize.Default),
                 )
             }
             Spacer(modifier = Modifier.width(16.dp))

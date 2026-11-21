@@ -1,5 +1,7 @@
 package me.floow.shared.profile.ui.segments.buttons
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -56,7 +58,7 @@ fun ProfileButtonsSegment(
                     if (isSelf) Res.drawable.add_post_outline_icon else Res.drawable.chats_icon
                 ),
                 contentDescription = null,
-                modifier = Modifier.size(27.dp),
+                modifier = Modifier.size(FlowIconSize.ProfileAction),
                 tint = Color.White
             )
 
@@ -90,7 +92,7 @@ fun ProfileButtonsSegment(
                     if (isSelf) Res.drawable.edit_icon else Res.drawable.share_icon
                 ),
                 contentDescription = null,
-                modifier = Modifier.size(27.dp),
+                modifier = Modifier.size(FlowIconSize.ProfileAction),
                 tint = Color.White
             )
 

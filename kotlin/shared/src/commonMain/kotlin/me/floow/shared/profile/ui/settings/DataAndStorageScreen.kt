@@ -1,5 +1,7 @@
 package me.floow.shared.profile.ui.settings
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -233,6 +235,7 @@ private fun DataAndStorageTopBar(onBackClick: () -> Unit) {
                 imageVector = me.floow.assetboard.shared.AssetIconsAutoMirroredFilledArrowBack,
                 contentDescription = "Назад",
                 tint = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.size(FlowIconSize.Default),
             )
         }
         Text(

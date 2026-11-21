@@ -1,5 +1,7 @@
 package me.floow.uikit.chat.components
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -309,7 +311,7 @@ private fun SwitchCameraButton(
             imageVector = me.floow.assetboard.coreuikit.AssetIconsFilledCameraswitch,
             contentDescription = "switch camera",
             tint = Color.White,
-            modifier = Modifier.size(24.dp),
+            modifier = Modifier.size(FlowIconSize.Default),
         )
     }
 }

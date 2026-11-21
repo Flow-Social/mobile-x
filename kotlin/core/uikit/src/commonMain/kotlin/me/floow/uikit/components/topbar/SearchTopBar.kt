@@ -1,5 +1,7 @@
 package me.floow.uikit.components.topbar
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -68,7 +70,7 @@ fun SearchTopBar(
 				Icon(
 					painter = painterResource(Res.drawable.nav_back_icon),
 					contentDescription = null,
-					modifier = Modifier.size(16.dp)
+					modifier = Modifier.size(FlowIconSize.Default)
 				)
 			}
 

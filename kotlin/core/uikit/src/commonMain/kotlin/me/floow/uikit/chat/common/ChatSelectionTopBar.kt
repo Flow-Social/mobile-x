@@ -1,5 +1,7 @@
 package me.floow.uikit.chat.common
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -57,6 +59,7 @@ fun ChatSelectionTopBar(
 				Icon(
 					imageVector = me.floow.assetboard.coreuikit.AssetIconsFilledClose,
 					contentDescription = closeContentDescription,
+                        modifier = Modifier.size(FlowIconSize.Default),
 				)
 			}
 
@@ -76,7 +79,7 @@ fun ChatSelectionTopBar(
 				Icon(
 					painter = painterResource(Res.drawable.chat_selection_copy_icon),
 					contentDescription = copyContentDescription,
-					modifier = Modifier.size(26.dp),
+					modifier = Modifier.size(FlowIconSize.Default),
 				)
 			}
 
@@ -87,7 +90,7 @@ fun ChatSelectionTopBar(
 				Icon(
 					painter = painterResource(Res.drawable.chat_selection_delete_icon),
 					contentDescription = deleteContentDescription,
-					modifier = Modifier.size(26.dp),
+					modifier = Modifier.size(FlowIconSize.Default),
 				)
 			}
 		}

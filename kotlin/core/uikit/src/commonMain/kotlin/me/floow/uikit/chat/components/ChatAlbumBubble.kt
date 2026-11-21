@@ -1,5 +1,7 @@
 package me.floow.uikit.chat.components
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -638,7 +640,7 @@ private fun SingleImageCell(
 						imageVector = me.floow.assetboard.coreuikit.AssetIconsFilledCheck,
 						contentDescription = null,
 						tint = Color.White,
-						modifier = Modifier.size(16.dp)
+						modifier = Modifier.size(FlowIconSize.Status)
 					)
 				}
 			}

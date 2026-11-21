@@ -1,5 +1,7 @@
 package me.floow.uikit.chat.components
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -45,7 +47,7 @@ fun MessageDeliveryStatusIcon(
     tint: Color = FlowStatusIconColor,
 ) {
     Box(
-        modifier = modifier.size(14.dp),
+        modifier = modifier.size(FlowIconSize.Delivery),
         contentAlignment = Alignment.Center
     ) {
         when (status) {
@@ -64,7 +66,7 @@ fun MessageDeliveryStatusIcon(
                     contentDescription = "Sending",
                     tint = tint,
                     modifier = Modifier
-                        .size(12.dp)
+                        .size(FlowIconSize.Delivery)
                         .graphicsLayer { rotationZ = rotation }
                 )
             }
@@ -74,7 +76,7 @@ fun MessageDeliveryStatusIcon(
                     contentDescription = "Failed",
                     tint = FlowStatusErrorColor,
                     modifier = Modifier
-                        .size(12.dp)
+                        .size(FlowIconSize.Delivery)
                         .then(if (onRetryClick != null) Modifier.clickable(onClick = onRetryClick) else Modifier)
                 )
             }
@@ -84,14 +86,14 @@ fun MessageDeliveryStatusIcon(
                         painter = painterResource(Res.drawable.status_checked),
                         contentDescription = "Read",
                         tint = tint,
-                        modifier = Modifier.size(width = 13.dp, height = 8.dp)
+                        modifier = Modifier.size(FlowIconSize.Delivery)
                     )
                 } else {
                     Icon(
                         painter = painterResource(Res.drawable.status_nochecked),
                         contentDescription = "Sent",
                         tint = tint,
-                        modifier = Modifier.size(width = 11.dp, height = 9.dp)
+                        modifier = Modifier.size(FlowIconSize.Delivery)
                     )
                 }
             }

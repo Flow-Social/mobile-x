@@ -1,5 +1,7 @@
 package me.floow.shared.profile.ui.segments.content
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -201,7 +203,7 @@ fun ProfilePostCard(
                             imageVector = me.floow.assetboard.shared.AssetIconsFilledFavorite,
                             contentDescription = null,
                             tint = Color.White,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(FlowIconSize.Status)
                         )
                     },
                     text = post.likesCount.toString()
@@ -215,7 +217,7 @@ fun ProfilePostCard(
                             painter = painterResource(Res.drawable.chats_icon),
                             contentDescription = null,
                             tint = Color.White,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(FlowIconSize.Status)
                         )
                     },
                     text = post.commentsCount.toString()

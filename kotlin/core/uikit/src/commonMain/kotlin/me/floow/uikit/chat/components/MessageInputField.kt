@@ -1,5 +1,7 @@
 package me.floow.uikit.chat.components
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.CubicBezierEasing
@@ -470,7 +472,7 @@ fun MessageInputField(
 							painter = painterResource(Res.drawable.chat_clip_icon),
 							contentDescription = "Прикрепить",
 							tint = iconTint,
-							modifier = Modifier.size(28.dp),
+							modifier = Modifier.size(FlowIconSize.Default),
 						)
 					}
 				}
@@ -583,7 +585,7 @@ fun MessageInputField(
 								contentDescription = "Удалить черновик",
 								tint = MaterialTheme.colorScheme.error,
 								modifier = Modifier
-									.size(24.dp)
+									.size(FlowIconSize.Default)
 									.clip(CircleShape)
 									.clickable(onClick = onVoiceDraftDelete)
 							)
@@ -602,7 +604,7 @@ fun MessageInputField(
 									imageVector = if (voiceDraft.isPlaying) me.floow.assetboard.coreuikit.AssetIconsFilledPause else me.floow.assetboard.coreuikit.AssetIconsFilledPlayArrow,
 									contentDescription = if (voiceDraft.isPlaying) "Пауза" else "Слушать",
 									tint = Color.White,
-									modifier = Modifier.size(18.dp)
+									modifier = Modifier.size(FlowIconSize.Compact)
 								)
 							}
 
@@ -684,7 +686,7 @@ fun MessageInputField(
 								),
 								contentDescription = toggleStateDescription,
 								tint = iconTint,
-								modifier = Modifier.size(24.dp),
+								modifier = Modifier.size(FlowIconSize.Default),
 							)
 						}
 					}
@@ -784,7 +786,7 @@ fun MessageInputField(
 								painter = painterResource(Res.drawable.chat_send_arrow),
 								tint = Color.White,
 								contentDescription = "Отправить голосовое",
-								modifier = Modifier.size(width = 14.dp, height = 17.dp),
+								modifier = Modifier.size(FlowIconSize.Default),
 							)
 						}
 						isVideoPreview -> {
@@ -792,7 +794,7 @@ fun MessageInputField(
 								painter = painterResource(Res.drawable.chat_send_arrow),
 								tint = Color.White,
 								contentDescription = "Отправить видео",
-								modifier = Modifier.size(width = 14.dp, height = 17.dp),
+								modifier = Modifier.size(FlowIconSize.Default),
 							)
 						}
 						showRecord -> {
@@ -815,7 +817,7 @@ fun MessageInputField(
 									),
 									tint = Color.White,
 									contentDescription = if (isVoice) "record voice" else "record video",
-									modifier = Modifier.size(22.dp),
+									modifier = Modifier.size(FlowIconSize.Default),
 								)
 							}
 						}
@@ -826,7 +828,7 @@ fun MessageInputField(
 								),
 								tint = Color.White.copy(alpha = if (sendButtonActive || isEditMode) 1f else 0.4f),
 								contentDescription = if (isEditMode) "Готово" else "Отправить",
-								modifier = Modifier.size(if (isEditMode) 18.dp else 17.dp),
+								modifier = Modifier.size(FlowIconSize.Default),
 							)
 						}
 					}
@@ -879,7 +881,7 @@ private fun RecordingButtonContent(
 				tint = Color.White,
 				contentDescription = "send recording",
 				modifier = Modifier
-					.size(18.dp)
+					.size(FlowIconSize.Compact)
 					.graphicsLayer {
 						scaleX = sendIconScale
 						scaleY = sendIconScale

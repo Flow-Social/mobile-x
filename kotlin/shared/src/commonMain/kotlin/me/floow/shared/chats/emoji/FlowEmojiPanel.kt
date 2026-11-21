@@ -1,5 +1,7 @@
 package me.floow.shared.chats.emoji
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -119,7 +121,7 @@ fun FlowEmojiPanel(
                                     section.icon,
                                     contentDescription = section.title,
                                     tint = if (selected) colors.primary else colors.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp),
+                                    modifier = Modifier.size(FlowIconSize.Compact),
                                 )
                             }
                         }
@@ -130,7 +132,7 @@ fun FlowEmojiPanel(
                         Icon(
                             me.floow.assetboard.shared.AssetIconsAutoMirroredOutlinedBackspace,
                             contentDescription = stringResource(Res.string.chat_emoji_delete),
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.size(FlowIconSize.Compact),
                         )
                     }
                 }

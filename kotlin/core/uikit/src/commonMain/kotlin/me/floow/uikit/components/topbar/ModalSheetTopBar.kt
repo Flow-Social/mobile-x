@@ -1,5 +1,7 @@
 package me.floow.uikit.components.topbar
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,7 +50,7 @@ fun ModalSheetTopBar(
                 imageVector = me.floow.assetboard.coreuikit.AssetIconsFilledClose,
                 contentDescription = "Закрыть",
                 tint = MaterialTheme.colorScheme.onBackground,
-                modifier = Modifier.size(24.dp)
+                modifier = Modifier.size(FlowIconSize.Default)
             )
         }
 

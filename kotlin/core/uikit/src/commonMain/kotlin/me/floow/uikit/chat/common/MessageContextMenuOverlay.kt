@@ -1,5 +1,7 @@
 package me.floow.uikit.chat.common
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -11,6 +13,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -62,8 +65,8 @@ import flow.core.uikit.generated.resources.chat_menu_pin_outline
 import flow.core.uikit.generated.resources.chat_menu_retry_outline
 import flow.core.uikit.generated.resources.chat_menu_select_outline
 import flow.core.uikit.generated.resources.chat_menu_unpin_outline
-import flow.core.uikit.generated.resources.edit_icon
-import flow.core.uikit.generated.resources.reply_out_icon
+import flow.core.uikit.generated.resources.chat_menu_edit_outline
+import flow.core.uikit.generated.resources.chat_menu_reply_outline
 import kotlinx.coroutines.launch
 import me.floow.uikit.chat.model.ChatContextMenuAction
 import org.jetbrains.compose.resources.painterResource
@@ -268,7 +271,7 @@ private fun MessageContextMenuItem(
 			painter = painterResource(actionIcon(action)),
 			contentDescription = null,
 			tint = color,
-			modifier = Modifier.size(24.dp).then(
+			modifier = Modifier.size(FlowIconSize.ContextMenu).then(
 				if (action == ChatContextMenuAction.Reply) Modifier.graphicsLayer(scaleX = -1f)
 				else Modifier
 			),
@@ -282,11 +285,11 @@ private fun MessageContextMenuItem(
 }
 
 private fun actionIcon(action: ChatContextMenuAction) = when (action) {
-	ChatContextMenuAction.Reply -> Res.drawable.reply_out_icon
+	ChatContextMenuAction.Reply -> Res.drawable.chat_menu_reply_outline
 	ChatContextMenuAction.Pin -> Res.drawable.chat_menu_pin_outline
 	ChatContextMenuAction.Unpin -> Res.drawable.chat_menu_unpin_outline
 	ChatContextMenuAction.CopyText -> Res.drawable.chat_menu_copy_outline
-	ChatContextMenuAction.Edit -> Res.drawable.edit_icon
+	ChatContextMenuAction.Edit -> Res.drawable.chat_menu_edit_outline
 	ChatContextMenuAction.Delete -> Res.drawable.chat_menu_delete_outline
 	ChatContextMenuAction.Retry -> Res.drawable.chat_menu_retry_outline
 	ChatContextMenuAction.Select -> Res.drawable.chat_menu_select_outline

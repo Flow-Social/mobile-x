@@ -1,5 +1,7 @@
 package me.floow.shared.chats.ui
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -137,7 +139,7 @@ private fun ChatPlaybackBar(
                         if (isPlaying) Res.string.chat_playback_pause else Res.string.chat_playback_play,
                     ),
                     tint = colors.primary,
-                    modifier = Modifier.size(22.dp),
+                    modifier = Modifier.size(FlowIconSize.Default),
                 )
             }
             Box(
@@ -172,7 +174,7 @@ private fun ChatPlaybackBar(
                     me.floow.assetboard.shared.AssetIconsFilledClose,
                     contentDescription = stringResource(Res.string.chat_playback_close),
                     tint = colors.onSurfaceVariant,
-                    modifier = Modifier.size(19.dp),
+                    modifier = Modifier.size(FlowIconSize.Default),
                 )
             }
         }

@@ -1,5 +1,7 @@
 package me.floow.shared.feed.ui
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -87,7 +89,8 @@ internal fun SharedPostFooter(
                     color = colors.content,
                 )
             }
-            Icon(me.floow.assetboard.shared.AssetIconsAutoMirroredFilledKeyboardArrowRight, contentDescription = "Открыть комментарии", tint = colors.content)
+            Icon(me.floow.assetboard.shared.AssetIconsAutoMirroredFilledKeyboardArrowRight, contentDescription = "Открыть комментарии", tint = colors.content,
+                        modifier = Modifier.size(FlowIconSize.Compact))
         }
     }
 }

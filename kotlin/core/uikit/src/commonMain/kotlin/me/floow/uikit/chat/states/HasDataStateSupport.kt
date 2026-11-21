@@ -1,5 +1,7 @@
 package me.floow.uikit.chat.states
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -52,7 +54,8 @@ internal fun MessageActionArrowButton(
 		Icon(
 			imageVector = me.floow.assetboard.coreuikit.AssetIconsAutoMirroredFilledKeyboardArrowRight,
 			contentDescription = "Открыть тред",
-			tint = MaterialTheme.colorScheme.onSurfaceVariant
+			tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(FlowIconSize.Compact)
 		)
 	}
 }
@@ -135,7 +138,7 @@ internal fun MessageSelectionIndicator(
 				imageVector = me.floow.assetboard.coreuikit.AssetIconsFilledCheck,
 				contentDescription = null,
 				tint = MaterialTheme.colorScheme.onPrimary,
-				modifier = Modifier.align(Alignment.Center).size(16.dp)
+				modifier = Modifier.align(Alignment.Center).size(FlowIconSize.Status)
 			)
 		}
 	}

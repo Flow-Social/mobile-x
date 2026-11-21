@@ -1,5 +1,7 @@
 package me.floow.uikit.chat.components
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -140,7 +142,7 @@ fun FlowPinnedMessagesBar(
 					imageVector = me.floow.assetboard.coreuikit.AssetIconsFilledClose,
 					contentDescription = "Unpin",
 					tint = MaterialTheme.colorScheme.onSurfaceVariant,
-					modifier = Modifier.size(18.dp),
+					modifier = Modifier.size(FlowIconSize.Default),
 				)
 			}
 		}
@@ -165,7 +167,7 @@ private fun PinnedMessagePreview(message: ChatMessage) {
 					imageVector = me.floow.assetboard.coreuikit.AssetIconsOutlinedImage,
 					contentDescription = null,
 					tint = MaterialTheme.colorScheme.onSurfaceVariant,
-					modifier = Modifier.size(14.dp)
+					modifier = Modifier.size(FlowIconSize.Status)
 				)
 				Text(
 					text = message.messageText.ifBlank {
@@ -182,7 +184,7 @@ private fun PinnedMessagePreview(message: ChatMessage) {
 					imageVector = me.floow.assetboard.coreuikit.AssetIconsOutlinedAudiotrack,
 					contentDescription = null,
 					tint = MaterialTheme.colorScheme.onSurfaceVariant,
-					modifier = Modifier.size(14.dp)
+					modifier = Modifier.size(FlowIconSize.Status)
 				)
 				Text(
 					text = "Voice message",
@@ -197,7 +199,7 @@ private fun PinnedMessagePreview(message: ChatMessage) {
 					imageVector = me.floow.assetboard.coreuikit.AssetIconsOutlinedVideocam,
 					contentDescription = null,
 					tint = MaterialTheme.colorScheme.onSurfaceVariant,
-					modifier = Modifier.size(14.dp)
+					modifier = Modifier.size(FlowIconSize.Status)
 				)
 				Text(
 					text = "Video message",

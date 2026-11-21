@@ -1,5 +1,7 @@
 package me.floow.uikit.chat.common
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -68,7 +70,7 @@ fun ChatHeaderBar(
 				Icon(
 					painter = painterResource(Res.drawable.nav_back_icon),
 					contentDescription = null,
-					modifier = Modifier.size(16.dp),
+					modifier = Modifier.size(FlowIconSize.Default),
 				)
 			}
 			Spacer(Modifier.width(16.dp))
@@ -92,7 +94,7 @@ fun ChatHeaderBar(
 									painter = avatarPainter,
 									contentDescription = null,
 									tint = MaterialTheme.colorScheme.onPrimary,
-									modifier = Modifier.size(21.dp),
+									modifier = Modifier.size(FlowIconSize.Default),
 								)
 							}
 						} else {

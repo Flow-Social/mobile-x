@@ -1,5 +1,7 @@
 package me.floow.shared.profile.ui.settings
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -145,6 +147,7 @@ private fun SettingsTopBar(onBackClick: () -> Unit) {
                 imageVector = me.floow.assetboard.shared.AssetIconsAutoMirroredFilledArrowBack,
                 contentDescription = "Назад",
                 tint = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.size(FlowIconSize.Default),
             )
         }
         Text(
@@ -228,7 +231,7 @@ private fun ThemeCard(
             imageVector = icon,
             contentDescription = null,
             tint = textColor,
-            modifier = Modifier.size(24.dp)
+            modifier = Modifier.size(FlowIconSize.Default)
         )
         Text(
             text = label,
@@ -334,7 +337,7 @@ private fun AppIconCard(
                             imageVector = me.floow.assetboard.shared.AssetIconsFilledCheck,
                             contentDescription = null,
                             tint = Color.White,
-                            modifier = Modifier.size(12.dp)
+                            modifier = Modifier.size(FlowIconSize.Status)
                         )
                     }
                 }
@@ -383,7 +386,7 @@ private fun DataAndStorageSection(onClick: () -> Unit) {
                     imageVector = me.floow.assetboard.shared.AssetIconsAutoMirroredFilledArrowForwardIos,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(14.dp)
+                    modifier = Modifier.size(FlowIconSize.Status)
                 )
             }
         }

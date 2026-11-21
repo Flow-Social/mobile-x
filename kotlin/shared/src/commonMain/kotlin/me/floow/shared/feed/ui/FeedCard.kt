@@ -1,5 +1,7 @@
 package me.floow.shared.feed.ui
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -205,7 +207,7 @@ internal fun SharedPostHeader(
                 contentDescription = "Меню",
                 tint = colors.content,
                 modifier = Modifier
-                    .size(20.dp)
+                    .size(FlowIconSize.Compact)
                     .graphicsLayer { rotationZ = 90f },
             )
         }

@@ -1,5 +1,7 @@
 package me.floow.shared.profile.ui.addpost
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.FastOutLinearInEasing
@@ -421,7 +423,7 @@ private fun CreatePostSheetTopBar(
                 chipHeight = 32.dp,
                 chipShape = RoundedCornerShape(100.dp),
                 chipHorizontalPadding = 12.dp,
-                chipIconSize = 18.dp,
+                chipIconSize = FlowIconSize.Compact,
                 menuOffsetY = 40,
             )
         },
@@ -698,7 +700,7 @@ private fun CreatePostPublishButton(
                 imageVector = me.floow.assetboard.shared.AssetIconsFilledArrowUpward,
                 contentDescription = null,
                 tint = Color.White,
-                modifier = Modifier.size(24.dp),
+                modifier = Modifier.size(FlowIconSize.Default),
             )
         }
     }

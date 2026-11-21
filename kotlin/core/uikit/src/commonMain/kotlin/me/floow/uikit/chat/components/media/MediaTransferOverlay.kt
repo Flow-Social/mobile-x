@@ -1,5 +1,7 @@
 package me.floow.uikit.chat.components.media
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -124,7 +126,11 @@ private fun MediaTransferControl(
 		state.canCancel && onCancel != null -> onCancel
 		else -> onClick
 	}
-	val iconSize = (controlSize * 0.48f).coerceAtLeast(14.dp)
+	val iconSize = when {
+        controlSize >= FlowIconSize.TouchTarget -> FlowIconSize.Default
+        controlSize >= 36.dp -> FlowIconSize.Compact
+        else -> FlowIconSize.Status
+    }
 
 	Column(
 		horizontalAlignment = Alignment.CenterHorizontally,

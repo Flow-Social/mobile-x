@@ -28,6 +28,7 @@ import flow.shared.generated.resources.edit_profile_sheet_save
 import me.floow.shared.login.uilogic.createprofile.CreateProfileState
 import me.floow.shared.profile.ui.edit.SharedProfileDetailsFields
 import me.floow.uikit.components.loading.FlowLoadingIndicator
+import me.floow.uikit.components.buttons.WideOutlinedIconButton
 import me.floow.uikit.components.topbar.TitleTopBarWithActionButton
 import me.floow.uikit.theme.LocalTypography
 import org.jetbrains.compose.resources.painterResource
@@ -48,14 +49,16 @@ fun CreateProfileScreen(
         topBar = {
             TitleTopBarWithActionButton(
                 titleText = stringResource(Res.string.create_profile_title),
-                onActionButtonClick = onDoneClick,
-                showActionButton = state !is CreateProfileState.Uploading,
-                icon = {
-                    Icon(
-                        painter = painterResource(Res.drawable.done_icon),
-                        contentDescription = stringResource(Res.string.edit_profile_sheet_save),
-                        tint = MaterialTheme.colorScheme.onSurface,
-                    )
+                actionButton = {
+                    if (state !is CreateProfileState.Uploading) {
+                        WideOutlinedIconButton(onClick = onDoneClick, buttonWidth = 60.dp) {
+                            Icon(
+                                painter = painterResource(Res.drawable.done_icon),
+                                contentDescription = stringResource(Res.string.edit_profile_sheet_save),
+                                tint = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
                 },
             )
         },

@@ -1,5 +1,7 @@
 package me.floow.uikit.chat.components.videocircle
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
@@ -76,6 +78,7 @@ fun VideoRecordLockRail(
                 imageVector = me.floow.assetboard.coreuikit.AssetIconsFilledLock,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(FlowIconSize.Default),
             )
         }
     }

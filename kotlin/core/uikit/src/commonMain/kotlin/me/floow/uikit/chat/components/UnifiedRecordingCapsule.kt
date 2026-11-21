@@ -1,5 +1,7 @@
 package me.floow.uikit.chat.components
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -95,7 +97,7 @@ fun UnifiedRecordingCapsule(
                     painter = painterResource(Res.drawable.chat_selection_delete_icon),
                     contentDescription = "Удалить запись",
                     tint = Color(0xFFEF4444),
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(FlowIconSize.Compact),
                 )
             }
 
@@ -193,7 +195,7 @@ fun UnifiedRecordingCapsule(
                         contentDescription = "Отмена",
                         tint = if (isNearCancel) Color(0xFFEF4444) else Color.Gray,
                         modifier = Modifier
-                            .size(20.dp)
+                            .size(FlowIconSize.Compact)
                             .graphicsLayer {
                                 scaleX = trashScale
                                 scaleY = trashScale

@@ -1,5 +1,7 @@
 package me.floow.uikit.chat.components
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -156,7 +158,7 @@ fun VoiceMessageBubble(
                         imageVector = if (isPlaying) me.floow.assetboard.coreuikit.AssetIconsFilledPause else me.floow.assetboard.coreuikit.AssetIconsFilledPlayArrow,
                         contentDescription = if (isPlaying) "Pause" else "Play",
                         tint = Color.White,
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier.size(FlowIconSize.Default)
                     )
                 }
             }

@@ -1,5 +1,7 @@
 package me.floow.uikit.chat.components
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -133,14 +135,14 @@ fun RecordingLockPill(
                     imageVector = me.floow.assetboard.coreuikit.AssetIconsFilledPause,
                     contentDescription = "Пауза",
                     tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(FlowIconSize.Compact),
                 )
             } else {
                 Icon(
                     imageVector = me.floow.assetboard.coreuikit.AssetIconsFilledLock,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(19.dp),
+                    modifier = Modifier.size(FlowIconSize.Compact),
                 )
             }
         }

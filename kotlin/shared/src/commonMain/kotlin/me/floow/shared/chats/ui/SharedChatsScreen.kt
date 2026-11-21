@@ -1,5 +1,7 @@
 package me.floow.shared.chats.ui
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -57,6 +59,7 @@ import me.floow.shared.chats.model.ChatListItemVisualType
 import me.floow.shared.chats.uilogic.ChatsScreenState
 import me.floow.uikit.components.loading.FlowLoadingIndicator
 import me.floow.uikit.components.sheet.FlowModalSheetOverlay
+import me.floow.uikit.components.buttons.SolidOvalIconButton
 import me.floow.uikit.components.topbar.TitleTopBarWithActionButton
 import me.floow.uikit.theme.LocalTypography
 import org.jetbrains.compose.resources.painterResource
@@ -138,7 +141,7 @@ fun SharedChatsScreen(
 						imageVector = me.floow.assetboard.shared.AssetIconsFilledPushPin,
 						contentDescription = null,
 						tint = MaterialTheme.colorScheme.primary,
-						modifier = Modifier.size(22.dp),
+						modifier = Modifier.size(FlowIconSize.Default),
 					)
 					Spacer(Modifier.width(14.dp))
 					Text(
@@ -165,7 +168,7 @@ fun SharedChatsScreen(
 						imageVector = me.floow.assetboard.shared.AssetIconsOutlinedDelete,
 						contentDescription = null,
 						tint = MaterialTheme.colorScheme.error,
-						modifier = Modifier.size(22.dp),
+						modifier = Modifier.size(FlowIconSize.Default),
 					)
 					Spacer(Modifier.width(14.dp))
 					Text(
@@ -308,12 +311,14 @@ fun SharedChatsScreen(
 					fontSize = 18.sp,
 					fontWeight = FontWeight.Medium,
 				),
-				onActionButtonClick = onSearchClick,
-				icon = {
-					Icon(
-						painter = painterResource(Res.drawable.search_icon),
-						contentDescription = null,
-					)
+				actionButton = {
+					SolidOvalIconButton(onClick = onSearchClick) {
+						Icon(
+							painter = painterResource(Res.drawable.search_icon),
+							modifier = Modifier.size(FlowIconSize.TopBar),
+							contentDescription = null,
+						)
+					}
 				},
 			)
 		},

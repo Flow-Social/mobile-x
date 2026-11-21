@@ -1,5 +1,7 @@
 package me.floow.uikit.chat.components
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -66,7 +68,7 @@ private const val ChatDraftDraggingCardScale = 1.1f
 private val ChatDraftDraggingCardShadow = 16.dp
 private val ChatDraftRemoveButtonSize = 24.dp
 private val ChatDraftRemoveButtonPadding = 4.dp
-private val ChatDraftRemoveIconSize = 14.dp
+private val ChatDraftRemoveIconSize = FlowIconSize.PreviewDismiss
 
 @Composable
 fun ChatDraftImageStrip(
@@ -246,7 +248,7 @@ fun ChatDraftImageStrip(
 						me.floow.assetboard.coreuikit.AssetIconsFilledAdd,
 						contentDescription = "Добавить изображение",
 						tint = MaterialTheme.colorScheme.onSurfaceVariant,
-						modifier = Modifier.size(28.dp),
+						modifier = Modifier.size(FlowIconSize.Default),
 					)
 				}
 			}

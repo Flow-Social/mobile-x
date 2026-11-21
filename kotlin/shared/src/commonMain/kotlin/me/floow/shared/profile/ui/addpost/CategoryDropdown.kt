@@ -1,5 +1,7 @@
 package me.floow.shared.profile.ui.addpost
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloat
@@ -79,7 +81,7 @@ fun CategoryDropdown(
     chipMinWidth: Dp = CreatePostOverlayTokens.categoryChipMinWidth,
     chipHorizontalPadding: Dp = CreatePostOverlayTokens.categoryChipHorizontalPadding,
     chipShape: RoundedCornerShape = RoundedCornerShape(20.dp),
-    chipIconSize: Dp = CreatePostOverlayTokens.categoryChipIconSize,
+    chipIconSize: Dp = FlowIconSize.Compact,
     menuOffsetY: Int = 48,
 ) {
     val title = selectedCategoryTitle.ifBlank { placeholder }
@@ -475,7 +477,7 @@ private fun CategoryPopupMenuRow(
                 painter = painterResource(Res.drawable.done_icon),
                 contentDescription = null,
                 tint = colors.menuSelectedContent,
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(FlowIconSize.Compact),
             )
         }
     }

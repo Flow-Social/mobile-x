@@ -1,5 +1,9 @@
 package me.floow.uikit.components.media.viewer2
 
+import androidx.compose.foundation.layout.size
+
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -49,7 +53,8 @@ fun ViewerTopBar(
                 Icon(
                     imageVector = me.floow.assetboard.coreuikit.AssetIconsAutoMirroredFilledArrowBack,
                     contentDescription = "Назад",
-                    tint = Color.White
+                    tint = Color.White,
+                        modifier = Modifier.size(FlowIconSize.Default)
                 )
             }
 
@@ -87,7 +92,8 @@ fun ViewerTopBar(
                 Icon(
                     imageVector = me.floow.assetboard.coreuikit.AssetIconsFilledMoreVert,
                     contentDescription = "Меню",
-                    tint = Color.White
+                    tint = Color.White,
+                        modifier = Modifier.size(FlowIconSize.Default)
                 )
             }
         }
