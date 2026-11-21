@@ -612,6 +612,7 @@ internal fun rememberChatMessagesPositioningState(
 				isReverseLayout &&
 				totalMessages > 0 &&
 				!suspendInitialPlacement &&
+					scrollPolicy.scrollToBottomOnInitialLoad &&
 				!hasProgrammaticInitialTarget &&
 				initialViewport == null
 			) {

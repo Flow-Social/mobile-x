@@ -19,6 +19,7 @@ data class ChatInteractionPolicy(
 data class ChatScrollPolicy(
 	val animateJumpToHighlightedMessage: Boolean = true,
 	val scrollToBottomOnInputFocus: Boolean = true,
+	val scrollToBottomOnInitialLoad: Boolean = true,
 	val alwaysShowScrollToBottomWhenNotAtBottom: Boolean = false,
 	val liftMessageListWithIme: Boolean = false,
 	val jumpAlignment: ChatJumpAlignment = ChatJumpAlignment.Center,
@@ -49,6 +50,7 @@ data class ChatScreenConfig(
 	val animateJumpToHighlightedMessage: Boolean = true,
 	val showEmojiButton: Boolean = true,
 	val scrollToBottomOnInputFocus: Boolean = true,
+	val scrollToBottomOnInitialLoad: Boolean = true,
 	val alwaysShowScrollToBottomWhenNotAtBottom: Boolean = false,
 	val liftMessageListWithIme: Boolean = false,
 	val jumpAlignment: ChatJumpAlignment = ChatJumpAlignment.Center,
@@ -79,6 +81,7 @@ data class ChatScreenConfig(
 		get() = ChatScrollPolicy(
 			animateJumpToHighlightedMessage = animateJumpToHighlightedMessage,
 			scrollToBottomOnInputFocus = scrollToBottomOnInputFocus,
+				scrollToBottomOnInitialLoad = scrollToBottomOnInitialLoad,
 			alwaysShowScrollToBottomWhenNotAtBottom = alwaysShowScrollToBottomWhenNotAtBottom,
 			liftMessageListWithIme = liftMessageListWithIme,
 			jumpAlignment = jumpAlignment,

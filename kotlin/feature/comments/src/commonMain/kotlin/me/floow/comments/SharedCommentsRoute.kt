@@ -78,6 +78,7 @@ fun SharedCommentsRoute(
 	val config = remember {
 		ChatScreenConfig(
 			layoutMode = ChatLayoutMode.OldestAtTop,
+			scrollToBottomOnInitialLoad = false,
 			showTypingIndicator = false,
 			showPinActions = false,
 			showEmojiButton = false,
