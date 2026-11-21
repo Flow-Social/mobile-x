@@ -23,6 +23,7 @@ internal data class CommentsVmState(
 	val postLikesCount: Int = 0,
 	val isLoading: Boolean = false,
 	val isError: Boolean = false,
+	val unreadCount: Int = 0,
 	val comments: List<Comment> = emptyList(),
 	val commentOrderById: Map<String, Long> = emptyMap(),
 	val nextCommentOrder: Long = 0L,
@@ -97,6 +98,7 @@ internal data class CommentsVmState(
 						.takeIf { token -> token > 0L }
 						?.let(::ChatScrollRequest),
 					scrollToBottomRequestToken = scrollToBottomRequestToken,
+					scrollToBottomBadgeCount = unreadCount.coerceAtLeast(0),
 					canLoadMore = nextCursor != null,
 					isLoadingMore = isLoadingMore
 				)

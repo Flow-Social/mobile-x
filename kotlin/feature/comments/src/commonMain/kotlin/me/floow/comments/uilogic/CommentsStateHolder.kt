@@ -417,6 +417,7 @@ class CommentsStateHolder(
 						it.copy(
 							isLoading = false,
 							isError = false,
+								unreadCount = result.data.unreadCount.coerceAtLeast(0),
 							comments = orderedComments,
 							commentOrderById = orderState.orderById,
 							nextCommentOrder = orderState.nextOrder,
@@ -506,6 +507,7 @@ class CommentsStateHolder(
 							nextCommentOrder = orderState.nextOrder,
 							commentIdByMessageId = commentIdByMessageId,
 							messageIdByCommentId = messageIdByCommentId,
+								unreadCount = maxOf(state.unreadCount, result.data.unreadCount.coerceAtLeast(0)),
 							nextCursor = result.data.nextCursor?.takeUnless { it == current.nextCursor },
 							isLoadingMore = false,
 							lastSuccessfulLoadAt = currentTimeMillis()
@@ -864,6 +866,14 @@ class CommentsStateHolder(
 			cursorByMessageId = readProjection.cursorByMessageId
 		)
 		if (readUpToSeq <= 0L) return
+		val remainingLoadedUnread = readProjection.projection.unreadMessageIds.count { messageId ->
+			(readProjection.cursorByMessageId[messageId] ?: Long.MAX_VALUE) > readUpToSeq
+		}
+		_state.update { state ->
+			if (state.postId == current.postId) {
+				state.copy(unreadCount = maxOf(remainingLoadedUnread, state.unreadCount - (readProjection.projection.unreadMessageIds.size - remainingLoadedUnread)))
+			} else state
+		}
 
 		enqueueReadUpToSeq(current.postId, readUpToSeq)
 	}
