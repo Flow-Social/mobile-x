@@ -88,7 +88,8 @@ private data class ApiCommentsListResponse(
 @Serializable
 private data class CreateCommentRequest(
 	val text: String,
-	@SerialName("reply_to_id") val replyToId: Long? = null
+	@SerialName("reply_to_id") val replyToId: Long? = null,
+	@SerialName("client_comment_id") val clientCommentId: String? = null
 )
 
 @Serializable
@@ -270,7 +271,7 @@ class CommentsApiImpl(
 			val authToken = authenticationManager.getAuthTokenOrNull()
 				?: return@safeApiCall CreateCommentResponse.Error
 
-			val requestBody = CreateCommentRequest(text = data.text, replyToId = data.replyToId)
+			val requestBody = CreateCommentRequest(text = data.text, replyToId = data.replyToId, clientCommentId = data.clientCommentId)
 			val startedAt = currentTimeMillis()
 
 			val response = httpClient.post("${config.apiUrl}/posts/${data.postId}/comments") {

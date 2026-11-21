@@ -633,7 +633,7 @@ class CommentsStateHolder(
 
 		scope.launch {
 			try {
-				when (val result = commentsRepository.createComment(current.postId, text, replyToId)) {
+				when (val result = commentsRepository.createCommentWithClientId(current.postId, text, replyToId, optimisticComment.id)) {
 				is GetDataResponse.Success -> {
 					transferLocallyOwnedCommentId(
 						fromCommentId = optimisticComment.id,

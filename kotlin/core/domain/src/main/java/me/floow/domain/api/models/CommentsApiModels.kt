@@ -40,7 +40,8 @@ data class CommentReplyItem(
 data class CreateCommentData(
 	val postId: String,
 	val text: String,
-	val replyToId: Long? = null
+	val replyToId: Long? = null,
+	val clientCommentId: String? = null
 )
 
 sealed interface CreateCommentResponse {

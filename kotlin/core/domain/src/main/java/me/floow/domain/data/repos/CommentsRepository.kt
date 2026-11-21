@@ -25,6 +25,8 @@ interface CommentsRepository {
 	): GetDataResponse<CommentsPage>
 
 	suspend fun createComment(postId: String, text: String, replyToId: Long?): GetDataResponse<Comment>
+	suspend fun createCommentWithClientId(postId: String, text: String, replyToId: Long?, clientCommentId: String): GetDataResponse<Comment> =
+		createComment(postId, text, replyToId)
 
 	suspend fun updateComment(commentId: String, text: String): UpdateDataResponse
 

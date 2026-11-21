@@ -83,7 +83,11 @@ class CommentsRepositoryImpl(
 
 	@OptIn(RawValueObjectCreate::class)
 	override suspend fun createComment(postId: String, text: String, replyToId: Long?): GetDataResponse<Comment> {
-		return when (val response = commentsApi.createComment(me.floow.domain.api.models.CreateCommentData(postId, text, replyToId))) {
+		return createCommentWithClientId(postId, text, replyToId, "")
+	}
+
+	override suspend fun createCommentWithClientId(postId: String, text: String, replyToId: Long?, clientCommentId: String): GetDataResponse<Comment> {
+		return when (val response = commentsApi.createComment(me.floow.domain.api.models.CreateCommentData(postId, text, replyToId, clientCommentId.ifBlank { null }))) {
 			is CreateCommentResponse.Success -> GetDataResponse.Success(response.comment.toDomainComment())
 			CreateCommentResponse.Error -> {
 				logger.d("CommentsRepositoryImpl.createComment", "Failure response")
