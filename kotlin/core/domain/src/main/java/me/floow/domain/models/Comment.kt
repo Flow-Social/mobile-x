@@ -38,5 +38,7 @@ data class CommentsPage(
 	val lastReadSeq: Long = 0L,
 	val firstUnreadSeq: Long? = null,
 	val maxSeq: Long = 0L,
-	val realtimeSeq: Long = 0L
+	val realtimeSeq: Long = 0L,
+	val prevCursor: String? = null,
+	val hasMoreBefore: Boolean = false
 )

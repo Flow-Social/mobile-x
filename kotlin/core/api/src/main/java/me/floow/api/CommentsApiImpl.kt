@@ -82,7 +82,9 @@ private data class ApiCommentsListResponse(
 	@SerialName("last_read_seq") val lastReadSeq: String? = null,
 	@SerialName("first_unread_seq") val firstUnreadSeq: String? = null,
 	@SerialName("max_seq") val maxSeq: String? = null,
-	@SerialName("realtime_seq") val realtimeSeq: String? = null
+	@SerialName("realtime_seq") val realtimeSeq: String? = null,
+	@SerialName("prev_cursor") val prevCursor: String? = null,
+	@SerialName("has_more_before") val hasMoreBefore: Boolean = false
 )
 
 @Serializable
@@ -166,7 +168,9 @@ class CommentsApiImpl(
 						lastReadSeq = cachedPage.payload.lastReadSeq?.toLongOrNull() ?: 0L,
 						firstUnreadSeq = cachedPage.payload.firstUnreadSeq?.toLongOrNull(),
 						maxSeq = cachedPage.payload.maxSeq?.toLongOrNull() ?: 0L,
-						realtimeSeq = cachedPage.payload.realtimeSeq?.toLongOrNull() ?: 0L
+						realtimeSeq = cachedPage.payload.realtimeSeq?.toLongOrNull() ?: 0L,
+					prevCursor = cachedPage.payload.prevCursor,
+					hasMoreBefore = cachedPage.payload.hasMoreBefore
 					)
 				}
 
@@ -215,7 +219,9 @@ class CommentsApiImpl(
 				lastReadSeq = payload.lastReadSeq?.toLongOrNull() ?: 0L,
 				firstUnreadSeq = payload.firstUnreadSeq?.toLongOrNull(),
 					maxSeq = payload.maxSeq?.toLongOrNull() ?: 0L,
-					realtimeSeq = payload.realtimeSeq?.toLongOrNull() ?: 0L
+					realtimeSeq = payload.realtimeSeq?.toLongOrNull() ?: 0L,
+					prevCursor = payload.prevCursor,
+					hasMoreBefore = payload.hasMoreBefore
 			)
 		}
 	}
@@ -261,7 +267,9 @@ class CommentsApiImpl(
 				lastReadSeq = payload.lastReadSeq?.toLongOrNull() ?: 0L,
 				firstUnreadSeq = payload.firstUnreadSeq?.toLongOrNull(),
 					maxSeq = payload.maxSeq?.toLongOrNull() ?: 0L,
-				realtimeSeq = payload.realtimeSeq?.toLongOrNull() ?: 0L
+				realtimeSeq = payload.realtimeSeq?.toLongOrNull() ?: 0L,
+					prevCursor = payload.prevCursor,
+					hasMoreBefore = payload.hasMoreBefore
 			)
 		}
 	}
