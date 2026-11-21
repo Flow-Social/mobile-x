@@ -34,7 +34,8 @@ class CommonPendingPostMediaStoreTest {
         assertEquals("image/jpeg", readData.contentType)
         assertEquals(0, readData.bytes.size)
         assertEquals(staged[0].absolutePath, readData.filePath)
-        assertEquals(100L, readData.sizeBytes)
+        // Presign uses the actual staged bytes, not stale caller metadata.
+        assertEquals(4L, readData.sizeBytes)
 
         // After process restart simulation: new store instance with same storage retains data!
         val newMediaStore = CommonPendingPostMediaStore(storage)

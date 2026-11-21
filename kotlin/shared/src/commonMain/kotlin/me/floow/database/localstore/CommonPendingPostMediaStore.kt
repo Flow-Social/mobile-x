@@ -36,7 +36,8 @@ class CommonPendingPostMediaStore(
 
     override suspend fun readUploadData(media: PendingPostStagedMedia): UploadImageData? {
         if (!fileStorage.fileExists(media.absolutePath)) return null
-        val resolvedSize = if (media.sizeBytes > 0L) media.sizeBytes else fileStorage.getFileSize(media.absolutePath)
+        val resolvedSize = fileStorage.getFileSize(media.absolutePath)
+        if (resolvedSize <= 0L) return null
         return UploadImageData(
             fileName = media.fileName,
             contentType = media.contentType,

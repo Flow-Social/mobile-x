@@ -431,7 +431,8 @@ class MediaOutboxEngine(
             handleFailure(clientMessageId, currentTask, "Local media file does not exist or unreadable: ${currentTask.filePath}")
             return false
         }
-        val resolvedSizeBytes = if (currentTask.sizeBytes > 0L) currentTask.sizeBytes else fileReader.length.coerceAtLeast(1L)
+        val resolvedSizeBytes = fileReader.length.takeIf { fileReader.exists && it > 0L }
+            ?: currentTask.sizeBytes.coerceAtLeast(1L)
 
         val previouslyUploaded = currentTask.remoteMediaUrl != null && currentTask.mediaObjectKey != null
         val presignResult = if (previouslyUploaded) {
