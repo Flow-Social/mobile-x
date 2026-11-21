@@ -42,7 +42,7 @@ class AndroidVoicePlayer(
         override fun onPlaybackStateChanged(playbackState: Int) {
             when (playbackState) {
                 Player.STATE_BUFFERING -> {
-                    _state.update { it.copy(isBuffering = true) }
+                    _state.update { it.copy(isBuffering = exoPlayer?.playWhenReady == true) }
                 }
                 Player.STATE_ENDED -> {
                     stopProgressPolling()
@@ -157,13 +157,13 @@ class AndroidVoicePlayer(
                 durationMs = durationMs,
             )
         }
-        player.prepare()
         player.playWhenReady = true
+        player.prepare()
     }
 
     override fun pause() {
         exoPlayer?.pause()
-        _state.update { it.copy(isPlaying = false) }
+        _state.update { it.copy(isPlaying = false, isBuffering = false) }
         stopProgressPolling()
     }
 

@@ -200,13 +200,20 @@ fun ChatImageEditorScreen(
                             if (isSaving) return@IconButton
                             isSaving = true
                             scope.launch {
-                                val resultPath = processor.processAndSaveImage(
-                                    sourcePath = sourceUri,
-                                    rotationDegrees = rotationDegrees,
-                                    strokes = strokes.toList(),
-                                    cropRectNormalized = cropRectNormalized
-                                )
-                                isSaving = false
+                                val resultPath = try {
+                                    processor.processAndSaveImage(
+                                        sourcePath = sourceUri,
+                                        rotationDegrees = rotationDegrees,
+                                        strokes = strokes.toList(),
+                                        cropRectNormalized = cropRectNormalized
+                                    )
+                                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) {
+                                    null
+                                } finally {
+                                    isSaving = false
+                                }
                                 if (resultPath != null) {
                                     onApply(resultPath)
                                 } else {

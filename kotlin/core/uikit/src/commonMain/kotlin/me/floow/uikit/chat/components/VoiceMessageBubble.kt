@@ -147,7 +147,7 @@ fun VoiceMessageBubble(
                         .clickable(onClick = onPlayPauseClick),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (isBuffering && isPlaying) {
+                    if (isBuffering) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(38.dp),
                             color = Color.White,

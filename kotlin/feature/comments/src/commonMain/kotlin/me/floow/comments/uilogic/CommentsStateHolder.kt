@@ -407,6 +407,7 @@ class CommentsStateHolder(
 					)
 					val (commentIdByMessageId, messageIdByCommentId) = rebuildCommentMessageMaps(orderedComments)
 					_state.update {
+						if (it.postId != current.postId) return@update it
 						it.copy(
 							isLoading = false,
 							isError = false,
@@ -419,6 +420,7 @@ class CommentsStateHolder(
 							lastSuccessfulLoadAt = currentTimeMillis()
 						)
 					}
+					if (_state.value.postId != current.postId) return@launch
 					refreshSelfUserId()
 					scheduleSelfUserIdRefreshIfNeeded()
 					startRealtimeSubscriptionIfNeeded(
@@ -430,7 +432,7 @@ class CommentsStateHolder(
 				is GetDataResponse.Error -> {
 					if (_state.value.postId != current.postId) return@launch
 					logger.d("CommentsViewModel.loadInitial", "Failed to load comments")
-					_state.update { it.copy(isLoading = false, isError = true) }
+					_state.update { if (it.postId == current.postId) it.copy(isLoading = false, isError = true) else it }
 				}
 			}
 			} catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -472,6 +474,7 @@ class CommentsStateHolder(
 					lastQueuedReadUpToSeq = maxOf(lastQueuedReadUpToSeq, result.data.lastReadSeq)
 					lastRealtimeSeq = maxOf(lastRealtimeSeq, result.data.maxSeq)
 					_state.update { state ->
+						if (state.postId != current.postId) return@update state
 						val merged = mergeCommentsById(
 							existing = state.comments,
 							incoming = result.data.items
@@ -502,6 +505,7 @@ class CommentsStateHolder(
 							lastSuccessfulLoadAt = currentTimeMillis()
 						)
 					}
+					if (_state.value.postId != current.postId) return@launch
 					refreshSelfUserId()
 					scheduleSelfUserIdRefreshIfNeeded()
 					startRealtimeSubscriptionIfNeeded(
@@ -513,7 +517,7 @@ class CommentsStateHolder(
 				is GetDataResponse.Error -> {
 					if (_state.value.postId != current.postId) return@launch
 					logger.d("CommentsViewModel.loadMore", "Failed to load more comments")
-					_state.update { it.copy(isLoadingMore = false) }
+					_state.update { if (it.postId == current.postId) it.copy(isLoadingMore = false) else it }
 				}
 			}
 			} catch (cancelled: kotlinx.coroutines.CancellationException) {

@@ -38,6 +38,31 @@ import org.junit.Test
 class CommentsOwnershipTest {
 
 	@Test
+	fun `late response does not replace comments of another post`() = runBlocking {
+		val gate = CompletableDeferred<Unit>()
+		val holder = CommentsStateHolder(
+			commentsRepository = TestCommentsRepository(listOf(comment(id = "1", authorId = "self")), delayedPost = "old", gate = gate),
+			commentsReadCursorStore = TestCommentsReadCursorStore(),
+			authenticationManager = TestAuthenticationManager(signedIn = true, selfUserId = "self"),
+			logger = TestLogger(), scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+		)
+		fun select(id: String) = holder.setInitialData(
+			postId = id, postAuthorId = "author", postAuthorName = "Author $id",
+			postAuthorAvatarUrl = null, postAuthorUsername = null, postImageUrls = emptyList(),
+			postImageVariants = emptyList(), postDescription = null, postCreatedAt = 0L,
+			postLikesCount = 0, defaultTitle = "Comments",
+		)
+		select("old")
+		holder.loadInitial(null)
+		delay(50)
+		select("new")
+		gate.complete(Unit)
+		delay(150)
+		assertTrue(holder.state.value !is ChatScreenUiState.HasData)
+		holder.dispose()
+	}
+
+	@Test
 	fun `unexpected request failure ends comments loading`() = runBlocking {
 		val holder = CommentsStateHolder(
 			commentsRepository = TestCommentsRepository(emptyList(), shouldThrow = true),
@@ -311,6 +336,8 @@ private fun comment(
 private class TestCommentsRepository(
 	private val initialComments: List<Comment>,
 	private val shouldThrow: Boolean = false,
+	private val delayedPost: String? = null,
+	private val gate: CompletableDeferred<Unit>? = null,
 ) : CommentsRepository {
 	override suspend fun getComments(
 		postId: String,
@@ -321,6 +348,7 @@ private class TestCommentsRepository(
 		anchorAfter: Int?
 	): GetDataResponse<CommentsPage> {
 		if (shouldThrow) error("Simulated comments request failure")
+		if (postId == delayedPost) gate?.await()
 		return GetDataResponse.Success(
 			CommentsPage(
 				items = initialComments,
