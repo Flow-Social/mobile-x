@@ -38,7 +38,8 @@ import me.floow.domain.auth.AuthenticationManager
 import me.floow.domain.lifecycle.AppLifecycleBridge
 import me.floow.domain.network.NetworkMonitor
 import me.floow.domain.utils.Logger
-import me.floow.domain.utils.computeExponentialBackoffWithJitter
+import me.floow.domain.realtime.RealtimeTransportPolicy
+import me.floow.domain.realtime.mergeRealtimeCursor
 
 private const val REALTIME_EVENT_HELLO = "hello"
 private const val REALTIME_EVENT_MESSAGE_CREATED = "message_created"
@@ -52,8 +53,6 @@ private const val REALTIME_EVENT_RESYNC_REQUIRED = "resync_required"
 
 private const val DEFAULT_REALTIME_REPLAY_LIMIT = 200
 private const val MAX_REALTIME_REPLAY_LIMIT = 500
-private const val INITIAL_REALTIME_RECONNECT_DELAY_MS = 1000L
-private const val MAX_REALTIME_RECONNECT_DELAY_MS = 30000L
 
 class ChatsRealtimeApiImpl(
 	config: ApiConfig,
@@ -102,7 +101,7 @@ class ChatsRealtimeApiImpl(
 			?: return@flow
 		val sanitizedReplayLimit = replayLimit.coerceIn(1, MAX_REALTIME_REPLAY_LIMIT)
 		var nextAfterSeq = afterSeq.coerceAtLeast(0L)
-		var reconnectDelayMs = INITIAL_REALTIME_RECONNECT_DELAY_MS
+		var reconnectDelayMs = RealtimeTransportPolicy.INITIAL_RECONNECT_DELAY_MS
 
 		while (currentCoroutineContext().isActive) {
 			val session = try {
@@ -136,11 +135,7 @@ class ChatsRealtimeApiImpl(
 					networkMonitor.isOnline.first { it }
 				}
 				AppLifecycleBridge.delayWithForegroundWakeup(reconnectDelayMs)
-				reconnectDelayMs = computeExponentialBackoffWithJitter(
-					currentDelayMs = reconnectDelayMs,
-					minDelayMs = INITIAL_REALTIME_RECONNECT_DELAY_MS,
-					maxDelayMs = MAX_REALTIME_RECONNECT_DELAY_MS,
-				)
+					reconnectDelayMs = RealtimeTransportPolicy.nextReconnectDelay(reconnectDelayMs, false)
 				continue
 			}
 
@@ -165,9 +160,7 @@ class ChatsRealtimeApiImpl(
 					for (frame in session.incoming) {
 						if (frame !is Frame.Text) continue
 						val event = parseRealtimeEvent(frame.readText()) ?: continue
-						if (event.seq > nextAfterSeq) {
-							nextAfterSeq = event.seq
-						}
+							nextAfterSeq = mergeRealtimeCursor(nextAfterSeq, event.seq, event.maxMessageId)
 						receivedAnyEvent = true
 						emit(event)
 					}
@@ -192,15 +185,7 @@ class ChatsRealtimeApiImpl(
 				logger.d(logScope, "Network is offline. Waiting for connection...")
 				networkMonitor.isOnline.first { it }
 			}
-			reconnectDelayMs = if (receivedAnyEvent) {
-				INITIAL_REALTIME_RECONNECT_DELAY_MS
-			} else {
-				computeExponentialBackoffWithJitter(
-					currentDelayMs = reconnectDelayMs,
-					minDelayMs = INITIAL_REALTIME_RECONNECT_DELAY_MS,
-					maxDelayMs = MAX_REALTIME_RECONNECT_DELAY_MS,
-				)
-			}
+			reconnectDelayMs = RealtimeTransportPolicy.nextReconnectDelay(reconnectDelayMs, receivedAnyEvent)
 			AppLifecycleBridge.delayWithForegroundWakeup(reconnectDelayMs)
 		}
 	}

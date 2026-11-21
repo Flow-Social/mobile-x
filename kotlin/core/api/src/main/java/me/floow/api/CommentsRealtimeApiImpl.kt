@@ -36,7 +36,7 @@ import me.floow.domain.auth.AuthenticationManager
 import me.floow.domain.lifecycle.AppLifecycleBridge
 import me.floow.domain.network.NetworkMonitor
 import me.floow.domain.utils.Logger
-import me.floow.domain.utils.computeExponentialBackoffWithJitter
+import me.floow.domain.realtime.RealtimeTransportPolicy
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.longOrNull
 
@@ -49,8 +49,6 @@ private const val COMMENTS_REALTIME_EVENT_RESYNC_REQUIRED = "resync_required"
 
 private const val DEFAULT_COMMENTS_REALTIME_REPLAY_LIMIT = 200
 private const val MAX_COMMENTS_REALTIME_REPLAY_LIMIT = 500
-private const val INITIAL_COMMENTS_REALTIME_RECONNECT_DELAY_MS = 1000L
-private const val MAX_COMMENTS_REALTIME_RECONNECT_DELAY_MS = 30000L
 
 class CommentsRealtimeApiImpl(
 	config: ApiConfig,
@@ -73,7 +71,7 @@ class CommentsRealtimeApiImpl(
 
 		val sanitizedReplayLimit = replayLimit.coerceIn(1, MAX_COMMENTS_REALTIME_REPLAY_LIMIT)
 		var nextAfterSeq = afterSeq.coerceAtLeast(0L)
-		var reconnectDelayMs = INITIAL_COMMENTS_REALTIME_RECONNECT_DELAY_MS
+		var reconnectDelayMs = RealtimeTransportPolicy.INITIAL_RECONNECT_DELAY_MS
 
 		while (currentCoroutineContext().isActive) {
 			val session = try {
@@ -103,11 +101,7 @@ class CommentsRealtimeApiImpl(
 					networkMonitor.isOnline.first { it }
 				}
 				AppLifecycleBridge.delayWithForegroundWakeup(reconnectDelayMs)
-				reconnectDelayMs = computeExponentialBackoffWithJitter(
-					currentDelayMs = reconnectDelayMs,
-					minDelayMs = INITIAL_COMMENTS_REALTIME_RECONNECT_DELAY_MS,
-					maxDelayMs = MAX_COMMENTS_REALTIME_RECONNECT_DELAY_MS,
-				)
+					reconnectDelayMs = RealtimeTransportPolicy.nextReconnectDelay(reconnectDelayMs, false)
 				continue
 			}
 
@@ -153,15 +147,7 @@ class CommentsRealtimeApiImpl(
 				logger.d("CommentsRealtimeApiImpl.subscribePostComments", "Network is offline. Waiting for connection...")
 				networkMonitor.isOnline.first { it }
 			}
-			reconnectDelayMs = if (receivedAnyEvent) {
-				INITIAL_COMMENTS_REALTIME_RECONNECT_DELAY_MS
-			} else {
-				computeExponentialBackoffWithJitter(
-					currentDelayMs = reconnectDelayMs,
-					minDelayMs = INITIAL_COMMENTS_REALTIME_RECONNECT_DELAY_MS,
-					maxDelayMs = MAX_COMMENTS_REALTIME_RECONNECT_DELAY_MS,
-				)
-			}
+			reconnectDelayMs = RealtimeTransportPolicy.nextReconnectDelay(reconnectDelayMs, receivedAnyEvent)
 			AppLifecycleBridge.delayWithForegroundWakeup(reconnectDelayMs)
 		}
 	}
