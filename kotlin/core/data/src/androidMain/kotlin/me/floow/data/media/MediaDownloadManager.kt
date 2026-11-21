@@ -28,6 +28,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 
 class MediaDownloadManager(
@@ -139,10 +140,6 @@ class MediaDownloadManager(
             return
         }
 
-        if (priority == MediaDownloadPriority.BACKGROUND && !shouldAutoDownload(mediaType, 0L)) {
-            return
-        }
-
         val targetFile = getTargetFile(url, mediaType)
         if (targetFile.exists() && targetFile.length() > 0L) {
             _states.update { it + (url to MediaDownloadState.Completed(targetFile.absolutePath)) }
@@ -251,6 +248,8 @@ class MediaDownloadManager(
             }
 
             val contentLength = connection.contentLengthLong.takeIf { it > 0L } ?: -1L
+			val maxBytes = 100L * 1024L * 1024L
+			if (contentLength > maxBytes) error("Download exceeds size limit")
             tempFile.parentFile?.mkdirs()
 
             connection.inputStream.buffered(64 * 1024).use { input ->
@@ -268,6 +267,7 @@ class MediaDownloadManager(
                         }
                         output.write(buffer, 0, bytesRead)
                         totalRead += bytesRead
+						if (totalRead > maxBytes) error("Download exceeds size limit")
                         val progress = if (contentLength > 0L) {
                             (totalRead.toFloat() / contentLength.toFloat()).coerceIn(0f, 1f)
                         } else 0f
@@ -284,7 +284,8 @@ class MediaDownloadManager(
                 }
             }
 
-            if (tempFile.exists() && tempFile.length() > 0L) {
+			if (contentLength > 0L && tempFile.length() != contentLength) error("Incomplete download")
+			if (tempFile.exists() && tempFile.length() > 0L) {
                 if (targetFile.exists()) targetFile.delete()
                 val moved = tempFile.renameTo(targetFile)
                 if (!moved) {
@@ -397,7 +398,7 @@ class MediaDownloadManager(
             DownloadableMediaType.VOICE -> config.maxVoiceBytes
             DownloadableMediaType.VIDEO_CIRCLE -> config.maxVideoBytes
         }
-        val allowed = sizeBytes <= 0L || sizeBytes <= limit
+		val allowed = sizeBytes > 0L && sizeBytes <= limit
         if (!allowed) {
             android.util.Log.d("MediaDownloadManager", "shouldAutoDownload rejected: sizeBytes=$sizeBytes exceeds limit=$limit")
         }
@@ -416,7 +417,7 @@ class MediaDownloadManager(
             DownloadableMediaType.VOICE -> ".ogg"
             DownloadableMediaType.VIDEO_CIRCLE -> ".mp4"
         }
-        val safeHash = Math.abs(url.hashCode()).toString(16)
+		val safeHash = MessageDigest.getInstance("SHA-256").digest(url.toByteArray()).joinToString("") { "%02x".format(it) }
         return File(dir, "media_${safeHash}$ext")
     }
 }

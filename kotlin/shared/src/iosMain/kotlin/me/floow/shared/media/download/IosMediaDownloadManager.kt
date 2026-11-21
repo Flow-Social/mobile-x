@@ -5,6 +5,7 @@ import io.ktor.client.engine.darwin.Darwin
 import io.ktor.client.request.prepareGet
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.isSuccess
+import io.ktor.http.HttpHeaders
 import io.ktor.utils.io.readAvailable
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -22,6 +23,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import me.floow.domain.media.DownloadableMediaType
 import me.floow.domain.media.MediaDownloadController
 import me.floow.domain.media.MediaDownloadPriority
@@ -37,6 +40,18 @@ import platform.Foundation.closeFile
 import platform.Foundation.create
 import platform.Foundation.fileHandleForWritingAtPath
 import platform.Foundation.writeData
+import me.floow.shared.profile.ui.settings.CommonMediaAutoDownloadSettings
+import me.floow.domain.settings.AutoDownloadPreset
+import platform.Network.nw_path_monitor_create
+import platform.Network.nw_path_monitor_set_queue
+import platform.Network.nw_path_monitor_set_update_handler
+import platform.Network.nw_path_monitor_start
+import platform.Network.nw_path_get_status
+import platform.Network.nw_path_status_satisfied
+import platform.Network.nw_path_uses_interface_type
+import platform.Network.nw_interface_type_wifi
+import platform.Network.nw_interface_type_cellular
+import platform.darwin.dispatch_get_main_queue
 
 @OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
 class IosMediaDownloadManager(
@@ -49,7 +64,21 @@ class IosMediaDownloadManager(
     override val states: StateFlow<Map<String, MediaDownloadState>> = _states.asStateFlow()
 
     private val activeJobs = mutableMapOf<String, Job>()
+    private val downloadLimit = Semaphore(3)
     private val fileManager = NSFileManager.defaultManager
+    private var networkKind = 0 // Unknown is deliberately treated as disallowed.
+    private val networkMonitor = nw_path_monitor_create().also { monitor ->
+        nw_path_monitor_set_update_handler(monitor) { path ->
+            networkKind = when {
+                nw_path_get_status(path) != nw_path_status_satisfied -> 0
+                nw_path_uses_interface_type(path, nw_interface_type_wifi) -> 1
+                nw_path_uses_interface_type(path, nw_interface_type_cellular) -> 2
+                else -> 0
+            }
+        }
+        nw_path_monitor_set_queue(monitor, dispatch_get_main_queue())
+        nw_path_monitor_start(monitor)
+    }
 
     private val cacheBaseDir: String by lazy {
         val caches = (NSSearchPathForDirectoriesInDomains(
@@ -130,7 +159,7 @@ class IosMediaDownloadManager(
 
         _states.update { it + (url to MediaDownloadState.Downloading(0f, 0L, 0L)) }
 
-        val job = scope.launch(Dispatchers.IO) {
+        val job = scope.launch(Dispatchers.IO) { downloadLimit.withPermit {
             val tempPath = "$targetPath.tmp"
             try {
                 val effectiveUrl = when {
@@ -151,16 +180,25 @@ class IosMediaDownloadManager(
                         }
                         val channel = response.bodyAsChannel()
                         val buffer = ByteArray(64 * 1024)
+                        val expected = response.headers[HttpHeaders.ContentLength]?.toLongOrNull() ?: -1L
+                        val maxBytes = 100L * 1024L * 1024L
+                        if (expected > maxBytes) error("Download exceeds size limit")
+                        var total = 0L
                         while (!channel.isClosedForRead) {
                             val read = channel.readAvailable(buffer, 0, buffer.size)
                             if (read <= 0) break
+                            total += read
+                            if (total > maxBytes) error("Download exceeds size limit")
                             autoreleasepool {
                                 val chunkData = buffer.usePinned { pinned ->
                                     NSData.create(bytes = pinned.addressOf(0), length = read.toULong())
                                 }
                                 handle.writeData(chunkData)
                             }
+                            val progress = if (expected > 0) (total.toFloat() / expected).coerceIn(0f, 1f) else 0f
+                            _states.update { it + (url to MediaDownloadState.Downloading(progress, total, expected)) }
                         }
+                        if (total == 0L || (expected > 0 && total != expected)) error("Incomplete download")
                     }
                 } finally {
                     handle.closeFile()
@@ -186,11 +224,24 @@ class IosMediaDownloadManager(
             } finally {
                 activeJobs.remove(url)
             }
-        }
+        } }
         activeJobs[url] = job
     }
 
     override fun enqueueAutoDownload(url: String, mediaType: DownloadableMediaType, sizeBytes: Long) {
+        val config = CommonMediaAutoDownloadSettings.config.value
+        if (config.preset == AutoDownloadPreset.DISABLED || sizeBytes <= 0L) return
+        val limit = when (mediaType) {
+            DownloadableMediaType.PHOTO -> config.maxPhotoBytes
+            DownloadableMediaType.VOICE -> config.maxVoiceBytes
+            DownloadableMediaType.VIDEO_CIRCLE -> config.maxVideoBytes
+        }
+        if (sizeBytes > limit) return
+        // NWPath does not expose roaming status. Require roaming permission for
+        // cellular downloads until that status is available from the platform.
+        if (networkKind == 1 && !config.wifiEnabled) return
+        if (networkKind == 2 && (!config.cellularEnabled || !config.roamingEnabled)) return
+        if (networkKind == 0) return
         enqueue(url, mediaType, MediaDownloadPriority.BACKGROUND)
     }
 

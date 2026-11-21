@@ -15,6 +15,10 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import me.floow.domain.api.ChatsApi
 import me.floow.domain.api.UploadsApi
 import me.floow.domain.api.models.ChatsSendMessageResponse
@@ -205,7 +209,12 @@ class MediaOutboxEngine(
     private val uploadSemaphore = kotlinx.coroutines.sync.Semaphore(3)
     private val inFlightTasksMutex = Mutex()
     private val inFlightTaskIds = mutableSetOf<String>()
+    private val runningJobs = MutableStateFlow<Map<String, Job>>(emptyMap())
     private val albumMutex = Mutex()
+    private val expectedAlbumSizes = MutableStateFlow<Map<String, Int>>(emptyMap())
+    fun registerAlbum(groupId: String, size: Int) {
+        if (groupId.isNotBlank() && size > 0) expectedAlbumSizes.update { it + (groupId to size) }
+    }
     private val _tasks = MutableStateFlow<Map<String, MediaOutboxTask>>(emptyMap())
     val tasks: StateFlow<Map<String, MediaOutboxTask>> = _tasks.asStateFlow()
 
@@ -270,6 +279,7 @@ class MediaOutboxEngine(
                     groupId = cmd.groupId,
                     position = cmd.mediaPosition,
                     replyToMessageId = cmd.replyToMessageId,
+                    thumbnailUrl = cmd.mediaThumbnailUrl,
                 )
             }
         }
@@ -293,6 +303,10 @@ class MediaOutboxEngine(
         mediaKind: String? = null,
     ) {
         val effectiveMime = resolveMimeType(filePath, mimeType)
+        if (!groupId.isNullOrBlank() && expectedAlbumSizes.value[groupId] == null) {
+            val encodedSize = groupId.substringAfterLast("_n", "").toIntOrNull()
+            if (encodedSize != null && encodedSize in 2..10) registerAlbum(groupId, encodedSize)
+        }
         val task = MediaOutboxTask(
             clientMessageId = clientMessageId,
             conversationId = conversationId,
@@ -333,13 +347,22 @@ class MediaOutboxEngine(
         }
         if (!canStart) return false
 
+        val job = currentCoroutineContext()[Job]
+        if (job != null) runningJobs.update { it + (clientMessageId to job) }
+
         return try {
+            if (_tasks.value[clientMessageId]?.status == MediaOutboxStatus.Cancelled) return false
             uploadSemaphore.withPermit {
                 executeTaskUpload(clientMessageId)
             }
         } finally {
-            inFlightTasksMutex.withLock {
-                inFlightTaskIds.remove(clientMessageId)
+            runningJobs.update { jobs ->
+                if (jobs[clientMessageId] === job) jobs - clientMessageId else jobs
+            }
+            withContext(NonCancellable) {
+                inFlightTasksMutex.withLock {
+                    inFlightTaskIds.remove(clientMessageId)
+                }
             }
         }
     }
@@ -372,7 +395,10 @@ class MediaOutboxEngine(
         }
         val resolvedSizeBytes = if (currentTask.sizeBytes > 0L) currentTask.sizeBytes else fileReader.length.coerceAtLeast(1L)
 
-        val presignResult = runCatching {
+        val previouslyUploaded = currentTask.remoteMediaUrl != null && currentTask.mediaObjectKey != null
+        val presignResult = if (previouslyUploaded) {
+            CreateUploadPresignResponse.Success("", currentTask.remoteMediaUrl!!, currentTask.mediaObjectKey!!, 0, 0)
+        } else runCatching {
             uploadsApi.createPresign(
                 CreateUploadPresignData(
                     fileName = fileName,
@@ -382,6 +408,8 @@ class MediaOutboxEngine(
                 )
             )
         }.getOrNull()
+        currentCoroutineContext().ensureActive()
+        if (_tasks.value[clientMessageId]?.status == MediaOutboxStatus.Cancelled) return false
 
         val presign = when (presignResult) {
             is CreateUploadPresignResponse.Success -> presignResult
@@ -393,7 +421,7 @@ class MediaOutboxEngine(
 
         updateTaskStatus(clientMessageId, MediaOutboxStatus.Uploading, progress = 0.1f)
 
-        val uploadSuccess = runCatching {
+        val uploadSuccess = previouslyUploaded || runCatching {
             uploadsApi.uploadFilePath(
                 uploadUrl = presign.uploadUrl,
                 contentType = effectiveMime,
@@ -404,6 +432,8 @@ class MediaOutboxEngine(
                 }
             )
         }.getOrDefault(false)
+        currentCoroutineContext().ensureActive()
+        if (_tasks.value[clientMessageId]?.status == MediaOutboxStatus.Cancelled) return false
 
         if (!uploadSuccess) {
             handleFailure(clientMessageId, currentTask, "Chunked media upload failed")
@@ -415,6 +445,7 @@ class MediaOutboxEngine(
             map + (clientMessageId to t.copy(
                 remoteMediaUrl = presign.fileUrl,
                 mediaObjectKey = presign.objectKey,
+                sizeBytes = resolvedSizeBytes,
                 progress = 0.95f,
             ))
         }
@@ -512,6 +543,8 @@ class MediaOutboxEngine(
                     }
                 }
             }.getOrNull()
+            currentCoroutineContext().ensureActive()
+            if (_tasks.value[clientMessageId]?.status == MediaOutboxStatus.Cancelled) return false
 
             val isSuccess = when (sendResult) {
                 is ChatsSendMessageResponse.Success -> true
@@ -561,7 +594,12 @@ class MediaOutboxEngine(
         return albumMutex.withLock {
             val currentMap = _tasks.value
             val albumTasks = currentMap.values.filter { it.groupId == targetGroupId }
-            val allUploaded = albumTasks.isNotEmpty() && albumTasks.all { it.remoteMediaUrl != null || it.status == MediaOutboxStatus.Sent }
+            val expectedSize = expectedAlbumSizes.value[targetGroupId]
+            if (expectedSize == null) {
+                handleFailure(clientMessageId, currentTask, "Album size is unavailable; cannot safely send a partial album")
+                return@withLock false
+            }
+            val allUploaded = expectedSize != null && albumTasks.size == expectedSize && albumTasks.all { it.remoteMediaUrl != null || it.status == MediaOutboxStatus.Sent }
             if (!allUploaded) {
                 // Другие элементы альбома еще загружаются параллельно в S3
                 return@withLock true
@@ -612,10 +650,15 @@ class MediaOutboxEngine(
                 is me.floow.domain.api.models.ChatsSendAlbumMessageResponse.Conflict -> albumResponse.existingMessages
                 else -> emptyList()
             }
+            if (serverMessages.size != sortedTasks.size ||
+                serverMessages.mapNotNull { it.clientMessageId }.toSet() != sortedTasks.map { it.clientMessageId }.toSet()) {
+                handleFailure(clientMessageId, currentTask, "Album confirmation does not match its contents")
+                return@withLock false
+            }
             val messagesByClient = serverMessages.associateBy { it.clientMessageId }
 
-            for ((idx, t) in sortedTasks.withIndex()) {
-                val serverItem = messagesByClient[t.clientMessageId] ?: serverMessages.getOrNull(idx)
+            for (t in sortedTasks) {
+                val serverItem = messagesByClient[t.clientMessageId]
                 val directMsg = serverItem?.toDirectChatMessage()
                 if (directMsg != null) {
                     localStore.markOutgoingSent(t.clientMessageId, directMsg)
@@ -648,6 +691,7 @@ class MediaOutboxEngine(
             val t = map[clientMessageId] ?: return@update map
             map + (clientMessageId to t.copy(status = MediaOutboxStatus.Cancelled))
         }
+        runningJobs.value[clientMessageId]?.cancel()
         scope.launch(dispatcher) {
             localStore.cancelOutgoing(
                 conversationId = -1,
@@ -678,6 +722,7 @@ class MediaOutboxEngine(
         task: MediaOutboxTask,
         errorMessage: String
     ) {
+        if (_tasks.value[clientMessageId]?.status == MediaOutboxStatus.Cancelled) return
         val nextAttempt = task.attemptCount + 1
         val hasExceededRetries = nextAttempt >= maxRetries
 
@@ -716,6 +761,7 @@ class MediaOutboxEngine(
     private fun updateTaskStatus(clientMessageId: String, status: MediaOutboxStatus, progress: Float) {
         _tasks.update { map ->
             val t = map[clientMessageId] ?: return@update map
+            if (t.status == MediaOutboxStatus.Cancelled) return@update map
             map + (clientMessageId to t.copy(status = status, progress = progress))
         }
     }
@@ -723,6 +769,7 @@ class MediaOutboxEngine(
     private fun updateTaskProgress(clientMessageId: String, progress: Float) {
         _tasks.update { map ->
             val t = map[clientMessageId] ?: return@update map
+            if (t.status == MediaOutboxStatus.Cancelled) return@update map
             map + (clientMessageId to t.copy(progress = progress.coerceIn(0f, 1f)))
         }
     }

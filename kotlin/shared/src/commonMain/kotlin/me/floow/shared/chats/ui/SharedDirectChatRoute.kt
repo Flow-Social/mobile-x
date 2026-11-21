@@ -274,7 +274,7 @@ internal fun SharedDirectChatRoute(
 						height = 0,
 					)
 				}
-				val groupId = if (initialDrafts.size > 1) "album_${currentChatEpochMillis()}_${(1000..9999).random()}" else null
+				val groupId = if (initialDrafts.size > 1) "album_${currentChatEpochMillis()}_${(1000..9999).random()}_n${initialDrafts.size}" else null
 				val replyId = (stateHolder.state.value as? DirectChatScreenState.HasData)?.replyDraft?.messageId
                 val clientMessageIds = stateHolder.addLocalImages(
                     items = initialDrafts, groupId = groupId, replyToMessageId = replyId, enqueueOutbox = false,
@@ -290,16 +290,19 @@ internal fun SharedDirectChatRoute(
 					currentDrafts.mapIndexed { index, draft ->
 						val clientMessageId = clientMessageIds.getOrNull(index) ?: return@mapIndexed null
 						async {
-							val cleanDraftUri = draft.uri.removePrefix("file://")
 							val prepared = runCatching {
 								preparer.prepareMedia(draft.uri, me.floow.shared.media.pipeline.MediaUploadPolicy.CHAT_IMAGE)
 							}.getOrNull()
 							val preparedFile = (prepared as? me.floow.shared.media.pipeline.MediaPreparationResult.Success)?.media
-							val finalPath = (preparedFile?.filePath ?: cleanDraftUri).removePrefix("file://")
-							val finalWidth = preparedFile?.width ?: 0
-							val finalHeight = preparedFile?.height ?: 0
+							if (preparedFile == null) {
+								withContext(Dispatchers.Main) { stateHolder.markLocalImageFailed(clientMessageId) }
+								return@async
+							}
+							val finalPath = preparedFile.filePath.removePrefix("file://")
+							val finalWidth = preparedFile.width
+							val finalHeight = preparedFile.height
 
-							val microThumb = preparedFile?.microThumbnail
+							val microThumb = preparedFile.microThumbnail
 							withContext(Dispatchers.Main) {
 								stateHolder.updateLocalImageSource(
 									clientMessageId = clientMessageId,

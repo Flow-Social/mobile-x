@@ -606,6 +606,9 @@ class ChatMediaController(
 		replyToMessageId: Long? = null,
 		enqueueOutbox: Boolean = true,
 	): List<String> {
+		if (!groupId.isNullOrBlank() && items.size > 1) {
+			mediaOutboxEngine?.registerAlbum(groupId, items.size)
+		}
 		if (items.isEmpty()) return emptyList()
 		val current = stateFlow.value
         val draft = (current as? DirectChatScreenState.HasData)?.replyDraft

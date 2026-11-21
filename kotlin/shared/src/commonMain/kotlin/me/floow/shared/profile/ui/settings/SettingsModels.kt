@@ -14,7 +14,7 @@ enum class AppThemeMode { SYSTEM, LIGHT, DARK }
 enum class AppIconMode { DEFAULT, BLUE, BLACK }
 
 object CommonMediaAutoDownloadSettings {
-    private val _config = MutableStateFlow(AutoDownloadConfig())
+    private val _config = MutableStateFlow(PlatformAutoDownloadSettings.load())
     val config: StateFlow<AutoDownloadConfig> = _config.asStateFlow()
 
     fun setPreset(preset: AutoDownloadPreset) {
@@ -58,19 +58,28 @@ object CommonMediaAutoDownloadSettings {
             )
         }
         _config.value = updated
+        PlatformAutoDownloadSettings.save(updated)
     }
 
     fun setCellularEnabled(enabled: Boolean) {
         _config.value = _config.value.copy(cellularEnabled = enabled)
+        PlatformAutoDownloadSettings.save(_config.value)
     }
 
     fun setWifiEnabled(enabled: Boolean) {
         _config.value = _config.value.copy(wifiEnabled = enabled)
+        PlatformAutoDownloadSettings.save(_config.value)
     }
 
     fun setRoamingEnabled(enabled: Boolean) {
         _config.value = _config.value.copy(roamingEnabled = enabled)
+        PlatformAutoDownloadSettings.save(_config.value)
     }
+}
+
+expect object PlatformAutoDownloadSettings {
+    fun load(): AutoDownloadConfig
+    fun save(config: AutoDownloadConfig)
 }
 
 expect object PlatformMediaCacheManager {

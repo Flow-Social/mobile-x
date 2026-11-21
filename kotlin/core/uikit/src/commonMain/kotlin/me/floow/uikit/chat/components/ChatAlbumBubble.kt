@@ -478,10 +478,10 @@ private fun SingleImageCell(
 						val initialPath = item.localPath?.takeIf { it.isNotBlank() }
 						val effectiveLocal = downloadedPath ?: initialPath
 						val isFileReady = effectiveLocal != null && platformChatFileExists(effectiveLocal)
-						val isImageReady = isFileReady || painter != null
-						if (!isImageReady && !remoteUrl.isNullOrBlank() && downloadState !is MediaDownloadState.Downloading) {
-							onDownloadClick?.invoke(remoteUrl)
-						} else {
+						val isImageReady = isFileReady
+						if (!isImageReady && !remoteUrl.isNullOrBlank()) {
+							if (downloadState !is MediaDownloadState.Downloading) onDownloadClick?.invoke(remoteUrl)
+						} else if (isImageReady) {
 							currentOnImageClick(index, bounds, painter)
 						}
 					}
@@ -508,10 +508,11 @@ private fun SingleImageCell(
 		val hasLocalFile = remember(downloadedLocalPath, initialLocalPath) {
 			(downloadedLocalPath ?: initialLocalPath)?.let(::platformChatFileExists) == true
 		}
-		val isFullReady = hasLocalFile || downloadState is MediaDownloadState.Completed || painter != null
+		val isFullReady = hasLocalFile
 
-		var activeModel by remember(fullSource) { mutableStateOf(fullSource) }
-		val displayTarget = activeModel ?: remoteUrl
+		// Remote files are fetched by the download controller, so Coil must not
+		// start another request while that download is pending or disallowed.
+		val displayTarget = fullSource?.takeIf { hasLocalFile }
 
 		if (displayTarget != null || !item.thumbnailUrl.isNullOrBlank()) {
 			ProgressiveImage(
@@ -526,13 +527,7 @@ private fun SingleImageCell(
 						bounds?.let { b -> currentOnImageBoundsChanged?.invoke(index, b, p) }
 					}
 				},
-				onError = {
-					if (activeModel != remoteUrl && !remoteUrl.isNullOrBlank()) {
-						activeModel = remoteUrl
-					} else if (painter == null) {
-						painter = null
-					}
-				}
+				onError = { painter = null }
 			)
 		}
 

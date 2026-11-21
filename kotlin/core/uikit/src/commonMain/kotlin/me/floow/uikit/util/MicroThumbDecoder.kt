@@ -44,12 +44,13 @@ object MicroThumbDecoder {
         }
 
         // 1. Check LRU Cache
+        val cacheKey = "$blurRadius:$source"
         val cached = lock.withLock {
             val metrics = metricsMap.getOrPut(mediaType) { MediaTypeMetrics() }
             metrics.requests++
-            val existing = lruCache.remove(source)
+            val existing = lruCache.remove(cacheKey)
             if (existing != null) {
-                lruCache[source] = existing
+                lruCache[cacheKey] = existing
                 metrics.hits++
                 existing
             } else {
@@ -96,7 +97,7 @@ object MicroThumbDecoder {
                     iterator.remove()
                 }
             }
-            lruCache[source] = bitmap
+            lruCache[cacheKey] = bitmap
         }
 
         return bitmap
@@ -110,7 +111,7 @@ object MicroThumbDecoder {
 
     fun putInCacheForTesting(source: String, bitmap: ImageBitmap) {
         lock.withLock {
-            lruCache[source] = bitmap
+            lruCache["6:$source"] = bitmap
         }
     }
 }

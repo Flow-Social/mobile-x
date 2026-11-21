@@ -105,6 +105,22 @@ class MediaOutboxEngineTest {
     }
 
     @Test
+    fun cancelDuringUploadDoesNotMarkSent() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val scope = TestScope(dispatcher)
+        val api = FakeUploadsApi().apply { simulateDelay = true }
+        val store = FakeMediaOutboxStore()
+        val engine = MediaOutboxEngine(store, api, scope = scope, dispatcher = dispatcher)
+        engine.enqueue("cancel-active", 42L, "/tmp/photo.jpg", "image/jpeg", sizeBytes = 1000L)
+        testScheduler.runCurrent()
+        assertEquals(1, api.uploadCallCount)
+        engine.cancel("cancel-active")
+        testScheduler.advanceUntilIdle()
+        assertEquals(MediaOutboxStatus.Cancelled, engine.tasks.value["cancel-active"]?.status)
+        assertTrue(store.updatedStages.none { it.second == DirectChatUploadStage.SENT })
+    }
+
+    @Test
     fun successfulUploadTransitionsToSent() = runTest {
         val testDispatcher = StandardTestDispatcher(testScheduler)
         val testScope = TestScope(testDispatcher)

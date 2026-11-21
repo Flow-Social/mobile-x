@@ -118,7 +118,11 @@ fun ProgressiveImage(
         return
     }
 
-    val resolvedTarget = targets.target
+    // Inline stripped thumbnails must go through MicroThumbDecoder even when
+    // there is no full image yet; Coil cannot decode the stripped bytes.
+    val resolvedTarget = targets.target?.takeUnless {
+        it == targets.thumb && it.startsWith("data:image/")
+    }
     val resolvedThumb = targets.thumb
 
     val platformContext = LocalPlatformContext.current

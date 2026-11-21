@@ -158,7 +158,7 @@ data class VideoCircleOutMessage(
     override val quote: ChatQuote? = null,
 ) : ChatMessage {
 	/** Returns the best available playable source (remote preferred, falls back to local). */
-	val playableSource: String? get() = remoteVideoUrl?.takeIf(String::isNotBlank) ?: localVideoPath
+	val playableSource: String? get() = localVideoPath?.takeIf { me.floow.uikit.chat.components.platformChatFileExists(it) } ?: remoteVideoUrl?.takeIf(String::isNotBlank)
 }
 
 @Immutable
@@ -181,7 +181,7 @@ data class VoiceMessage(
 	val uploadStatus: VideoCircleUploadStatus = VideoCircleUploadStatus.Uploaded,
     override val quote: ChatQuote? = null,
 ) : ChatMessage {
-	val playableSource: String? get() = remoteAudioUrl ?: localAudioPath
+	val playableSource: String? get() = localAudioPath?.takeIf { me.floow.uikit.chat.components.platformChatFileExists(it) } ?: remoteAudioUrl
 }
 
 @Immutable
