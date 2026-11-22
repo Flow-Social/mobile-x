@@ -40,7 +40,6 @@ data class ChatTopBarPolicy(
 @Immutable
 data class ChatScreenConfig(
 	val layoutMode: ChatLayoutMode = ChatLayoutMode.NewestAtBottom,
-	val paginationEdge: ChatPaginationEdge = ChatPaginationEdge.OlderAtStart,
 	val showTypingIndicator: Boolean = true,
 	val showPinActions: Boolean = true,
 	val showInputBar: Boolean = true,
@@ -106,10 +105,6 @@ enum class ChatLayoutMode {
 	OldestAtTop
 }
 
-enum class ChatPaginationEdge {
-	OlderAtStart,
-	NewerAtEnd,
-}
 
 enum class ChatJumpAlignment {
 	Center,

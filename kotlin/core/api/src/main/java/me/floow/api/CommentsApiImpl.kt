@@ -409,6 +409,8 @@ class CommentsApiImpl(
 			append('|')
 			append(cursor.orEmpty())
 			append('|')
+			append(beforeCursor.orEmpty())
+			append('|')
 			append(limit)
 			append('|')
 			append(anchorCommentId ?: "")

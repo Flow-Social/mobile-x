@@ -116,6 +116,8 @@ interface ChatScreenUiState {
 		val peerLastReadMessageId: Long = 0L,
 		val showUnreadIndicators: Boolean = true,
 		val canLoadMore: Boolean = false,
+		val canLoadNewer: Boolean = false,
+		val pageLoadFailedAtOlderEdge: Boolean? = null,
         val hasNewerHistory: Boolean = false,
         val provisionalHistory: Boolean = false,
 		val isLoadingMore: Boolean = false,

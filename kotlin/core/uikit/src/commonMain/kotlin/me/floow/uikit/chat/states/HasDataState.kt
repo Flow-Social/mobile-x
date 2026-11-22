@@ -11,6 +11,9 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -99,7 +102,7 @@ fun HasDataState(
 	rowBoundsByMessageKey: MutableMap<String, Rect>,
 	bubbleBoundsByMessageKey: MutableMap<String, Rect>,
 	onLoadMore: () -> Unit,
-	onLoadMoreAtStart: () -> Unit = {},
+	onLoadNewer: () -> Unit = {},
 	config: ChatScreenConfig,
 	composerBottomInset: Dp? = null,
 	messageListScrollEnabled: Boolean = true,
@@ -161,7 +164,7 @@ fun HasDataState(
 		onHighlightDismissed = onHighlightDismissed,
 		onContextMenuDismissRequest = onContextMenuDismissRequest,
 		onLoadMore = onLoadMore,
-		onLoadMoreAtStart = onLoadMoreAtStart
+		onLoadNewer = onLoadNewer
 	)
 
 	Column(
@@ -208,6 +211,16 @@ fun HasDataState(
 				voiceContent = voiceContent,
 				imageContent = imageContent,
 			)
+
+			state.pageLoadFailedAtOlderEdge?.let { older ->
+				TextButton(
+					onClick = if (older) onLoadMore else onLoadNewer,
+					modifier = if (older) Modifier.align(Alignment.TopCenter)
+						else Modifier.align(Alignment.BottomCenter).padding(bottom = listBottomPadding),
+				) {
+					Text("Повторить загрузку")
+				}
+			}
 
 			ChatStickyDateHeader(
 				visible = positioningState.dateSeparatorVisible,

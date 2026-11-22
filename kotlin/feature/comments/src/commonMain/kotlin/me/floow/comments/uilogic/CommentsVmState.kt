@@ -31,6 +31,7 @@ internal data class CommentsVmState(
 	val messageIdByCommentId: Map<Long, Long> = emptyMap(),
 	val nextCursor: String? = null,
 	val previousCursor: String? = null,
+	val failedPageIsOlder: Boolean? = null,
 	val isLoadingMore: Boolean = false,
 	val messageFieldValue: String = "",
 	val messageFieldReply: MessageFieldReply? = null,
@@ -102,7 +103,10 @@ internal data class CommentsVmState(
 						?.let(::ChatScrollRequest),
 					scrollToBottomRequestToken = scrollToBottomRequestToken,
 					scrollToBottomBadgeCount = unreadCount.coerceAtLeast(0),
-					canLoadMore = nextCursor != null,
+					canLoadMore = previousCursor != null && failedPageIsOlder == null,
+					canLoadNewer = nextCursor != null && failedPageIsOlder == null,
+					pageLoadFailedAtOlderEdge = failedPageIsOlder,
+					hasNewerHistory = nextCursor != null,
 					isLoadingMore = isLoadingMore
 				)
 			}

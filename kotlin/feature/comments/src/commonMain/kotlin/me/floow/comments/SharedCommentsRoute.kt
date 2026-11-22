@@ -34,7 +34,6 @@ import me.floow.uikit.chat.input.rememberChatInputController
 import me.floow.uikit.chat.input.rememberChatInputLayoutState
 import me.floow.uikit.chat.model.ChatContextMenuAction
 import me.floow.uikit.chat.model.ChatLayoutMode
-import me.floow.uikit.chat.model.ChatPaginationEdge
 import me.floow.uikit.chat.model.ChatMessage
 import me.floow.uikit.chat.model.ChatScreenConfig
 import me.floow.uikit.chat.model.ChatScreenUiState
@@ -79,7 +78,6 @@ fun SharedCommentsRoute(
 	val config = remember {
 		ChatScreenConfig(
 			layoutMode = ChatLayoutMode.OldestAtTop,
-			paginationEdge = ChatPaginationEdge.NewerAtEnd,
 			scrollToBottomOnInitialLoad = false,
 			showTypingIndicator = false,
 			showPinActions = false,
@@ -261,7 +259,7 @@ fun SharedCommentsRoute(
 	LaunchedEffect(
 		isInitialTargetResolved,
 		(state as? ChatScreenUiState.HasData)?.messages,
-		(state as? ChatScreenUiState.HasData)?.canLoadMore,
+		(state as? ChatScreenUiState.HasData)?.canLoadNewer,
 		(state as? ChatScreenUiState.HasData)?.isLoadingMore,
 		state is ChatScreenUiState.Error
 	) {
@@ -452,8 +450,8 @@ fun SharedCommentsRoute(
 						},
 						rowBoundsByMessageKey = rowBoundsByMessageKey,
 						bubbleBoundsByMessageKey = bubbleBoundsByMessageKey,
-						onLoadMore = component::loadMore,
-						onLoadMoreAtStart = component::loadPrevious,
+						onLoadMore = component::loadPrevious,
+						onLoadNewer = component::loadMore,
 						config = config,
 						imageContent = { albumMessage, isSelectionMode, selectedImageIds, onToggleImageSelection, onClick, onLongClick, onRetry, onCancel ->
 							ChatAlbumBubble(

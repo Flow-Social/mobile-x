@@ -123,7 +123,7 @@ internal fun rememberChatMessagesPositioningState(
 	onHighlightDismissed: (() -> Unit)?,
 	onContextMenuDismissRequest: () -> Unit,
 	onLoadMore: () -> Unit,
-	onLoadMoreAtStart: () -> Unit
+	onLoadNewer: () -> Unit
 ): ChatMessagesPositioningState {
 	val scrollPolicy = config.scrollPolicy
 	val anchorRequest = state.anchorRequest
@@ -131,9 +131,8 @@ internal fun rememberChatMessagesPositioningState(
 	val scrollRequest = state.scrollRequest
 	val initialViewport = state.initialViewport
 
-	val stableSessionKey = remember(state.chatInterlocutorId, state.chatInterlocutorName, state.timelineSessionToken) {
-		"${state.chatInterlocutorId.ifBlank { state.chatInterlocutorName }}:${state.timelineSessionToken}"
-	}
+	val stableSessionKey = if (state.timelineSessionToken != 0L) "timeline:${state.timelineSessionToken}"
+	else "peer:${state.chatInterlocutorId.ifBlank { state.chatInterlocutorName }}"
 
 	val messageIdByKey by remember(timelineItems) {
 		derivedStateOf {
@@ -237,7 +236,7 @@ internal fun rememberChatMessagesPositioningState(
 	var isProgrammaticScrollInProgress by remember(stableSessionKey) { mutableStateOf(false) }
 	var followBottom by remember(stableSessionKey) {
 		mutableStateOf(
-			isReverseLayout &&
+			scrollPolicy.scrollToBottomOnInitialLoad && isReverseLayout &&
 				anchorRequest == null &&
 				highlightRequest == null &&
 				initialViewport == null
@@ -728,7 +727,7 @@ internal fun rememberChatMessagesPositioningState(
 
 	LaunchedEffect(isAtBottom, hasListLayout, isAnchorRestoreInProgress, state.hasNewerHistory) {
 		if (!hasListLayout) return@LaunchedEffect
-		if (isAtBottom && !state.hasNewerHistory) {
+		if (scrollPolicy.scrollToBottomOnInitialLoad && isAtBottom && !state.hasNewerHistory) {
 			if (!isAnchorRestoreInProgress) {
 				followBottom = true
 				suppressAutoFollowAfterRestore = false
@@ -766,28 +765,27 @@ internal fun rememberChatMessagesPositioningState(
 			}
 	}
 
-	LaunchedEffect(state.canLoadMore, state.isLoadingMore, isReverseLayout, isAnchorRestoreInProgress, olderMessagesPrefetchWindowSize, state.provisionalHistory) {
-		if (!state.canLoadMore || state.isLoadingMore || isAnchorRestoreInProgress || state.provisionalHistory) return@LaunchedEffect
+	val loadOlder by rememberUpdatedState(onLoadMore)
+	val loadNewer by rememberUpdatedState(onLoadNewer)
+	LaunchedEffect(state.canLoadMore, state.canLoadNewer, state.isLoadingMore, isReverseLayout, isAnchorRestoreInProgress, olderMessagesPrefetchWindowSize, state.provisionalHistory, suspendInitialPlacement) {
+		if ((!state.canLoadMore && !state.canLoadNewer) || state.isLoadingMore || isAnchorRestoreInProgress || state.provisionalHistory || suspendInitialPlacement) return@LaunchedEffect
 		snapshotFlow {
 			val layoutInfo = lazyListState.layoutInfo
 			val totalItems = layoutInfo.totalItemsCount
-			val lastVisibleIndex = layoutInfo.visibleItemsInfo.maxOfOrNull { it.index } ?: 0
+			val lastVisibleIndex = layoutInfo.visibleItemsInfo.maxOfOrNull { it.index } ?: -1
 			Triple(totalItems, lazyListState.firstVisibleItemIndex, lastVisibleIndex)
 		}
 			.distinctUntilChanged()
 			.collectLatest { (totalItems, firstVisibleIndex, lastVisibleIndex) ->
-				if (totalItems <= 0) return@collectLatest
+				if (totalItems <= 0 || lastVisibleIndex < 0) return@collectLatest
 				val threshold = olderMessagesPrefetchWindowSize.coerceAtLeast(1)
-					val loadAtEnd = config.paginationEdge == me.floow.uikit.chat.model.ChatPaginationEdge.NewerAtEnd
-					val remainingToLoadEdge = if (loadAtEnd) {
-						(totalItems - 1 - lastVisibleIndex).coerceAtLeast(0)
-					} else if (isReverseLayout) {
-					(totalItems - 1 - lastVisibleIndex).coerceAtLeast(0)
-				} else {
-					firstVisibleIndex.coerceAtLeast(0)
-				}
-					if (remainingToLoadEdge <= threshold) {
-						if (loadAtEnd) onLoadMore() else onLoadMoreAtStart()
+				val distanceToEnd = (totalItems - 1 - lastVisibleIndex).coerceAtLeast(0)
+				val distanceToStart = firstVisibleIndex.coerceAtLeast(0)
+				val distanceToOlder = if (isReverseLayout) distanceToEnd else distanceToStart
+				val distanceToNewer = if (isReverseLayout) distanceToStart else distanceToEnd
+				when {
+					state.canLoadMore && distanceToOlder <= threshold -> loadOlder()
+					state.canLoadNewer && distanceToNewer <= threshold -> loadNewer()
 				}
 			}
 	}

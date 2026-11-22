@@ -238,6 +238,8 @@ class CommentsStateHolder(
 				commentIdByMessageId = if (isSamePost) it.commentIdByMessageId else emptyMap(),
 				messageIdByCommentId = if (isSamePost) it.messageIdByCommentId else emptyMap(),
 				nextCursor = if (isSamePost) it.nextCursor else null,
+				previousCursor = if (isSamePost) it.previousCursor else null,
+				failedPageIsOlder = if (isSamePost) it.failedPageIsOlder else null,
 				isLoading = if (isSamePost) it.isLoading else false,
 				isError = if (isSamePost) it.isError else false,
 				isLoadingMore = if (isSamePost) it.isLoadingMore else false,
@@ -247,7 +249,7 @@ class CommentsStateHolder(
 				highlightedMessageId = null,
 				scrollToBottomRequestToken = 0L,
 				lastSuccessfulLoadAt = if (isSamePost) it.lastSuccessfulLoadAt else 0L,
-				timelineSessionToken = nextTimelineSessionToken
+				timelineSessionToken = if (isSamePost) it.timelineSessionToken else nextTimelineSessionToken
 			)
 		}
 		pendingDeleteJob?.cancel()
@@ -469,96 +471,63 @@ class CommentsStateHolder(
 		cachedGroupedMessages = emptyList()
 	}
 
-	override fun loadMore() {
-		val current = _state.value
-		if (current.postId.isBlank()) return
-		if (!TimelinePagingPolicy.canRequest(current.isLoadingMore, !current.nextCursor.isNullOrBlank())) return
+	override fun loadMore() = loadPage(older = false)
 
-		_state.update { it.copy(isLoadingMore = true) }
+	override fun loadPrevious() = loadPage(older = true)
+
+	private fun loadPage(older: Boolean) {
+		val current = _state.value
+		val cursor = (if (older) current.previousCursor else current.nextCursor)
+			?.takeIf(String::isNotBlank) ?: return
+		if (current.postId.isBlank() || current.isLoading ||
+			!TimelinePagingPolicy.canRequest(current.isLoadingMore, true)) return
+
+		_state.update { it.copy(isLoadingMore = true, failedPageIsOlder = null) }
 		scope.launch {
 			try {
-				when (val result = commentsRepository.getComments(postId = current.postId, cursor = current.nextCursor, limit = COMMENTS_PAGE_SIZE)) {
-				is GetDataResponse.Success -> {
-					if (_state.value.postId != current.postId) return@launch
-					lastQueuedReadUpToSeq = maxOf(lastQueuedReadUpToSeq, result.data.lastReadSeq)
-						lastRealtimeSeq = maxOf(lastRealtimeSeq, result.data.realtimeSeq)
+				val result = if (older) commentsRepository.getCommentsBefore(current.postId, cursor, COMMENTS_PAGE_SIZE)
+				else commentsRepository.getComments(current.postId, cursor, COMMENTS_PAGE_SIZE)
+				if (result is GetDataResponse.Success) {
+					val page = result.data
 					_state.update { state ->
-						if (state.postId != current.postId) return@update state
-						val merged = mergeCommentsById(
-							existing = state.comments,
-							incoming = result.data.items
-						)
-
-						val orderState = appendMissingOrderForComments(
-							state = CommentOrderState(
-								orderById = state.commentOrderById,
-								nextOrder = state.nextCommentOrder
-							),
-							commentIds = merged.map { it.id }
-						)
-						val orderedComments = sortCommentsByOrder(
-							comments = merged,
-							orderById = orderState.orderById,
-							idSelector = { it.id },
-							createdAtSelector = { it.createdAt }
-						)
-						val (commentIdByMessageId, messageIdByCommentId) = rebuildCommentMessageMaps(orderedComments)
+						if (state.timelineSessionToken != current.timelineSessionToken) return@update state
+						val existing = sortCommentsByOrder(state.comments, state.commentOrderById, { it.id }, { it.createdAt })
+						val existingById = existing.associateBy { it.id }
+						// The existing window may already contain a newer version from the socket.
+						val merged = if (older) mergeCommentsById(page.items, existing)
+						else mergeCommentsById(existing, page.items.map { item ->
+							existingById[item.id]?.takeIf { it.updatedAt >= item.updatedAt } ?: item
+						})
+						val order = createInitialCommentOrder(merged.map { it.id })
+						val (ids, messageIds) = rebuildCommentMessageMaps(merged)
 						state.copy(
-							comments = orderedComments,
-							commentOrderById = orderState.orderById,
-							nextCommentOrder = orderState.nextOrder,
-							commentIdByMessageId = commentIdByMessageId,
-							messageIdByCommentId = messageIdByCommentId,
-								unreadCount = maxOf(state.unreadCount, result.data.unreadCount.coerceAtLeast(0)),
-								nextCursor = TimelinePagingPolicy.advanceCursor(current.nextCursor, result.data.nextCursor),
+							comments = merged,
+							commentOrderById = order.orderById,
+							nextCommentOrder = order.nextOrder,
+							commentIdByMessageId = ids,
+							messageIdByCommentId = messageIds,
+							previousCursor = if (older) TimelinePagingPolicy.advanceCursor(cursor, page.prevCursor) else state.previousCursor,
+							nextCursor = if (older) state.nextCursor else TimelinePagingPolicy.advanceCursor(cursor, page.nextCursor),
 							isLoadingMore = false,
 							lastSuccessfulLoadAt = currentTimeMillis()
 						)
 					}
-					if (_state.value.postId != current.postId) return@launch
-					refreshSelfUserId()
-					scheduleSelfUserIdRefreshIfNeeded()
-					startRealtimeSubscriptionIfNeeded(
-						postId = current.postId,
-						afterSeq = lastRealtimeSeq
-					)
+				} else {
+					failPage(current, older)
 				}
-
-				is GetDataResponse.Error -> {
-					if (_state.value.postId != current.postId) return@launch
-					logger.d("CommentsViewModel.loadMore", "Failed to load more comments")
-					_state.update { if (it.postId == current.postId) it.copy(isLoadingMore = false) else it }
-				}
-			}
 			} catch (cancelled: kotlinx.coroutines.CancellationException) {
 				throw cancelled
 			} catch (error: Exception) {
-				logger.d("CommentsViewModel.loadMore", "Failed to load more comments: ${error.message}")
-				_state.update { if (it.postId == current.postId) it.copy(isLoadingMore = false) else it }
+				logger.d("CommentsStateHolder.loadPage", "Failed to load comments: ${error.message}")
+				failPage(current, older)
 			}
 		}
 	}
 
-	override fun loadPrevious() {
-		val current = _state.value
-		val cursor = current.previousCursor ?: return
-		if (current.isLoadingMore) return
-		_state.update { it.copy(isLoadingMore = true) }
-		scope.launch {
-			when (val result = commentsRepository.getCommentsBefore(current.postId, cursor, COMMENTS_PAGE_SIZE)) {
-				is GetDataResponse.Success -> _state.update { state ->
-					val merged = mergeCommentsById(result.data.items, state.comments)
-					val order = appendMissingOrderForComments(CommentOrderState(state.commentOrderById, state.nextCommentOrder), merged.map { it.id })
-					state.copy(
-						comments = sortCommentsByOrder(merged, order.orderById, { it.id }, { it.createdAt }),
-						commentOrderById = order.orderById,
-						nextCommentOrder = order.nextOrder,
-						previousCursor = result.data.prevCursor,
-						isLoadingMore = false
-					)
-				}
-				is GetDataResponse.Error -> _state.update { it.copy(isLoadingMore = false) }
-			}
+	private fun failPage(current: CommentsVmState, older: Boolean) {
+		_state.update { state ->
+			if (state.timelineSessionToken != current.timelineSessionToken) state
+			else state.copy(isLoadingMore = false, failedPageIsOlder = older)
 		}
 	}
 
