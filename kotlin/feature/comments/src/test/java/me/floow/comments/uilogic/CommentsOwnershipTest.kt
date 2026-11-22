@@ -31,6 +31,7 @@ import me.floow.uikit.chat.model.ChatViewportSnapshot
 import me.floow.uikit.chat.model.PrimaryInMessage
 import me.floow.uikit.chat.model.PrimaryOutMessage
 import me.floow.uikit.chat.model.ReplyInMessage
+import me.floow.uikit.chat.model.ReplyOutMessage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -38,6 +39,64 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CommentsOwnershipTest {
+
+	@Test
+	fun `failed delete can be retried independently and replaces the surviving quote`(): Unit = runBlocking {
+		val first = comment("41", "self", "First")
+		val second = comment("42", "self", "Second")
+		val reply = comment("43", "self", "Reply", replyTo = first)
+		val firstAttempt = CompletableDeferred<UpdateDataResponse>()
+		val requests = kotlinx.coroutines.channels.Channel<String>(3)
+		var attempts = 0
+		val repo = object : CommentsRepository by TestCommentsRepository(listOf(first, second, reply)) {
+			override suspend fun deleteComment(commentId: String): UpdateDataResponse {
+				requests.send(commentId)
+				return if (commentId == first.id && attempts++ == 0) firstAttempt.await()
+				else UpdateDataResponse.Success()
+			}
+		}
+		val holder = CommentsStateHolder(
+			commentsRepository = repo,
+			commentsReadCursorStore = TestCommentsReadCursorStore(),
+			authenticationManager = TestAuthenticationManager(signedIn = true, selfUserId = "self"),
+			logger = TestLogger(),
+			scope = CoroutineScope(coroutineContext + SupervisorJob()),
+		)
+		try {
+			holder.setInitialData(
+				postId = "post_1", postAuthorId = "peer", postAuthorName = "Author",
+				postAuthorAvatarUrl = null, postAuthorUsername = null, postImageUrls = emptyList(),
+				postImageVariants = emptyList(), postDescription = null, postCreatedAt = 0L,
+				postLikesCount = 0, defaultTitle = "Comments",
+			)
+			holder.loadInitial(null)
+			suspend fun awaitIds(ids: Set<Long>) = withTimeout(3_000) {
+				holder.state.first { state ->
+					state is ChatScreenUiState.HasData &&
+						state.messages.flatMap { it.messages }.map { it.id }.toSet() == ids
+				}
+			}
+			awaitIds(setOf(41L, 42L, 43L))
+			holder.deleteComment(41)
+			holder.deleteComment(41)
+			holder.deleteComment(42)
+			assertEquals(listOf("41", "42"), withTimeout(3_000) { List(2) { requests.receive() } })
+			awaitIds(setOf(41L, 43L))
+			firstAttempt.complete(UpdateDataResponse.Failure(message = "offline"))
+			withTimeout(3_000) {
+				holder.state.first { (it as? ChatScreenUiState.HasData)?.mutationError != null }
+			}
+			assertEquals(setOf(41L, 43L), renderedMessages(holder).map { it.id }.toSet())
+			holder.deleteComment(41)
+			assertEquals("41", withTimeout(3_000) { requests.receive() })
+			awaitIds(setOf(43L))
+			val surviving = renderedMessages(holder).single() as ReplyOutMessage
+			assertEquals(41L, surviving.replyMessageId)
+			assertEquals("Комментарий удалён", surviving.replyMessageText)
+		} finally {
+			holder.dispose()
+		}
+	}
 
 	@Test
 	fun `failed resync keeps visible rows and retries the same window`(): Unit = runBlocking {
@@ -380,7 +439,7 @@ class CommentsOwnershipTest {
 	}
 
 	@Test
-	fun `edit comment routes repository update through comment id mapping`() = runBlocking {
+	fun `edit uses the server id and preserves a draft typed during the request`() = runBlocking {
 		val repository = RecordingCommentsRepository(
 			initialComments = listOf(comment(id = "1700000000000", authorId = "self", text = "Before"))
 		)
@@ -409,16 +468,25 @@ class CommentsOwnershipTest {
 			defaultTitle = "Comments"
 		)
 		stateHolder.loadInitial(anchorCommentId = null)
-		delay(150L)
+		withTimeout(3_000) { stateHolder.state.first { it is ChatScreenUiState.HasData } }
 
 		val messageId = renderedMessages(stateHolder).single().id
 		assertEquals(1700000000000L, messageId)
 
 		stateHolder.startEditingComment(messageId, "Before")
+		stateHolder.updateMessageInputField("After")
 		stateHolder.editComment(messageId, "After")
-		delay(150L)
-
-		assertEquals("1700000000000" to "After", repository.lastUpdateRequest)
+		assertEquals("1700000000000" to "After", withTimeout(3_000) { repository.updateRequest.await() })
+		stateHolder.updateMessageInputField("New draft")
+		repository.updateResult.complete(Unit)
+		val edited = withTimeout(3_000) {
+			stateHolder.state.first { state ->
+				state is ChatScreenUiState.HasData && state.messages.any { group ->
+					group.messages.any { it.messageText == "After" }
+				}
+			}
+		}
+		assertEquals("New draft", edited.messageFieldValue)
 		assertEquals("After", renderedMessages(stateHolder).single().messageText)
 
 		stateHolder.dispose()
@@ -558,7 +626,8 @@ private class DeferredCreateCommentsRepository(
 private class RecordingCommentsRepository(
 	private val initialComments: List<Comment>
 ) : CommentsRepository {
-	var lastUpdateRequest: Pair<String, String>? = null
+	val updateRequest = CompletableDeferred<Pair<String, String>>()
+	val updateResult = CompletableDeferred<Unit>()
 
 	override suspend fun getComments(
 		postId: String,
@@ -588,7 +657,8 @@ private class RecordingCommentsRepository(
 	}
 
 	override suspend fun updateComment(commentId: String, text: String): UpdateDataResponse {
-		lastUpdateRequest = commentId to text
+		updateRequest.complete(commentId to text)
+		updateResult.await()
 		return UpdateDataResponse.Success()
 	}
 

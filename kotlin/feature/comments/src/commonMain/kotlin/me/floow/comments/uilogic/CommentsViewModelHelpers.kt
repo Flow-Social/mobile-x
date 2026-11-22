@@ -462,8 +462,17 @@ internal fun applyRealtimeCommentDelete(
 	deletedCommentId: String
 ): RealtimeCommentDeleteResult {
 	val removed = state.comments.any { comment -> comment.id == deletedCommentId }
-	if (!removed) return RealtimeCommentDeleteResult(state = state, removed = false)
-	val filtered = state.comments.filterNot { comment -> comment.id == deletedCommentId }
+	val hasQuote = state.comments.any { it.replyTo?.id == deletedCommentId }
+	if (!removed && !hasQuote) return RealtimeCommentDeleteResult(state = state, removed = false)
+	val filtered = state.comments.mapNotNull { comment ->
+		val reply = comment.replyTo
+		when {
+			comment.id == deletedCommentId -> null
+			reply?.id == deletedCommentId ->
+				comment.copy(replyTo = reply.copy(text = "Комментарий удалён"))
+			else -> comment
+		}
+	}
 	val orderState = removeOrderForComment(
 		state = CommentOrderState(
 			orderById = state.commentOrderById,
@@ -486,7 +495,7 @@ internal fun applyRealtimeCommentDelete(
 			commentIdByMessageId = commentIdByMessageId,
 			messageIdByCommentId = messageIdByCommentId
 		),
-		removed = true
+		removed = removed
 	)
 }
 
