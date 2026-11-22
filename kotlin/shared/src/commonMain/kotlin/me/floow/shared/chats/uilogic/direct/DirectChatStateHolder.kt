@@ -1328,10 +1328,7 @@ class DirectChatStateHolder(
             }
         }
         var receivedHello = false
-        // Replay uses the durable server event window. Starting at zero avoids
-        // confusing message IDs with the mutation-event cursor and lets
-        // edit/delete/pin operations repair an older loaded window.
-        realtimeCoordinator.observeRealtime(conversationId, afterSeq = 0L) { event ->
+        realtimeCoordinator.observeRealtime(conversationId, afterSeq = currentMaxMessageId(conversationId)) { event ->
 			when (event) {
                 is ChatRealtimeEvent.Hello -> {
                     if (receivedHello) {
