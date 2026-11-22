@@ -54,6 +54,7 @@ class CommentsViewModel(
 	override fun onInitialTargetSearchStateChanged() = stateHolder.onInitialTargetSearchStateChanged()
 	override fun loadInitial(anchorCommentId: CommentId?) = stateHolder.loadInitial(anchorCommentId)
 	override fun loadMore() = stateHolder.loadMore()
+		override fun loadPrevious() = stateHolder.loadPrevious()
 	override fun updateMessageInputField(newValue: String) = stateHolder.updateMessageInputField(newValue)
 	override fun setOnCommentCountDelta(listener: ((postId: String, delta: Int) -> Unit)?) =
 		stateHolder.setOnCommentCountDelta(listener)

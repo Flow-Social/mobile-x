@@ -30,6 +30,7 @@ internal data class CommentsVmState(
 	val commentIdByMessageId: Map<Long, Long> = emptyMap(),
 	val messageIdByCommentId: Map<Long, Long> = emptyMap(),
 	val nextCursor: String? = null,
+	val previousCursor: String? = null,
 	val isLoadingMore: Boolean = false,
 	val messageFieldValue: String = "",
 	val messageFieldReply: MessageFieldReply? = null,

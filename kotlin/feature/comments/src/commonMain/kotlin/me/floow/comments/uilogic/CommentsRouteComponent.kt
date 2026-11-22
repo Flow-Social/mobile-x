@@ -34,6 +34,7 @@ interface CommentsRouteComponent {
 	fun onInitialTargetSearchStateChanged()
 	fun loadInitial(anchorCommentId: CommentId? = null)
 	fun loadMore()
+	fun loadPrevious()
 	fun updateMessageInputField(newValue: String)
 	fun setOnCommentCountDelta(listener: ((postId: String, delta: Int) -> Unit)?)
 	fun closeCurrentReply()

@@ -99,6 +99,7 @@ fun HasDataState(
 	rowBoundsByMessageKey: MutableMap<String, Rect>,
 	bubbleBoundsByMessageKey: MutableMap<String, Rect>,
 	onLoadMore: () -> Unit,
+	onLoadMoreAtStart: () -> Unit = {},
 	config: ChatScreenConfig,
 	composerBottomInset: Dp? = null,
 	messageListScrollEnabled: Boolean = true,
@@ -159,7 +160,8 @@ fun HasDataState(
 		onAnchorRestoreTimedOut = onAnchorRestoreTimedOut,
 		onHighlightDismissed = onHighlightDismissed,
 		onContextMenuDismissRequest = onContextMenuDismissRequest,
-		onLoadMore = onLoadMore
+		onLoadMore = onLoadMore,
+		onLoadMoreAtStart = onLoadMoreAtStart
 	)
 
 	Column(

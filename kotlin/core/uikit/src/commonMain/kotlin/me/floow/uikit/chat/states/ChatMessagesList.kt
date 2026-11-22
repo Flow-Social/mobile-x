@@ -122,7 +122,8 @@ internal fun rememberChatMessagesPositioningState(
 	onAnchorRestoreTimedOut: (Long) -> Unit,
 	onHighlightDismissed: (() -> Unit)?,
 	onContextMenuDismissRequest: () -> Unit,
-	onLoadMore: () -> Unit
+	onLoadMore: () -> Unit,
+	onLoadMoreAtStart: () -> Unit
 ): ChatMessagesPositioningState {
 	val scrollPolicy = config.scrollPolicy
 	val anchorRequest = state.anchorRequest
@@ -786,7 +787,7 @@ internal fun rememberChatMessagesPositioningState(
 					firstVisibleIndex.coerceAtLeast(0)
 				}
 					if (remainingToLoadEdge <= threshold) {
-					onLoadMore()
+						if (loadAtEnd) onLoadMore() else onLoadMoreAtStart()
 				}
 			}
 	}

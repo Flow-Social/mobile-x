@@ -58,6 +58,13 @@ class CommentsRepositoryImpl(
 		}
 	}
 
+	override suspend fun getCommentsBefore(postId: String, beforeCursor: String, limit: Int): GetDataResponse<CommentsPage> {
+		return when (val response = commentsApi.getComments(postId = postId, cursor = null, limit = limit, beforeCursor = beforeCursor)) {
+			is GetCommentsResponse.Success -> mapCommentsSuccessResponse(response)
+			GetCommentsResponse.Error -> GetDataResponse.Error(error = GetDataError.Other)
+		}
+	}
+
 	@OptIn(RawValueObjectCreate::class)
 	override suspend fun getCommentsContext(
 		postId: String,

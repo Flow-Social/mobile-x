@@ -453,6 +453,7 @@ fun SharedCommentsRoute(
 						rowBoundsByMessageKey = rowBoundsByMessageKey,
 						bubbleBoundsByMessageKey = bubbleBoundsByMessageKey,
 						onLoadMore = component::loadMore,
+						onLoadMoreAtStart = component::loadPrevious,
 						config = config,
 						imageContent = { albumMessage, isSelectionMode, selectedImageIds, onToggleImageSelection, onClick, onLongClick, onRetry, onCancel ->
 							ChatAlbumBubble(

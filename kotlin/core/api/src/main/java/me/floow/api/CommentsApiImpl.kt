@@ -130,7 +130,8 @@ class CommentsApiImpl(
 		limit: Int,
 		anchorCommentId: Long?,
 		anchorBefore: Int?,
-		anchorAfter: Int?
+		anchorAfter: Int?,
+		beforeCursor: String?
 	): GetCommentsResponse {
 		return safeApiCall(errorResponse = GetCommentsResponse.Error) {
 			val authToken = authenticationManager.getAuthTokenOrNull()
@@ -138,6 +139,7 @@ class CommentsApiImpl(
 			val cacheKey = buildCommentsCacheKey(
 				postId = postId,
 				cursor = cursor,
+				beforeCursor = beforeCursor,
 				limit = limit,
 				anchorCommentId = anchorCommentId,
 				anchorBefore = anchorBefore,
@@ -149,6 +151,7 @@ class CommentsApiImpl(
 				authToken = authToken,
 				postId = postId,
 				cursor = cursor,
+				beforeCursor = beforeCursor,
 				limit = limit,
 				anchorCommentId = anchorCommentId,
 				anchorBefore = anchorBefore,
@@ -180,6 +183,7 @@ class CommentsApiImpl(
 					authToken = authToken,
 					postId = postId,
 					cursor = cursor,
+					beforeCursor = beforeCursor,
 					limit = limit,
 					anchorCommentId = anchorCommentId,
 					anchorBefore = anchorBefore,
@@ -394,6 +398,7 @@ class CommentsApiImpl(
 	private fun buildCommentsCacheKey(
 		postId: String,
 		cursor: String?,
+		beforeCursor: String?,
 		limit: Int,
 		anchorCommentId: Long?,
 		anchorBefore: Int?,
@@ -418,6 +423,7 @@ class CommentsApiImpl(
 		authToken: String,
 		postId: String,
 		cursor: String?,
+		beforeCursor: String?,
 		limit: Int,
 		anchorCommentId: Long?,
 		anchorBefore: Int?,
@@ -431,6 +437,9 @@ class CommentsApiImpl(
 				parameters.append("limit", limit.toString())
 				if (!cursor.isNullOrBlank()) {
 					parameters.append("cursor", cursor)
+				}
+				if (!beforeCursor.isNullOrBlank()) {
+					parameters.append("before_cursor", beforeCursor)
 				}
 				anchorCommentId?.let { anchorId ->
 					parameters.append("anchor_comment_id", anchorId.toString())

@@ -425,6 +425,7 @@ class CommentsStateHolder(
 							commentIdByMessageId = commentIdByMessageId,
 							messageIdByCommentId = messageIdByCommentId,
 							nextCursor = result.data.nextCursor,
+								previousCursor = result.data.prevCursor,
 							lastSuccessfulLoadAt = currentTimeMillis()
 						)
 					}
@@ -476,7 +477,7 @@ class CommentsStateHolder(
 		_state.update { it.copy(isLoadingMore = true) }
 		scope.launch {
 			try {
-			when (val result = commentsRepository.getComments(current.postId, current.nextCursor, COMMENTS_PAGE_SIZE)) {
+				when (val result = commentsRepository.getComments(postId = current.postId, cursor = current.nextCursor, limit = COMMENTS_PAGE_SIZE)) {
 				is GetDataResponse.Success -> {
 					if (_state.value.postId != current.postId) return@launch
 					lastQueuedReadUpToSeq = maxOf(lastQueuedReadUpToSeq, result.data.lastReadSeq)
@@ -534,6 +535,29 @@ class CommentsStateHolder(
 			} catch (error: Exception) {
 				logger.d("CommentsViewModel.loadMore", "Failed to load more comments: ${error.message}")
 				_state.update { if (it.postId == current.postId) it.copy(isLoadingMore = false) else it }
+			}
+		}
+	}
+
+	override fun loadPrevious() {
+		val current = _state.value
+		val cursor = current.previousCursor ?: return
+		if (current.isLoadingMore) return
+		_state.update { it.copy(isLoadingMore = true) }
+		scope.launch {
+			when (val result = commentsRepository.getCommentsBefore(current.postId, cursor, COMMENTS_PAGE_SIZE)) {
+				is GetDataResponse.Success -> _state.update { state ->
+					val merged = mergeCommentsById(result.data.items, state.comments)
+					val order = appendMissingOrderForComments(CommentOrderState(state.commentOrderById, state.nextCommentOrder), merged.map { it.id })
+					state.copy(
+						comments = sortCommentsByOrder(merged, order.orderById, { it.id }, { it.createdAt }),
+						commentOrderById = order.orderById,
+						nextCommentOrder = order.nextOrder,
+						previousCursor = result.data.prevCursor,
+						isLoadingMore = false
+					)
+				}
+				is GetDataResponse.Error -> _state.update { it.copy(isLoadingMore = false) }
 			}
 		}
 	}
