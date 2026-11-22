@@ -1128,6 +1128,7 @@ internal fun SharedDirectChatRoute(
 		onDeleteClick = { stateHolder.deleteMessage(it) },
 		onTogglePinClick = stateHolder::togglePin,
 		onLoadMore = stateHolder::loadMore,
+		onRetryNewerPage = stateHolder::retryNewerPage,
 		onRequestScrollToBottom = stateHolder::requestScrollToBottom,
 		onUserStartedScroll = stateHolder::onUserStartedScroll,
 		onViewportSnapshotChanged = { snapshot ->

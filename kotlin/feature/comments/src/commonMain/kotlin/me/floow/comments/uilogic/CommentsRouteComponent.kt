@@ -6,6 +6,7 @@ import me.floow.domain.models.PostImageVariant
 import me.floow.uikit.chat.model.ChatMessage
 import me.floow.uikit.chat.model.ChatContextMenuAction
 import me.floow.uikit.chat.model.ChatScreenUiState
+import me.floow.uikit.chat.model.ChatViewportSnapshot
 
 interface CommentsRouteComponent {
 	val state: StateFlow<ChatScreenUiState>
@@ -40,14 +41,15 @@ interface CommentsRouteComponent {
 	fun closeCurrentReply()
 	fun addCurrentReply(chatMessage: ChatMessage)
 	fun sendComment()
+	fun retrySend(message: ChatMessage)
 	fun startEditingComment(messageId: Long, currentText: String)
 	fun cancelEditing()
 	fun editComment(messageId: Long, newText: String)
 	fun deleteComment(messageId: Long)
-	fun undoDelete()
 	fun jumpToComment(messageId: Long)
 	fun requestScrollToBottom()
 	fun onVisibleMessageIdsChanged(visibleMessageIds: Set<Long>)
+	fun onViewportSnapshotChanged(snapshot: ChatViewportSnapshot)
 	fun getForeignAuthorIdByMessageId(messageId: Long): String?
 	fun resolveContextMenuActions(message: ChatMessage): List<ChatContextMenuAction>
 	fun dispose()

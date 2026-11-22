@@ -2,6 +2,7 @@ package me.floow.comments.uilogic
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -35,7 +36,10 @@ import me.floow.domain.readmodel.resolveMaxVisibleUnreadCursor
 import me.floow.domain.utils.currentTimeMillis
 import me.floow.domain.utils.Logger
 import me.floow.uikit.chat.model.ChatContextMenuAction
+import me.floow.uikit.chat.model.ChatAnchorRequest
+import me.floow.uikit.chat.model.ChatViewportSnapshot
 import me.floow.uikit.chat.model.ChatMessage
+import me.floow.uikit.chat.model.ChatMessageDeliveryStatus
 import me.floow.uikit.chat.model.ChatScreenUiState
 import me.floow.uikit.chat.model.DatedChatMessages
 import me.floow.uikit.chat.model.MessageFieldReply
@@ -47,7 +51,6 @@ import me.floow.uikit.chat.model.resolveDefaultContextMenuActions
 import me.floow.uikit.chat.model.trimToCodePointLimit
 
 private const val COMMENTS_PAGE_SIZE = 30
-private const val UNDO_DELETE_TIMEOUT_MS = 4000L
 private const val COMMENT_SEND_TAG = "CommentsViewModel.sendComment"
 private const val COMMENTS_REUSE_FRESHNESS_TTL_MS = 30_000L
 
@@ -56,7 +59,8 @@ class CommentsStateHolder(
 	private val commentsReadCursorStore: CommentsReadCursorStore,
 	private val authenticationManager: AuthenticationManager,
 	private val logger: Logger,
-	private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+	private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+	private val pendingCommentStore: PendingCommentStore? = null,
 ) : CommentsRouteComponent {
 	override fun resolveContextMenuActions(message: ChatMessage): List<ChatContextMenuAction> {
 		return message.resolveDefaultContextMenuActions()
@@ -66,14 +70,16 @@ class CommentsStateHolder(
 	}
 
 	private val _state = MutableStateFlow(CommentsVmState())
+	private val activeMutations = mutableSetOf<String>()
 	private val _isInitialTargetResolved = MutableStateFlow(true)
 	private var initialTargetSearchState = InitialTargetSearchState()
-	private var pendingDelete: Comment? = null
-	private var pendingDeleteOrder: Long? = null
-	private var pendingDeleteJob: Job? = null
 	private var realtimeJob: Job? = null
 	private var lastRealtimeSeq: Long = 0L
 	private var lastHandledResyncSeq: Long = 0L
+	private var visibleAnchor: ChatAnchorRequest? = null
+	private var resyncAnchor: ChatAnchorRequest? = null
+	private var retrySnapshotAnchor: CommentId? = null
+	private var snapshotMutations: MutableList<Pair<Long, CommentTimelineMutation>>? = null
 	private var pendingReadUpToSeq: Long? = null
 	private var lastQueuedReadUpToSeq: Long = 0L
 	private var enqueuePendingReadJob: Job? = null
@@ -81,7 +87,6 @@ class CommentsStateHolder(
 	private var initialTargetResolutionLogged: Boolean = false
 	private var nextOptimisticCommentIdValue: Long = 0L
 	private var onCommentCountDelta: ((postId: String, delta: Int) -> Unit)? = null
-	private val pendingSendKeys = mutableSetOf<String>()
 	private val selfUserIdState =
 		MutableStateFlow(normalizeCommentSelfUserId(authenticationManager.getSelfUserIdOrNull()))
 	private val locallyOwnedCommentIdsState = MutableStateFlow<Set<String>>(emptySet())
@@ -89,6 +94,7 @@ class CommentsStateHolder(
 	private var cachedGroupedSelfUserId: String? = null
 	private var cachedGroupedLocallyOwnedCommentIds: Set<String> = emptySet()
 	private var cachedGroupedCommentsRef: List<Comment>? = null
+	private var cachedGroupedActiveSends: Set<String> = emptySet()
 	private var cachedGroupedMessageIdByCommentRef: Map<Long, Long>? = null
 	private var cachedGroupedPostImageUrlsRef: List<String>? = null
 	private var cachedGroupedPostImageVariantsRef: List<PostImageVariant>? = null
@@ -147,6 +153,7 @@ class CommentsStateHolder(
 		val shouldRebuild = cachedGroupedSelfUserId != selfUserId ||
 			cachedGroupedLocallyOwnedCommentIds != locallyOwnedCommentIds ||
 			cachedGroupedCommentsRef !== state.comments ||
+			cachedGroupedActiveSends != state.activeSends ||
 			cachedGroupedMessageIdByCommentRef !== state.messageIdByCommentId ||
 			cachedGroupedPostImageUrlsRef !== state.postImageUrls ||
 			cachedGroupedPostImageVariantsRef !== state.postImageVariants ||
@@ -163,7 +170,12 @@ class CommentsStateHolder(
 				it.toChatMessage(
 					selfUserId = selfUserId,
 					messageIdByCommentId = state.messageIdByCommentId,
-					locallyOwnedCommentIds = locallyOwnedCommentIds
+					locallyOwnedCommentIds = locallyOwnedCommentIds,
+					deliveryStatus = when (it.id) {
+						in state.activeSends -> ChatMessageDeliveryStatus.SENDING
+						in state.pendingSends -> ChatMessageDeliveryStatus.FAILED
+						else -> ChatMessageDeliveryStatus.SENT
+					}
 				)
 			}
 		val postMessage = state.buildPostPreviewMessage()
@@ -173,6 +185,7 @@ class CommentsStateHolder(
 			baseMessages
 		}
 
+		cachedGroupedActiveSends = state.activeSends
 		val rebuiltGroups = messages
 			.groupBy { chatLocalDayStartMillis(it.createdAtMillis) }
 			.map { (dayStartMillis, list) ->
@@ -218,7 +231,7 @@ class CommentsStateHolder(
 	) {
 		val current = _state.value
 		val isSamePost = current.postId == postId && postId.isNotBlank()
-		val nextTimelineSessionToken = currentTimeMillis()
+		val nextTimelineSessionToken = current.timelineSessionToken + 1
 		_state.update {
 			it.copy(
 				postId = postId,
@@ -244,24 +257,28 @@ class CommentsStateHolder(
 				isLoading = if (isSamePost) it.isLoading else false,
 				isError = if (isSamePost) it.isError else false,
 				isLoadingMore = if (isSamePost) it.isLoadingMore else false,
+				pendingSends = if (isSamePost) it.pendingSends else emptyMap(),
+				activeSends = if (isSamePost) it.activeSends else emptySet(),
+				loadingPageIsOlder = if (isSamePost) it.loadingPageIsOlder else null,
 				messageFieldValue = if (isSamePost) it.messageFieldValue else "",
 				messageFieldReply = if (isSamePost) it.messageFieldReply else null,
 				messageToEditId = if (isSamePost) it.messageToEditId else null,
 				highlightedMessageId = if (isSamePost) it.highlightedMessageId else null,
+				anchorRequest = if (isSamePost) it.anchorRequest else null,
 				scrollToBottomRequestToken = if (isSamePost) it.scrollToBottomRequestToken else 0L,
 				lastSuccessfulLoadAt = if (isSamePost) it.lastSuccessfulLoadAt else 0L,
 				timelineSessionToken = if (isSamePost) it.timelineSessionToken else nextTimelineSessionToken
 			)
 		}
 		if (!isSamePost) {
-			pendingDeleteJob?.cancel()
-			pendingDeleteJob = null
-			pendingDelete = null
-			pendingDeleteOrder = null
 			realtimeJob?.cancel()
 			realtimeJob = null
 			lastRealtimeSeq = 0L
 			lastHandledResyncSeq = 0L
+			visibleAnchor = null
+			resyncAnchor = null
+			retrySnapshotAnchor = null
+			snapshotMutations = null
 			pendingReadUpToSeq = null
 			lastQueuedReadUpToSeq = 0L
 			enqueuePendingReadJob?.cancel()
@@ -273,6 +290,7 @@ class CommentsStateHolder(
 				if (_state.value.postId == postId) {
 					lastQueuedReadUpToSeq = maxOf(lastQueuedReadUpToSeq, localRead)
 				}
+				restorePendingSends(postId, nextTimelineSessionToken)
 			}
 		}
 		if (isSamePost) return
@@ -371,17 +389,20 @@ class CommentsStateHolder(
 	override fun loadInitial(anchorCommentId: CommentId?) {
 		val current = _state.value
 		if (current.postId.isBlank()) return
-		if (current.isLoading) return
-		val anchorWindow = resolveAnchorWindow(anchorCommentId)
+		if (current.isLoading || current.isLoadingMore) return
+		val requestedAnchor = retrySnapshotAnchor ?: anchorCommentId
+		val anchorWindow = resolveAnchorWindow(requestedAnchor)
+		val mutations = mutableListOf<Pair<Long, CommentTimelineMutation>>()
+		snapshotMutations = mutations
 
 		_state.update { it.copy(isLoading = true, isError = false) }
 		scope.launch {
 			try {
 			when (
-				val result = if (anchorCommentId != null) {
+				val result = if (requestedAnchor != null) {
 					val contextResult = commentsRepository.getCommentsContext(
 						postId = current.postId,
-						targetCommentId = anchorCommentId.value,
+						targetCommentId = requestedAnchor.value,
 						anchorBefore = anchorWindow.before,
 						anchorAfter = anchorWindow.after
 					)
@@ -392,7 +413,7 @@ class CommentsStateHolder(
 							postId = current.postId,
 							cursor = null,
 							limit = COMMENTS_PAGE_SIZE,
-							anchorCommentId = anchorCommentId.value,
+							anchorCommentId = requestedAnchor.value,
 							anchorBefore = anchorWindow.before,
 							anchorAfter = anchorWindow.after
 						)
@@ -409,33 +430,52 @@ class CommentsStateHolder(
 				}
 			) {
 				is GetDataResponse.Success -> {
-					if (_state.value.postId != current.postId) return@launch
+					if (_state.value.timelineSessionToken != current.timelineSessionToken) return@launch
 					lastQueuedReadUpToSeq = maxOf(lastQueuedReadUpToSeq, result.data.lastReadSeq)
 					lastRealtimeSeq = maxOf(lastRealtimeSeq, result.data.realtimeSeq)
-					val orderState = createInitialCommentOrder(result.data.items.map { it.id })
+					val acceptedKeys = result.data.items.mapNotNullTo(mutableSetOf()) { it.clientCommentId }
+					val acceptedPending = _state.value.pendingSends.filterValues { it.clientId in acceptedKeys }
+					val localRows = _state.value.comments.filter { it.id in _state.value.pendingSends && it.id !in acceptedPending }
+					val snapshot = result.data.items + localRows
+					val orderState = createInitialCommentOrder(snapshot.map { it.id })
 					val orderedComments = sortCommentsByOrder(
-						comments = result.data.items,
+						comments = snapshot,
 						orderById = orderState.orderById,
 						idSelector = { it.id },
 						createdAtSelector = { it.createdAt }
 					)
 					val (commentIdByMessageId, messageIdByCommentId) = rebuildCommentMessageMaps(orderedComments)
+					val restore = resyncAnchor?.takeIf { it.messageId in commentIdByMessageId }
 					_state.update {
-						if (it.postId != current.postId) return@update it
+						if (it.timelineSessionToken != current.timelineSessionToken) return@update it
 						it.copy(
 							isLoading = false,
 							isError = false,
-								unreadCount = result.data.unreadCount.coerceAtLeast(0),
+							anchorRequest = restore,
+							unreadCount = result.data.unreadCount.coerceAtLeast(0),
 							comments = orderedComments,
+							pendingSends = it.pendingSends - acceptedPending.keys,
+							activeSends = it.activeSends - acceptedPending.keys,
 							commentOrderById = orderState.orderById,
 							nextCommentOrder = orderState.nextOrder,
 							commentIdByMessageId = commentIdByMessageId,
 							messageIdByCommentId = messageIdByCommentId,
 							nextCursor = result.data.nextCursor,
 								previousCursor = result.data.prevCursor,
-							lastSuccessfulLoadAt = currentTimeMillis()
-						)
+							lastSuccessfulLoadAt = currentTimeMillis(),
+							failedPageIsOlder = null,
+						).let { loaded ->
+							mutations.fold(loaded) { window, (seq, mutation) ->
+								if (seq <= result.data.realtimeSeq) window else when (mutation) {
+									is CommentTimelineMutation.Upsert -> applyRealtimeCommentUpsert(window, mutation.comment).state
+									is CommentTimelineMutation.Delete -> applyRealtimeCommentDelete(window, mutation.commentId).state
+									CommentTimelineMutation.None -> window
+								}
+							}
+						}
 					}
+					retrySnapshotAnchor = null
+					resyncAnchor = null
 					if (_state.value.postId != current.postId) return@launch
 					refreshSelfUserId()
 					scheduleSelfUserIdRefreshIfNeeded()
@@ -443,19 +483,28 @@ class CommentsStateHolder(
 						postId = current.postId,
 						afterSeq = lastRealtimeSeq
 					)
+					refreshSelfUserId()?.let { account ->
+						for (sent in acceptedPending.values) pendingCommentStore?.remove(account, current.postId, sent.clientId)
+					}
 				}
 
 				is GetDataResponse.Error -> {
-					if (_state.value.postId != current.postId) return@launch
+					if (_state.value.timelineSessionToken != current.timelineSessionToken) return@launch
 					logger.d("CommentsViewModel.loadInitial", "Failed to load comments")
-					_state.update { if (it.postId == current.postId) it.copy(isLoading = false, isError = true) else it }
+					retrySnapshotAnchor = requestedAnchor
+					_state.update { if (it.timelineSessionToken == current.timelineSessionToken) it.copy(isLoading = false, isError = true) else it }
 				}
 			}
 			} catch (cancelled: kotlinx.coroutines.CancellationException) {
 				throw cancelled
 			} catch (error: Exception) {
 				logger.d("CommentsViewModel.loadInitial", "Failed to load comments: ${error.message}")
-				_state.update { if (it.postId == current.postId) it.copy(isLoading = false, isError = true) else it }
+				if (_state.value.timelineSessionToken == current.timelineSessionToken) {
+					retrySnapshotAnchor = requestedAnchor
+					_state.update { it.copy(isLoading = false, isError = true) }
+				}
+			} finally {
+				if (snapshotMutations === mutations) snapshotMutations = null
 			}
 		}
 	}
@@ -487,7 +536,7 @@ class CommentsStateHolder(
 		if (current.postId.isBlank() || current.isLoading ||
 			!TimelinePagingPolicy.canRequest(current.isLoadingMore, true)) return
 
-		_state.update { it.copy(isLoadingMore = true, failedPageIsOlder = null) }
+		_state.update { it.copy(isLoadingMore = true, failedPageIsOlder = null, loadingPageIsOlder = older) }
 		scope.launch {
 			try {
 				val result = if (older) commentsRepository.getCommentsBefore(current.postId, cursor, COMMENTS_PAGE_SIZE)
@@ -514,6 +563,7 @@ class CommentsStateHolder(
 							previousCursor = if (older) TimelinePagingPolicy.advanceCursor(cursor, page.prevCursor) else state.previousCursor,
 							nextCursor = if (older) state.nextCursor else TimelinePagingPolicy.advanceCursor(cursor, page.nextCursor),
 							isLoadingMore = false,
+							loadingPageIsOlder = null,
 							lastSuccessfulLoadAt = currentTimeMillis()
 						)
 					}
@@ -532,7 +582,7 @@ class CommentsStateHolder(
 	private fun failPage(current: CommentsVmState, older: Boolean) {
 		_state.update { state ->
 			if (state.timelineSessionToken != current.timelineSessionToken) state
-			else state.copy(isLoadingMore = false, failedPageIsOlder = older)
+			else state.copy(isLoadingMore = false, failedPageIsOlder = older, loadingPageIsOlder = null)
 		}
 	}
 
@@ -580,136 +630,90 @@ class CommentsStateHolder(
 
 	override fun sendComment() {
 		val current = _state.value
-		val text = current.messageFieldValue
-		if (text.isBlank()) return
-		if (!text.isWithinCodePointLimit(DEFAULT_CHAT_MESSAGE_MAX_LENGTH)) return
-		if (current.postId.isBlank()) return
-
+		val text = current.messageFieldValue.trim()
+		if (current.postId.isBlank() || text.isBlank() || !text.isWithinCodePointLimit(DEFAULT_CHAT_MESSAGE_MAX_LENGTH)) return
+		val account = refreshSelfUserId() ?: if (pendingCommentStore != null) return else ""
 		val now = currentTimeMillis()
-		val initialReply = current.messageFieldReply
-		val replyToId = initialReply?.replyId?.let { current.commentIdByMessageId[it] }
-		val sendKey = listOf(current.postId, replyToId?.toString().orEmpty(), text.trim()).joinToString(separator = "|")
-		if (!pendingSendKeys.add(sendKey)) return
-		val optimisticCommentId = nextOptimisticCommentId(now)
-		val selfUserId = refreshSelfUserId()
-		val optimisticComment = buildOptimisticComment(
-			state = current,
-			selfUserId = selfUserId,
-			temporaryCommentId = optimisticCommentId,
+		val reply = current.messageFieldReply
+		val pending = PendingComment(
+			id = nextOptimisticCommentId(now).toLong(),
+			clientId = "comment-${kotlin.random.Random.nextLong().toULong().toString(16)}-${kotlin.random.Random.nextLong().toULong().toString(16)}",
 			text = text,
-			replyToId = replyToId,
-			createdAt = now
+			replyToId = reply?.replyId?.let { current.commentIdByMessageId[it] },
+			replyText = reply?.replyId?.let { id -> current.comments.firstOrNull { it.id == id.toString() }?.text },
+			createdAt = now,
 		)
-		markCommentAsLocallyOwned(optimisticComment.id)
-		scheduleSelfUserIdRefreshIfNeeded()
-
-		emitCommentCountDelta(current.postId, 1)
-		_state.update { state ->
-				val orderState = allocateOrderForComment(
-					state = CommentOrderState(
-						orderById = state.commentOrderById,
-						nextOrder = state.nextCommentOrder
-					),
-					commentId = optimisticComment.id
-				)
-				val updatedComments = (state.comments + optimisticComment).distinctBy { comment -> comment.id }
-				val orderedComments = sortCommentsByOrder(
-					comments = updatedComments,
-					orderById = orderState.orderById,
-					idSelector = { it.id },
-					createdAtSelector = { it.createdAt }
-				)
-				val (commentIdByMessageId, messageIdByCommentId) = rebuildCommentMessageMaps(orderedComments)
-				state.copy(
-					comments = orderedComments,
-					commentOrderById = orderState.orderById,
-					nextCommentOrder = orderState.nextOrder,
-					commentIdByMessageId = commentIdByMessageId,
-					messageIdByCommentId = messageIdByCommentId,
-					messageFieldValue = "",
-					messageFieldReply = null,
-					scrollToBottomRequestToken = now
-				)
+		_state.update {
+			it.withPendingSend(pending, account, sending = true).copy(
+				messageFieldValue = "", messageFieldReply = null, scrollToBottomRequestToken = now,
+			)
 		}
+		sendPending(current, account, pending)
+	}
 
-		scope.launch {
-			try {
-				when (val result = commentsRepository.createCommentWithClientId(current.postId, text, replyToId, optimisticComment.id)) {
-				is GetDataResponse.Success -> {
-					transferLocallyOwnedCommentId(
-						fromCommentId = optimisticComment.id,
-						toCommentId = result.data.id
-					)
-					_state.update { state ->
-						val replacedComments = state.comments
-							.map { comment ->
-								if (comment.id == optimisticComment.id) result.data else comment
-							}
-							.distinctBy { comment -> comment.id }
+	override fun retrySend(message: ChatMessage) {
+		val current = _state.value
+		val id = message.id.toString()
+		val pending = current.pendingSends[id] ?: return
+		val account = refreshSelfUserId() ?: return
+		if (id in current.activeSends) return
+		_state.update { it.copy(activeSends = it.activeSends + id) }
+		sendPending(current, account, pending)
+	}
 
-						val orderState = transferOrderBetweenComments(
-							state = CommentOrderState(
-								orderById = state.commentOrderById,
-								nextOrder = state.nextCommentOrder
-							),
-							fromCommentId = optimisticComment.id,
-							toCommentId = result.data.id
-						)
-						val updatedComments = sortCommentsByOrder(
-							comments = replacedComments,
-							orderById = orderState.orderById,
-							idSelector = { it.id },
-							createdAtSelector = { it.createdAt }
-						)
-						val (commentIdByMessageId, messageIdByCommentId) = rebuildCommentMessageMaps(updatedComments)
-						state.copy(
-							comments = updatedComments,
-							commentOrderById = orderState.orderById,
-							nextCommentOrder = orderState.nextOrder,
-							commentIdByMessageId = commentIdByMessageId,
-							messageIdByCommentId = messageIdByCommentId,
-							scrollToBottomRequestToken = currentTimeMillis()
-						)
-					}
-				}
-
-				is GetDataResponse.Error -> {
-					logger.d(COMMENT_SEND_TAG, "Failed to create comment")
-					emitCommentCountDelta(current.postId, -1)
-					clearLocallyOwnedCommentId(optimisticComment.id)
-					_state.update { state ->
-						val restoredComments = state.comments
-							.filterNot { comment -> comment.id == optimisticComment.id }
-						val orderState = removeOrderForComment(
-							state = CommentOrderState(
-								orderById = state.commentOrderById,
-								nextOrder = state.nextCommentOrder
-							),
-							commentId = optimisticComment.id
-						)
-						val orderedComments = sortCommentsByOrder(
-							comments = restoredComments,
-							orderById = orderState.orderById,
-							idSelector = { it.id },
-							createdAtSelector = { it.createdAt }
-						)
-						val (commentIdByMessageId, messageIdByCommentId) = rebuildCommentMessageMaps(orderedComments)
-						state.copy(
-							comments = orderedComments,
-							commentOrderById = orderState.orderById,
-							nextCommentOrder = orderState.nextOrder,
-							commentIdByMessageId = commentIdByMessageId,
-							messageIdByCommentId = messageIdByCommentId,
-							messageFieldValue = state.messageFieldValue.ifBlank { text },
-							messageFieldReply = state.messageFieldReply ?: initialReply,
-						)
-					}
-				}
-				}
-			} finally {
-				pendingSendKeys.remove(sendKey)
+	private suspend fun restorePendingSends(postId: String, session: Long) {
+		val account = refreshSelfUserId() ?: return
+		val items = pendingCommentStore?.load(account, postId).orEmpty()
+		if (account != refreshSelfUserId()) return
+		if (_state.value.timelineSessionToken != session) return
+		val accepted = items.filter { item -> _state.value.comments.any { it.clientCommentId == item.clientId } }
+		_state.update { state ->
+			if (state.timelineSessionToken != session) state else items.fold(state) { window, item ->
+				val known = window.pendingSends.values.any { it.clientId == item.clientId }
+				val accepted = window.comments.any { it.clientCommentId == item.clientId }
+				if (known || accepted) window else window.withPendingSend(item, account, sending = false)
 			}
 		}
+		for (item in accepted) pendingCommentStore?.remove(account, postId, item.clientId)
+	}
+
+	private fun sendPending(window: CommentsVmState, account: String, pending: PendingComment) {
+		val id = pending.id.toString()
+		scope.launch(start = CoroutineStart.UNDISPATCHED) {
+			try {
+				kotlinx.coroutines.withContext(NonCancellable) {
+					pendingCommentStore?.save(account, window.postId, pending)
+				}
+				if (account.isNotEmpty() && refreshSelfUserId() != account) return@launch
+				when (val result = commentsRepository.createCommentWithClientId(window.postId, pending.text, pending.replyToId, pending.clientId)) {
+					is GetDataResponse.Success -> {
+						if (_state.value.timelineSessionToken == window.timelineSessionToken) {
+							acceptSentComment(result.data.copy(clientCommentId = pending.clientId))
+						}
+						pendingCommentStore?.remove(account, window.postId, pending.clientId)
+					}
+					is GetDataResponse.Error -> logger.d(COMMENT_SEND_TAG, "Failed to create comment")
+				}
+			} catch (cancelled: CancellationException) {
+				throw cancelled
+			} catch (error: Exception) {
+				logger.d(COMMENT_SEND_TAG, "Could not deliver queued comment: ${error.message}")
+			} finally {
+				_state.update {
+					if (it.timelineSessionToken != window.timelineSessionToken) it else it.copy(activeSends = it.activeSends - id)
+				}
+			}
+		}
+	}
+
+	private fun acceptSentComment(comment: Comment) {
+		var inserted = false
+		_state.update {
+			val result = applyRealtimeCommentUpsert(it, comment)
+			inserted = result.inserted || result.replacedOptimistic
+			result.state
+		}
+		if (inserted) emitCommentCountDelta(comment.postId, 1)
 	}
 
 	override fun startEditingComment(messageId: Long, currentText: String) {
@@ -745,7 +749,9 @@ class CommentsStateHolder(
 		}
 		val commentIdValue = commentId.toString()
 		val session = _state.value.timelineSessionToken
+		if (!activeMutations.add(commentIdValue)) return
 		scope.launch {
+			try {
 			when (commentsRepository.updateComment(commentIdValue, updatedText)) {
 				is UpdateDataResponse.Success -> {
 					_state.update { state ->
@@ -779,58 +785,49 @@ class CommentsStateHolder(
 					}
 				}
 			}
+			} catch (cancelled: CancellationException) {
+				throw cancelled
+			} catch (error: Exception) {
+				showMutationError(session, "Не удалось изменить комментарий")
+			} finally {
+				activeMutations.remove(commentIdValue)
+			}
 		}
 	}
 
 	override fun deleteComment(messageId: Long) {
-		val comment = _state.value.comments.firstOrNull { it.id.toLongOrNull() == messageId } ?: return
-		finalizePendingDelete()
-		pendingDelete = comment
-		pendingDeleteOrder = _state.value.commentOrderById[comment.id]
-
-		_state.update { state ->
-			val updated = state.comments.filterNot { it.id == comment.id }
-			val orderState = removeOrderForComment(
-				state = CommentOrderState(
-					orderById = state.commentOrderById,
-					nextOrder = state.nextCommentOrder
-				),
-				commentId = comment.id
-			)
-			val orderedComments = sortCommentsByOrder(
-				comments = updated,
-				orderById = orderState.orderById,
-				idSelector = { it.id },
-				createdAtSelector = { it.createdAt }
-			)
-			val (commentIdByMessageId, messageIdByCommentId) = rebuildCommentMessageMaps(orderedComments)
-			state.copy(
-				comments = orderedComments,
-				commentOrderById = orderState.orderById,
-				nextCommentOrder = orderState.nextOrder,
-				commentIdByMessageId = commentIdByMessageId,
-				messageIdByCommentId = messageIdByCommentId
-			)
-		}
-
-		pendingDeleteJob?.cancel()
-		pendingDeleteJob = scope.launch {
-			delay(UNDO_DELETE_TIMEOUT_MS)
-			val deleteResult = commentsRepository.deleteComment(comment.id)
-			if (deleteResult is UpdateDataResponse.Failure) {
-				restorePendingDelete()
-			} else {
-				emitCommentCountDelta(_state.value.postId, -1)
+		val window = _state.value
+		val id = window.commentIdByMessageId[messageId]?.toString() ?: return
+		if (!activeMutations.add(id)) return
+		scope.launch {
+			try {
+				when (commentsRepository.deleteComment(id)) {
+					is UpdateDataResponse.Success -> applyDeletedComment(id, window.timelineSessionToken)
+					is UpdateDataResponse.Failure -> showMutationError(window.timelineSessionToken, "Не удалось удалить комментарий")
+				}
+			} catch (cancelled: CancellationException) {
+				throw cancelled
+			} catch (error: Exception) {
+				showMutationError(window.timelineSessionToken, "Не удалось удалить комментарий")
+			} finally {
+				activeMutations.remove(id)
 			}
-			pendingDelete = null
-			pendingDeleteOrder = null
 		}
 	}
 
-	override fun undoDelete() {
-		pendingDeleteJob?.cancel()
-		pendingDeleteJob = null
-		restorePendingDelete()
+	private fun showMutationError(session: Long, message: String) {
+		_state.update { if (it.timelineSessionToken == session) it.copy(mutationError = message) else it }
+	}
+
+	private fun applyDeletedComment(id: String, session: Long) {
+		var removed = false
+		_state.update {
+			if (it.timelineSessionToken != session) return@update it
+			val result = applyRealtimeCommentDelete(it, id)
+			removed = result.removed
+			result.state
+		}
+		if (removed) emitCommentCountDelta(_state.value.postId, -1)
 	}
 
 	override fun jumpToComment(messageId: Long) {
@@ -859,6 +856,14 @@ class CommentsStateHolder(
 
 	override fun requestScrollToBottom() {
 		_state.update { it.copy(scrollToBottomRequestToken = currentTimeMillis()) }
+	}
+
+	override fun onViewportSnapshotChanged(snapshot: ChatViewportSnapshot) {
+		val id = snapshot.firstVisibleMessageId
+		if (id != null && id in _state.value.commentIdByMessageId) {
+			visibleAnchor = ChatAnchorRequest(id, initialOffsetPx = snapshot.firstVisibleOffsetPx, keepAnchored = true)
+		}
+		onVisibleMessageIdsChanged(snapshot.readableIncomingIds)
 	}
 
 	override fun onVisibleMessageIdsChanged(visibleMessageIds: Set<Long>) {
@@ -927,14 +932,14 @@ class CommentsStateHolder(
 		}
 	}
 
-	private fun applyRealtimeEvent(event: CommentRealtimeEvent) {
+	private suspend fun applyRealtimeEvent(event: CommentRealtimeEvent) {
 		val decision = reduceCommentRealtimeEvent(
 			state = RealtimeViewCursorState(
 				readCursor = lastQueuedReadUpToSeq,
 				lastHandledResyncCursor = lastHandledResyncSeq
 			),
 			event = event,
-			isLoading = _state.value.isLoading
+			isLoading = _state.value.isLoading || _state.value.isLoadingMore
 		)
 		lastQueuedReadUpToSeq = decision.cursorDecision.nextCursorState.readCursor
 		lastHandledResyncSeq = decision.cursorDecision.nextCursorState.lastHandledResyncCursor
@@ -951,52 +956,24 @@ class CommentsStateHolder(
 			}
 		}
 
+		if (decision.mutation != CommentTimelineMutation.None) snapshotMutations?.add(event.seq to decision.mutation)
 		when (val mutation = decision.mutation) {
 			is CommentTimelineMutation.Upsert -> {
-				var delta = 0
-				var replacedOptimistic = false
-				_state.update { state ->
-					val result = applyRealtimeCommentUpsert(
-						state = state,
-						comment = mutation.comment,
-						locallyOwnedCommentIds = locallyOwnedCommentIdsState.value
-					)
-					delta = if (result.inserted) 1 else 0
-					replacedOptimistic = result.replacedOptimistic
-					result.state
-				}
-
-				if (delta != 0 && !replacedOptimistic) {
-					emitCommentCountDelta(_state.value.postId, delta)
+				acceptSentComment(mutation.comment)
+				val account = refreshSelfUserId()
+				val clientId = mutation.comment.clientCommentId
+				if (clientId != null && account == mutation.comment.author.id) {
+					pendingCommentStore?.remove(account, mutation.comment.postId, clientId)
 				}
 			}
-			is CommentTimelineMutation.Delete -> {
-				clearLocallyOwnedCommentId(mutation.commentId)
-				var removed = false
-				val wasPendingDelete = pendingDelete?.id == mutation.commentId
-				if (wasPendingDelete) {
-					pendingDeleteJob?.cancel()
-					pendingDeleteJob = null
-					pendingDelete = null
-					pendingDeleteOrder = null
-				}
-				_state.update { state ->
-					val result = applyRealtimeCommentDelete(
-						state = state,
-						deletedCommentId = mutation.commentId
-					)
-					removed = result.removed
-					result.state
-				}
-				if (removed || wasPendingDelete) {
-					emitCommentCountDelta(_state.value.postId, -1)
-				}
-			}
+			is CommentTimelineMutation.Delete -> applyDeletedComment(mutation.commentId, _state.value.timelineSessionToken)
 			CommentTimelineMutation.None -> Unit
 		}
 
 		if (decision.cursorDecision.shouldHandleResync) {
-			loadInitial()
+			resyncAnchor = visibleAnchor?.copy(requestToken = currentTimeMillis())
+			val anchor = resyncAnchor?.messageId?.let(_state.value.commentIdByMessageId::get)
+			loadInitial(anchor?.let(::CommentId))
 		}
 	}
 
@@ -1004,20 +981,6 @@ class CommentsStateHolder(
 		reportInitialTargetResolution(found = false)
 		initialTargetSearchState = initialTargetSearchState.copy(isResolved = true)
 		_isInitialTargetResolved.value = true
-	}
-
-	private fun finalizePendingDelete() {
-		val comment = pendingDelete ?: return
-		pendingDeleteJob?.cancel()
-		pendingDeleteJob = null
-		pendingDelete = null
-		pendingDeleteOrder = null
-		scope.launch {
-			when (commentsRepository.deleteComment(comment.id)) {
-				is UpdateDataResponse.Success -> emitCommentCountDelta(_state.value.postId, -1)
-				is UpdateDataResponse.Failure -> restorePendingDelete()
-			}
-		}
 	}
 
 	private fun enqueueReadUpToSeq(postId: String, readUpToSeq: Long) {
@@ -1074,73 +1037,6 @@ class CommentsStateHolder(
 		}
 	}
 
-	private fun markCommentAsLocallyOwned(commentId: String) {
-		val normalizedCommentId = commentId.trim().takeIf(String::isNotEmpty) ?: return
-		locallyOwnedCommentIdsState.update { existing ->
-			if (existing.contains(normalizedCommentId)) existing else existing + normalizedCommentId
-		}
-	}
-
-	private fun transferLocallyOwnedCommentId(fromCommentId: String, toCommentId: String) {
-		val normalizedFrom = fromCommentId.trim().takeIf(String::isNotEmpty) ?: return
-		val normalizedTo = toCommentId.trim().takeIf(String::isNotEmpty) ?: return
-		locallyOwnedCommentIdsState.update { existing ->
-			if (!existing.contains(normalizedFrom) && existing.contains(normalizedTo)) {
-				existing
-			} else {
-				(existing - normalizedFrom) + normalizedTo
-			}
-		}
-	}
-
-	private fun clearLocallyOwnedCommentId(commentId: String) {
-		val normalizedCommentId = commentId.trim().takeIf(String::isNotEmpty) ?: return
-		locallyOwnedCommentIdsState.update { existing ->
-			if (existing.contains(normalizedCommentId)) existing - normalizedCommentId else existing
-		}
-	}
-
-	private fun restorePendingDelete() {
-		val comment = pendingDelete ?: return
-		_state.update { state ->
-			val restored = (state.comments + comment).distinctBy { it.id }
-			val restoredOrder = pendingDeleteOrder
-			val orderById = buildMap {
-				putAll(state.commentOrderById)
-				if (restoredOrder != null) {
-					put(comment.id, restoredOrder)
-				}
-			}
-			val orderState = if (restoredOrder != null) {
-				CommentOrderState(orderById = orderById, nextOrder = state.nextCommentOrder)
-			} else {
-				allocateOrderForComment(
-					state = CommentOrderState(
-						orderById = state.commentOrderById,
-						nextOrder = state.nextCommentOrder
-					),
-					commentId = comment.id
-				)
-			}
-			val orderedComments = sortCommentsByOrder(
-				comments = restored,
-				orderById = orderState.orderById,
-				idSelector = { it.id },
-				createdAtSelector = { it.createdAt }
-			)
-			val (commentIdByMessageId, messageIdByCommentId) = rebuildCommentMessageMaps(orderedComments)
-			state.copy(
-				comments = orderedComments,
-				commentOrderById = orderState.orderById,
-				nextCommentOrder = orderState.nextOrder,
-				commentIdByMessageId = commentIdByMessageId,
-				messageIdByCommentId = messageIdByCommentId
-			)
-		}
-		pendingDelete = null
-		pendingDeleteOrder = null
-	}
-
 	private fun nextOptimisticCommentId(nowMs: Long): String {
 		val baseValue = nowMs.coerceAtLeast(1L) * -1000L
 		nextOptimisticCommentIdValue = if (nextOptimisticCommentIdValue >= 0L) {
@@ -1160,23 +1056,6 @@ class CommentsStateHolder(
 				commentsReadCursorStore.enqueueReadUpTo(postId, pendingRead)
 			}
 		}
-		val pending = pendingDelete
-		if (pending != null) {
-			pendingDeleteJob?.cancel()
-			pendingDeleteJob = null
-			pendingDelete = null
-			pendingDeleteOrder = null
-			CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
-				commentsRepository.deleteComment(pending.id)
-			}
-		} else {
-			pendingDeleteJob?.cancel()
-			pendingDeleteJob = null
-		}
-		realtimeJob?.cancel()
-		realtimeJob = null
-		enqueuePendingReadJob?.cancel()
-		enqueuePendingReadJob = null
 		scope.cancel()
 	}
 

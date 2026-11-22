@@ -118,6 +118,7 @@ interface ChatScreenUiState {
 		val canLoadMore: Boolean = false,
 		val canLoadNewer: Boolean = false,
 		val pageLoadFailedAtOlderEdge: Boolean? = null,
+		val pageLoadingAtOlderEdge: Boolean? = null,
 		val isLoadingInitialContent: Boolean = false,
 		val initialContentLoadFailed: Boolean = false,
         val hasNewerHistory: Boolean = false,

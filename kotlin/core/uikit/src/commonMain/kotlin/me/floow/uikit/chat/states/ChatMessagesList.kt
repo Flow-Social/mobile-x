@@ -74,7 +74,6 @@ import me.floow.uikit.chat.model.ReplyOutMessage
 import me.floow.uikit.chat.model.VideoCircleOutMessage
 import me.floow.uikit.chat.model.VoiceMessage
 import me.floow.uikit.chat.model.currentChatTimeMillis
-import me.floow.uikit.components.loading.FlowLoadingIndicator
 
 private const val DEFAULT_OLDER_MESSAGES_PREFETCH_WINDOW = 8
 private const val MEDIUM_SCROLL_OLDER_MESSAGES_PREFETCH_WINDOW = 14
@@ -97,7 +96,6 @@ internal class ChatMessagesPositioningState(
 	val hasListLayout: Boolean,
 	val isInitialPlacementPending: Boolean,
 	val suppressAutoFollowAfterRestore: Boolean,
-	val shouldShowLoadingMoreIndicator: Boolean,
 	val scrollToBottom: (animate: Boolean, engageFollowBottom: Boolean) -> Unit
 )
 
@@ -419,31 +417,6 @@ internal fun rememberChatMessagesPositioningState(
 		mutableStateOf(DEFAULT_OLDER_MESSAGES_PREFETCH_WINDOW)
 	}
 	var visibleTimelineKeys by remember(stableSessionKey) { mutableStateOf(emptySet<Any>()) }
-
-	val oldestLoadedEdgeMessageIds by remember(state.messages) {
-		derivedStateOf {
-			state.messages
-				.asSequence()
-				.flatMap { it.messages.asSequence() }
-				.take(2)
-				.map(ChatMessage::id)
-				.toSet()
-		}
-	}
-
-	val shouldShowLoadingMoreIndicator by remember(
-		lazyListState,
-		oldestLoadedEdgeMessageIds,
-		state.isLoadingMore,
-		messageIdByKey
-	) {
-		derivedStateOf {
-			if (!state.isLoadingMore) return@derivedStateOf false
-			lazyListState.layoutInfo.visibleItemsInfo
-				.mapNotNull { item -> extractMessageIdFromItemKey(item, messageIdByKey) }
-				.any { messageId -> messageId in oldestLoadedEdgeMessageIds }
-		}
-	}
 
     val isAnchorRestoreInProgress = activeAnchorRestoreRequest?.let { it != handledAnchor } == true
 	val isInitialPlacementPending = restoreBeforeFirstDraw && handledAnchor == null && isAnchorRestoreInProgress
@@ -802,8 +775,7 @@ internal fun rememberChatMessagesPositioningState(
 		isAtBottom,
 		hasListLayout,
 		isInitialPlacementPending,
-		suppressAutoFollowAfterRestore,
-		shouldShowLoadingMoreIndicator
+		suppressAutoFollowAfterRestore
 	) {
 		ChatMessagesPositioningState(
 			lazyListState = lazyListState,
@@ -818,7 +790,6 @@ internal fun rememberChatMessagesPositioningState(
 			hasListLayout = hasListLayout,
 			isInitialPlacementPending = isInitialPlacementPending,
 			suppressAutoFollowAfterRestore = suppressAutoFollowAfterRestore,
-			shouldShowLoadingMoreIndicator = shouldShowLoadingMoreIndicator,
 			scrollToBottom = ::scrollToBottom
 		)
 	}
@@ -983,18 +954,6 @@ internal fun ChatMessagesList(
 			}
 		}
 
-		if (positioningState.shouldShowLoadingMoreIndicator) {
-			item(key = "loading_more") {
-				Row(
-					horizontalArrangement = Arrangement.Center,
-					modifier = Modifier
-						.fillMaxWidth()
-						.padding(vertical = 12.dp)
-				) {
-					FlowLoadingIndicator()
-				}
-			}
-		}
 	}
 }
 

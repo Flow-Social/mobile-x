@@ -50,7 +50,7 @@ import me.floow.uikit.components.media.viewer2.calculateViewerBackgroundScale
 import me.floow.uikit.components.media.viewer2.reduce
 import me.floow.uikit.components.media.viewer2.rememberFullscreenImageViewerState
 import me.floow.uikit.components.media.viewer2.viewerSourceRevealProgress
-import me.floow.uikit.components.loading.FlowLoadingIndicator
+import me.floow.uikit.components.loading.FlowInlineLoadingIndicator
 import me.floow.uikit.components.misc.PostActionsSheetContent
 
 @Composable
@@ -365,7 +365,7 @@ private fun SharedFeedSuccessState(
                 )
             }
             if (state.isLoadingNext) {
-                FlowLoadingIndicator(modifier = Modifier.align(Alignment.CenterHorizontally))
+                FlowInlineLoadingIndicator(modifier = Modifier.align(Alignment.CenterHorizontally))
             }
         }
 

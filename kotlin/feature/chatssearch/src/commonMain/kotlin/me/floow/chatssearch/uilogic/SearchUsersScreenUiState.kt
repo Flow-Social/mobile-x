@@ -25,6 +25,7 @@ interface SearchUsersScreenUiState {
 	val searchField: String
 
 	data class Loading(override val searchField: String) : SearchUsersScreenUiState
+	data class Failed(override val searchField: String) : SearchUsersScreenUiState
 
 	data class NoSearchInput(
 		override val searchField: String,

@@ -11,6 +11,7 @@ val commentsModule = module {
 		CommentsStateHolder(
 			commentsRepository = get(),
 			commentsReadCursorStore = get(),
+			pendingCommentStore = getOrNull(),
 			authenticationManager = get(),
 			logger = get()
 		)

@@ -187,10 +187,14 @@ val sharedCommonModule = module {
             uploadsRepository = get(),
         )
     }
+    single<me.floow.comments.uilogic.PendingCommentStore> {
+        me.floow.shared.comments.RoomPendingCommentStore(get<me.floow.database.AppDatabase>().pendingCommentsDao())
+    }
     factory {
         CommentsStateHolder(
             commentsRepository = get(),
             commentsReadCursorStore = get(),
+            pendingCommentStore = get(),
             authenticationManager = get(),
             logger = get(),
         )

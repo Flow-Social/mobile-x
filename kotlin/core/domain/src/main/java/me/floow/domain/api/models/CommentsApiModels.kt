@@ -29,7 +29,8 @@ data class CommentItem(
 	val isRead: Boolean,
 	val createdAt: Long,
 	val updatedAt: Long,
-	val replyTo: CommentReplyItem? = null
+	val replyTo: CommentReplyItem? = null,
+	val clientCommentId: String? = null,
 )
 
 data class CommentReplyItem(

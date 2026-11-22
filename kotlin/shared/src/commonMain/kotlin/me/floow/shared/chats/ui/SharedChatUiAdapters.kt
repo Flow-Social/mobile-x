@@ -123,8 +123,10 @@ internal fun DirectChatScreenState.toSharedChatUiState(
 				scrollToBottomBadgeCount = scrollToBottomBadgeCount,
 				peerLastReadMessageId = resolvedPeerLastReadMessageId,
 				showUnreadIndicators = showUnreadIndicators && !header.isSavedMessages,
-				canLoadMore = canLoadMore,
+				canLoadMore = canLoadMore && pageLoadFailedAtOlderEdge == null,
 				isLoadingMore = isLoadingMore,
+				pageLoadingAtOlderEdge = pageLoadingAtOlderEdge,
+				pageLoadFailedAtOlderEdge = pageLoadFailedAtOlderEdge,
 				selectionState = selectionState,
 			)
 		}

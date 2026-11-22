@@ -26,7 +26,7 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material3.CircularProgressIndicator
+import me.floow.uikit.components.loading.FlowInlineLoadingIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -125,10 +125,7 @@ fun ChatsListContent(
 				) {
 					when {
 						isLoadingMore -> {
-							CircularProgressIndicator(
-								modifier = Modifier.size(24.dp),
-								strokeWidth = 2.dp,
-							)
+							FlowInlineLoadingIndicator()
 						}
 						loadMoreError -> {
 							TextButton(onClick = onLoadMore) {

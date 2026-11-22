@@ -1,6 +1,7 @@
 package me.floow.chatssearch.uilogic
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.SupervisorJob
@@ -24,12 +25,15 @@ import me.floow.domain.values.util.RawValueObjectCreate
 private data class SearchUsersScreenVmState(
 	val searchField: String = "",
 	val isLoading: Boolean = false,
+	val failed: Boolean = false,
+	val retryToken: Long = 0L,
 	val globalSearchResults: List<UserSearchResult>? = null,
 	val messageSearchResults: List<MessageResult>? = null,
 	val recentUsers: List<RecentUser>? = null,
 ) {
 	fun toUiState(): SearchUsersScreenUiState {
 		if (isLoading) return SearchUsersScreenUiState.Loading(searchField)
+		if (failed) return SearchUsersScreenUiState.Failed(searchField)
 
 		if ((searchField.isBlank() || globalSearchResults == null) && recentUsers != null) {
 			return SearchUsersScreenUiState.NoSearchInput(
@@ -74,10 +78,10 @@ class SearchUsersStateHolder(
 	init {
 		scope.launch {
 			_state
-				.map { it.searchField }
+				.map { it.searchField to it.retryToken }
 				.debounce(SEARCH_DEBOUNCE_MS)
 				.distinctUntilChanged()
-				.collectLatest(::handleSearch)
+				.collectLatest { (query, _) -> handleSearch(query) }
 		}
 	}
 
@@ -92,7 +96,13 @@ class SearchUsersStateHolder(
 
 	override fun updateSearchField(newValue: String) {
 		_state.update {
-			it.copy(searchField = newValue)
+			it.copy(searchField = newValue, failed = false)
+		}
+	}
+
+	override fun retrySearch() {
+		_state.update {
+			if (it.failed) it.copy(failed = false, isLoading = true, retryToken = it.retryToken + 1) else it
 		}
 	}
 
@@ -101,6 +111,7 @@ class SearchUsersStateHolder(
 			it.copy(
 				searchField = "",
 				isLoading = false,
+				failed = false,
 				globalSearchResults = null,
 				messageSearchResults = null,
 			)
@@ -162,19 +173,25 @@ class SearchUsersStateHolder(
 						}
 						.distinctBy(UserSearchResult::id)
 				}
-				is GetDataResponse.Error -> emptyList()
+				is GetDataResponse.Error -> null
 			}
+		} catch (cancelled: CancellationException) {
+			throw cancelled
 		} catch (e: Exception) {
-			emptyList()
+			null
 		}
 
+		if (userResults == null) {
+			_state.update { if (it.searchField == query) it.copy(isLoading = false, failed = true) else it }
+			return
+		}
 		queryResultsCache[cacheKey] = userResults
 		while (queryResultsCache.size > QUERY_CACHE_MAX_SIZE) {
 			val oldestKey = queryResultsCache.keys.firstOrNull() ?: break
 			queryResultsCache.remove(oldestKey)
 		}
 		_state.update {
-			it.copy(
+			if (it.searchField != query) it else it.copy(
 				isLoading = false,
 				globalSearchResults = userResults,
 				messageSearchResults = emptyList(),

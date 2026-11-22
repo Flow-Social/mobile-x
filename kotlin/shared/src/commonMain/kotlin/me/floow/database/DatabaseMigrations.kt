@@ -1138,6 +1138,19 @@ object DatabaseMigrations {
         }
     }
 
+    val MIGRATION_38_39 = object : Migration(38, 39) {
+        override fun migrate(connection: SQLiteConnection) {
+            connection.execSQL("""
+                CREATE TABLE pending_comments (
+                    accountId TEXT NOT NULL, postId TEXT NOT NULL, clientId TEXT NOT NULL,
+                    id INTEGER NOT NULL, text TEXT NOT NULL, replyToId INTEGER,
+                    replyText TEXT, createdAt INTEGER NOT NULL,
+                    PRIMARY KEY(accountId, postId, clientId)
+                )
+            """.trimIndent())
+        }
+    }
+
     val ALL_MIGRATIONS = arrayOf(
         MIGRATION_1_2,
         MIGRATION_2_3,
@@ -1176,5 +1189,6 @@ object DatabaseMigrations {
         MIGRATION_35_36,
         MIGRATION_36_37,
         MIGRATION_37_38,
+        MIGRATION_38_39,
     )
 }

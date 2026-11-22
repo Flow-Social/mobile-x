@@ -238,6 +238,7 @@ private fun JsonObject.toCommentItemOrNull(): CommentItem? {
 		isRead = booleanOrNullFlexible("is_read") ?: false,
 		createdAt = createdAt,
 		updatedAt = updatedAt,
+		clientCommentId = stringOrNull("client_comment_id"),
 		replyTo = reply
 	)
 }

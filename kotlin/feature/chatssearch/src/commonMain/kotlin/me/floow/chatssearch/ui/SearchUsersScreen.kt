@@ -1,13 +1,17 @@
 package me.floow.chatssearch.ui
 
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
 import me.floow.chatssearch.ui.components.SearchUsersScreenTopBar
 import me.floow.chatssearch.ui.states.LoadingState
@@ -20,6 +24,7 @@ internal fun SearchUsersScreen(
 	onBackClick: () -> Unit,
 	onUserPick: (String) -> Unit,
 	onSearchFieldUpdate: (String) -> Unit,
+	onRetry: () -> Unit,
 	state: SearchUsersScreenUiState,
 	strings: SearchUsersStrings,
 	modifier: Modifier = Modifier
@@ -45,6 +50,11 @@ internal fun SearchUsersScreen(
 		when (state) {
 			is SearchUsersScreenUiState.Loading -> {
 				LoadingState(modifier = contentModifier)
+			}
+			is SearchUsersScreenUiState.Failed -> {
+				Box(contentModifier, contentAlignment = Alignment.Center) {
+					TextButton(onClick = onRetry) { Text("Повторить поиск") }
+				}
 			}
 
 			is SearchUsersScreenUiState.NoSearchInput -> {

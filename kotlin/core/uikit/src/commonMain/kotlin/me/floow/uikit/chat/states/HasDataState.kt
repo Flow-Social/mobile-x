@@ -1,5 +1,7 @@
 package me.floow.uikit.chat.states
 
+import me.floow.uikit.components.loading.FlowInlineLoadingIndicator
+
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -220,6 +222,12 @@ fun HasDataState(
 				) {
 					Text("Повторить загрузку")
 				}
+			}
+			state.pageLoadingAtOlderEdge?.takeIf { state.isLoadingMore }?.let { older ->
+				FlowInlineLoadingIndicator(
+					modifier = if (older) Modifier.align(Alignment.TopCenter).padding(top = 12.dp)
+						else Modifier.align(Alignment.BottomCenter).padding(bottom = listBottomPadding + 12.dp),
+				)
 			}
 
 			ChatStickyDateHeader(

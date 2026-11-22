@@ -19,6 +19,7 @@ import me.floow.uikit.chat.model.ChatPostImageVariant
 import me.floow.uikit.chat.model.PostPreviewMessage
 import me.floow.uikit.chat.model.PrimaryInMessage
 import me.floow.uikit.chat.model.PrimaryOutMessage
+import me.floow.uikit.chat.model.ChatMessageDeliveryStatus
 import me.floow.uikit.chat.model.ReplyInMessage
 import me.floow.uikit.chat.model.ReplyOutMessage
 
@@ -221,7 +222,8 @@ internal fun CommentsVmState.buildPostPreviewMessage(): PostPreviewMessage? {
 internal fun Comment.toChatMessage(
 	selfUserId: String?,
 	messageIdByCommentId: Map<Long, Long>,
-	locallyOwnedCommentIds: Set<String> = emptySet()
+	locallyOwnedCommentIds: Set<String> = emptySet(),
+	deliveryStatus: ChatMessageDeliveryStatus = ChatMessageDeliveryStatus.SENT
 ): ChatMessage {
 	val isMine = isOwnedBy(
 		selfUserId = selfUserId,
@@ -238,6 +240,7 @@ internal fun Comment.toChatMessage(
 		if (isMine) {
 			ReplyOutMessage(
 				id = messageId,
+				deliveryStatus = deliveryStatus,
 				messageText = text,
 				createdAtMillis = createdAt,
 				replyMessageId = replyId,
@@ -264,6 +267,7 @@ internal fun Comment.toChatMessage(
 		if (isMine) {
 			PrimaryOutMessage(
 				id = messageId,
+				deliveryStatus = deliveryStatus,
 				messageText = text,
 				createdAtMillis = createdAt,
 				authorName = authorName,
@@ -362,17 +366,43 @@ internal data class RealtimeCommentDeleteResult(
 	val removed: Boolean
 )
 
+internal fun CommentsVmState.withPendingSend(item: PendingComment, account: String, sending: Boolean): CommentsVmState {
+	val id = item.id.toString()
+	val row = buildOptimisticComment(this, account, id, item.text, item.replyToId, item.createdAt).let {
+		if (it.replyTo != null || item.replyToId == null || item.replyText == null) it
+		else it.copy(replyTo = CommentReply(item.replyToId.toString(), item.replyText, "", null))
+	}
+	val order = allocateOrderForComment(CommentOrderState(commentOrderById, nextCommentOrder), id)
+	val rows = comments + row
+	val (ids, messageIds) = rebuildCommentMessageMaps(rows)
+	return copy(
+		comments = rows,
+		commentOrderById = order.orderById,
+		nextCommentOrder = order.nextOrder,
+		commentIdByMessageId = ids,
+		messageIdByCommentId = messageIds,
+		pendingSends = pendingSends + (id to item),
+		activeSends = if (sending) activeSends + id else activeSends,
+	)
+}
+
 internal fun applyRealtimeCommentUpsert(
 	state: CommentsVmState,
-	comment: Comment,
-	locallyOwnedCommentIds: Set<String> = emptySet()
+	comment: Comment
 ): RealtimeCommentUpsertResult {
+	val pendingId = comment.clientCommentId?.let { key ->
+		state.pendingSends.entries.firstOrNull { it.value.clientId == key }?.key
+	}
 	if (state.comments.any { existing -> existing.id == comment.id }) {
-		val updated = state.comments.map { existing -> if (existing.id == comment.id) comment else existing }
+		val updated = state.comments.filterNot { it.id == pendingId }.map { existing ->
+			if (existing.id == comment.id && existing.updatedAt <= comment.updatedAt) comment else existing
+		}
 		val (commentIdByMessageId, messageIdByCommentId) = rebuildCommentMessageMaps(updated)
 		return RealtimeCommentUpsertResult(
 			state = state.copy(
 				comments = updated,
+				pendingSends = pendingId?.let { state.pendingSends - it } ?: state.pendingSends,
+				activeSends = pendingId?.let { state.activeSends - it } ?: state.activeSends,
 				commentIdByMessageId = commentIdByMessageId,
 				messageIdByCommentId = messageIdByCommentId
 			),
@@ -381,13 +411,7 @@ internal fun applyRealtimeCommentUpsert(
 		)
 	}
 
-	val optimisticMatch = state.comments.firstOrNull { existing ->
-		existing.id.toLongOrNull()?.let { it < 0L } == true &&
-			locallyOwnedCommentIds.contains(existing.id) &&
-			existing.text == comment.text &&
-			existing.replyTo?.id == comment.replyTo?.id &&
-			kotlin.math.abs(existing.createdAt - comment.createdAt) <= 30_000L
-	}
+	val optimisticMatch = state.comments.firstOrNull { it.id == pendingId }
 
 	val baseComments = if (optimisticMatch != null) {
 		state.comments.map { existing -> if (existing.id == optimisticMatch.id) comment else existing }
@@ -421,6 +445,8 @@ internal fun applyRealtimeCommentUpsert(
 	return RealtimeCommentUpsertResult(
 		state = state.copy(
 			comments = orderedComments,
+			pendingSends = pendingId?.let { state.pendingSends - it } ?: state.pendingSends,
+			activeSends = pendingId?.let { state.activeSends - it } ?: state.activeSends,
 			commentOrderById = orderState.orderById,
 			nextCommentOrder = orderState.nextOrder,
 			commentIdByMessageId = commentIdByMessageId,

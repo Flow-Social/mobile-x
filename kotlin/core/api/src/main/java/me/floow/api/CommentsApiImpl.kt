@@ -71,7 +71,8 @@ private data class ApiComment(
 	@SerialName("is_read") val isRead: Boolean = true,
 	@SerialName("created_at") val createdAt: Long,
 	@SerialName("updated_at") val updatedAt: Long,
-	@SerialName("reply_to") val replyTo: ApiCommentReply? = null
+	@SerialName("reply_to") val replyTo: ApiCommentReply? = null,
+	@SerialName("client_comment_id") val clientCommentId: String? = null,
 )
 
 @Serializable
@@ -540,6 +541,7 @@ private fun ApiComment.toDomainItem(): CommentItem {
 		isRead = isRead,
 		createdAt = createdAt,
 		updatedAt = updatedAt,
+		clientCommentId = clientCommentId,
 		replyTo = replyTo?.let {
 			CommentReplyItem(
 				id = it.id,

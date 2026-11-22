@@ -25,7 +25,9 @@ import me.floow.domain.models.CommentRealtimeEvent
 import me.floow.domain.models.CommentsPage
 import me.floow.domain.utils.Logger
 import me.floow.uikit.chat.model.ChatContextMenuAction
+import me.floow.uikit.chat.model.ChatMessageDeliveryStatus
 import me.floow.uikit.chat.model.ChatScreenUiState
+import me.floow.uikit.chat.model.ChatViewportSnapshot
 import me.floow.uikit.chat.model.PrimaryInMessage
 import me.floow.uikit.chat.model.PrimaryOutMessage
 import me.floow.uikit.chat.model.ReplyInMessage
@@ -36,6 +38,129 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CommentsOwnershipTest {
+
+	@Test
+	fun `failed resync keeps visible rows and retries the same window`(): Unit = runBlocking {
+		val current = comment("41", "peer", "visible")
+		val events = kotlinx.coroutines.flow.MutableSharedFlow<CommentRealtimeEvent>()
+		val anchors = kotlinx.coroutines.channels.Channel<Long>(3)
+		val sendResult = CompletableDeferred<GetDataResponse<Comment>>()
+		val repo = object : CommentsRepository by DeferredCreateCommentsRepository(listOf(current), sendResult) {
+			var fail = true
+			override fun subscribePostComments(postId: String, afterSeq: Long, replayLimit: Int) = events
+			override suspend fun getCommentsContext(
+				postId: String, targetCommentId: Long, anchorBefore: Int?, anchorAfter: Int?
+			): GetDataResponse<CommentsPage> {
+				anchors.send(targetCommentId)
+				if (fail) error("offline")
+				return GetDataResponse.Success(CommentsPage(items = listOf(current), realtimeSeq = 20))
+			}
+		}
+		val holder = CommentsStateHolder(
+			commentsRepository = repo,
+			commentsReadCursorStore = TestCommentsReadCursorStore(),
+			authenticationManager = TestAuthenticationManager(signedIn = true, selfUserId = "self"),
+			logger = TestLogger(),
+			scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+		)
+		try {
+			holder.setInitialData(
+				postId = "10", postAuthorId = "peer", postAuthorName = "Author",
+				postAuthorAvatarUrl = null, postAuthorUsername = null, postImageUrls = emptyList(),
+				postImageVariants = emptyList(), postDescription = null, postCreatedAt = 0L,
+				postLikesCount = 0, defaultTitle = "Comments",
+			)
+			holder.loadInitial(null)
+			withTimeout(3_000) { events.subscriptionCount.first { it == 1 } }
+			holder.onViewportSnapshotChanged(ChatViewportSnapshot(setOf(41L), 41L, 57, 1, 57, null, false))
+			holder.updateMessageInputField("unsent")
+			holder.sendComment()
+			events.emit(CommentRealtimeEvent.ResyncRequired("10", null, 20, 0, 0, null, 20))
+			assertEquals(41L, withTimeout(3_000) { anchors.receive() })
+			withTimeout(3_000) {
+				holder.state.first { (it as? ChatScreenUiState.HasData)?.initialContentLoadFailed == true }
+			}
+			assertTrue(renderedMessages(holder).any { it.messageText == "visible" })
+			assertTrue(renderedMessages(holder).any { it.messageText == "unsent" })
+			repo.fail = false
+			holder.loadInitial(null)
+			assertEquals(41L, withTimeout(3_000) { anchors.receive() })
+			val restored = withTimeout(3_000) {
+				holder.state.first { (it as? ChatScreenUiState.HasData)?.anchorRequest != null }
+			} as ChatScreenUiState.HasData
+			assertEquals(57, restored.anchorRequest?.initialOffsetPx)
+			assertTrue(renderedMessages(holder).any { it.messageText == "unsent" })
+		} finally {
+			holder.dispose()
+		}
+	}
+
+	@Test
+	fun `reopening restores the failed comment and retries its original operation`(): Unit = runBlocking {
+		val saved = MutableStateFlow<PendingComment?>(null)
+		val store = object : PendingCommentStore {
+			override suspend fun load(accountId: String, postId: String) = listOfNotNull(saved.value)
+			override suspend fun save(accountId: String, postId: String, comment: PendingComment) {
+				saved.value = comment
+			}
+			override suspend fun remove(accountId: String, postId: String, clientId: String) {
+				if (saved.value?.clientId == clientId) saved.value = null
+			}
+		}
+		val requests = kotlinx.coroutines.channels.Channel<String>(2)
+		val repo = object : CommentsRepository by TestCommentsRepository(emptyList()) {
+			var offline = true
+			override suspend fun createCommentWithClientId(
+				postId: String, text: String, replyToId: Long?, clientCommentId: String
+			): GetDataResponse<Comment> {
+				requests.send(clientCommentId)
+				if (offline) error("offline")
+				return GetDataResponse.Success(comment("99", "self", text))
+			}
+		}
+		fun open(): CommentsStateHolder = CommentsStateHolder(
+			commentsRepository = repo,
+			commentsReadCursorStore = TestCommentsReadCursorStore(),
+			authenticationManager = TestAuthenticationManager(signedIn = true, selfUserId = "self"),
+			logger = TestLogger(),
+			scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+			pendingCommentStore = store,
+		).apply {
+			setInitialData(
+				postId = "10", postAuthorId = "author", postAuthorName = "Author",
+				postAuthorAvatarUrl = null, postAuthorUsername = null, postImageUrls = emptyList(),
+				postImageVariants = emptyList(), postDescription = null, postCreatedAt = 0L,
+				postLikesCount = 0, defaultTitle = "Comments",
+			)
+			loadInitial(null)
+		}
+		val first = open()
+		first.updateMessageInputField("Same operation")
+		first.sendComment()
+		val clientId = withTimeout(3_000) { requests.receive() }
+		assertEquals(clientId, saved.value?.clientId)
+		first.dispose()
+
+		val reopened = open()
+		try {
+			val restored = withTimeout(3_000) {
+				reopened.state.first { state ->
+					(state as? ChatScreenUiState.HasData)?.messages?.any { group ->
+						group.messages.any { it.deliveryStatus == ChatMessageDeliveryStatus.FAILED }
+					} == true
+				}
+			}
+			assertTrue(restored is ChatScreenUiState.HasData)
+			val failed = renderedMessages(reopened).single { it.deliveryStatus == ChatMessageDeliveryStatus.FAILED }
+			assertEquals("Same operation", failed.messageText)
+			repo.offline = false
+			reopened.retrySend(failed)
+			assertEquals(clientId, withTimeout(3_000) { requests.receive() })
+			withTimeout(3_000) { saved.first { it == null } }
+		} finally {
+			reopened.dispose()
+		}
+	}
 
 	@Test
 	fun `late response does not replace comments of another post`() = runBlocking {

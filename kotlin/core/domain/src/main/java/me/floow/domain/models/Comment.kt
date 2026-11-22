@@ -28,7 +28,8 @@ data class Comment(
 	val isRead: Boolean = true,
 	val createdAt: Long,
 	val updatedAt: Long,
-	val replyTo: CommentReply? = null
+	val replyTo: CommentReply? = null,
+	val clientCommentId: String? = null,
 )
 
 data class CommentsPage(

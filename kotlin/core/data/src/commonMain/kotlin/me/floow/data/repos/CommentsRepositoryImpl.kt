@@ -242,6 +242,7 @@ class CommentsRepositoryImpl(
 			isRead = isRead,
 			createdAt = createdAt,
 			updatedAt = updatedAt,
+			clientCommentId = clientCommentId,
 			replyTo = replyTo?.let { reply ->
 				CommentReply(
 					id = reply.id,

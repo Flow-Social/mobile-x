@@ -3,6 +3,7 @@ package me.floow.comments.uilogic
 import me.floow.domain.models.Comment
 import me.floow.domain.models.PostImageVariant
 import me.floow.uikit.chat.model.ChatHighlightRequest
+import me.floow.uikit.chat.model.ChatAnchorRequest
 import me.floow.uikit.chat.model.ChatScreenUiState
 import me.floow.uikit.chat.model.ChatScrollRequest
 import me.floow.uikit.chat.model.DatedChatMessages
@@ -25,6 +26,8 @@ internal data class CommentsVmState(
 	val isError: Boolean = false,
 	val unreadCount: Int = 0,
 	val comments: List<Comment> = emptyList(),
+	val pendingSends: Map<String, PendingComment> = emptyMap(),
+	val activeSends: Set<String> = emptySet(),
 	val commentOrderById: Map<String, Long> = emptyMap(),
 	val nextCommentOrder: Long = 0L,
 	val commentIdByMessageId: Map<Long, Long> = emptyMap(),
@@ -32,10 +35,12 @@ internal data class CommentsVmState(
 	val nextCursor: String? = null,
 	val previousCursor: String? = null,
 	val failedPageIsOlder: Boolean? = null,
+	val loadingPageIsOlder: Boolean? = null,
 	val isLoadingMore: Boolean = false,
 	val messageFieldValue: String = "",
 	val messageFieldReply: MessageFieldReply? = null,
 	val highlightedMessageId: Long? = null,
+	val anchorRequest: ChatAnchorRequest? = null,
 	val messageToEditId: Long? = null,
 	val mutationError: String? = null,
 	val scrollToBottomRequestToken: Long = 0L,
@@ -91,6 +96,7 @@ internal data class CommentsVmState(
 					messageFieldValue = messageFieldValue,
 					messages = groupedMessages,
 					messageFieldReply = messageFieldReply,
+					anchorRequest = anchorRequest,
 					highlightRequest = highlightedMessageId?.let { messageId ->
 						ChatHighlightRequest(messageId = messageId, requestToken = messageId)
 					},
@@ -106,6 +112,7 @@ internal data class CommentsVmState(
 					canLoadMore = previousCursor != null && failedPageIsOlder == null,
 					canLoadNewer = nextCursor != null && failedPageIsOlder == null,
 					pageLoadFailedAtOlderEdge = failedPageIsOlder,
+					pageLoadingAtOlderEdge = loadingPageIsOlder,
 					isLoadingInitialContent = isLoading,
 					initialContentLoadFailed = isError,
 					hasNewerHistory = nextCursor != null,

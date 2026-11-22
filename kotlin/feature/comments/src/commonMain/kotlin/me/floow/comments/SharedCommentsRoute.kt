@@ -10,6 +10,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -40,7 +41,6 @@ import me.floow.uikit.chat.model.ChatMessage
 import me.floow.uikit.chat.model.ChatScreenConfig
 import me.floow.uikit.chat.model.ChatScreenUiState
 import me.floow.uikit.chat.model.ChatTopBarMode
-import me.floow.uikit.chat.model.ChatViewportSnapshot
 import me.floow.uikit.chat.model.DEFAULT_CHAT_MESSAGE_MAX_LENGTH
 import me.floow.uikit.chat.model.PostPreviewMessage
 import me.floow.uikit.chat.model.resolveReplyTargetId
@@ -116,6 +116,7 @@ fun SharedCommentsRoute(
 			.orEmpty()
 	}
 	var contextMenuMessageId by remember(hasDataState?.timelineSessionToken) { mutableStateOf<Long?>(null) }
+	var deleteConfirmationId by remember(hasDataState?.timelineSessionToken) { mutableStateOf<Long?>(null) }
 	var contextMenuAnchorRect by remember(hasDataState?.timelineSessionToken) { mutableStateOf<Rect?>(null) }
 	var contextMenuHighlightRect by remember(hasDataState?.timelineSessionToken) { mutableStateOf<Rect?>(null) }
 
@@ -374,7 +375,7 @@ fun SharedCommentsRoute(
 						},
 						onReply = component::addCurrentReply,
 						onReplyClick = { component.jumpToComment(resolveReplyTargetId(it)) },
-						onRetrySendClick = null,
+						onRetrySendClick = component::retrySend,
 						onPostImageClick = { _, index, sourceBounds, sourcePainter ->
 							if (images.isEmpty()) return@HasDataState
 							if (viewerState.visible) return@HasDataState
@@ -434,9 +435,7 @@ fun SharedCommentsRoute(
 						),
 						onRequestScrollToBottom = component::requestScrollToBottom,
 						onUserStartedScroll = {},
-						onViewportSnapshotChanged = { snapshot: ChatViewportSnapshot ->
-							component.onVisibleMessageIdsChanged(snapshot.readableIncomingIds)
-						},
+						onViewportSnapshotChanged = component::onViewportSnapshotChanged,
 						onAnchorRestoreSettled = { _, _ -> },
 						onAnchorRestoreTimedOut = {},
 						suspendInitialPlacement = hasInitialTarget && !isInitialTargetResolved,
@@ -504,10 +503,10 @@ fun SharedCommentsRoute(
 								}
 							}
 							ChatContextMenuAction.Edit -> component.startEditingComment(menuTargetMessage.id, menuTargetMessage.messageText)
-							ChatContextMenuAction.Delete -> component.deleteComment(menuTargetMessage.id)
+							ChatContextMenuAction.Delete -> deleteConfirmationId = menuTargetMessage.id
+							ChatContextMenuAction.Retry -> component.retrySend(menuTargetMessage)
 							ChatContextMenuAction.Pin,
 							ChatContextMenuAction.Unpin,
-							ChatContextMenuAction.Retry,
 							ChatContextMenuAction.Select -> Unit
 						}
 						contextMenuMessageId = null
@@ -525,6 +524,22 @@ fun SharedCommentsRoute(
 		},
 		modifier = modifier.fillMaxSize()
 	)
+
+	deleteConfirmationId?.let { id ->
+		AlertDialog(
+			onDismissRequest = { deleteConfirmationId = null },
+			title = { Text("Удалить комментарий?") },
+			confirmButton = {
+				TextButton(onClick = {
+					deleteConfirmationId = null
+					component.deleteComment(id)
+				}) { Text("Удалить") }
+			},
+			dismissButton = {
+				TextButton(onClick = { deleteConfirmationId = null }) { Text("Отмена") }
+			},
+		)
+	}
 
 	if (onPresentFullscreenViewer == null) {
 		viewerModelProvider()?.let { viewerModel ->
