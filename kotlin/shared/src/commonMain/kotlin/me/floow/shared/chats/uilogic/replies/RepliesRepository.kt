@@ -1,5 +1,8 @@
 package me.floow.shared.chats.uilogic.replies
 
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+
 import me.floow.shared.chats.model.ChatOpenMode
 import me.floow.shared.chats.model.RepliesThreadItemModel
 
@@ -12,6 +15,7 @@ data class RepliesScreenData(
 )
 
 interface RepliesRepository {
+	fun observe(): Flow<RepliesScreenData> = emptyFlow()
 	suspend fun load(openMode: ChatOpenMode = ChatOpenMode.FROM_UNREAD, anchorSeq: Long? = null): Result<RepliesScreenData>
 	suspend fun markReadUpTo(seq: Long): Result<Unit> = Result.success(Unit)
 	suspend fun setOpenAnchorSeq(seq: Long): Result<Unit> = Result.success(Unit)

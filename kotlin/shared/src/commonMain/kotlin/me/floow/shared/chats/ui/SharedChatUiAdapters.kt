@@ -163,11 +163,7 @@ internal fun RepliesScreenState.toSharedRepliesUiState(): ChatScreenUiState = wh
 		messageFieldValue = "",
 		chatInterlocutorName = "Ответы",
 		messageFieldReply = null,
-		timelineSessionToken = repliesTimelineSessionToken(
-			unreadCount = unreadCount,
-			openAnchorMessageId = openAnchorMessageId,
-			unreadBoundaryMessageId = unreadBoundaryMessageId,
-		),
+		timelineSessionToken = openAnchorMessageId ?: 0L,
 			initialViewport = repliesInitialViewport(
 				messages = items.toRepliesTimeline(),
 				openAnchorMessageId = openAnchorMessageId,
@@ -175,11 +171,7 @@ internal fun RepliesScreenState.toSharedRepliesUiState(): ChatScreenUiState = wh
 			anchorRequest = openAnchorMessageId?.let { messageId ->
 				ChatAnchorRequest(
 					messageId = messageId,
-					requestToken = repliesTimelineSessionToken(
-						unreadCount = unreadCount,
-						openAnchorMessageId = openAnchorMessageId,
-						unreadBoundaryMessageId = unreadBoundaryMessageId,
-					),
+					requestToken = messageId,
 					keepAnchored = true,
 				)
 		},
@@ -499,17 +491,6 @@ private fun findRepliesMessageIndex(
 		}
 	}
 	return null
-}
-
-private fun repliesTimelineSessionToken(
-	unreadCount: Int,
-	openAnchorMessageId: Long?,
-	unreadBoundaryMessageId: Long?,
-): Long {
-	var token = unreadCount.toLong()
-	token = token * 31 + (openAnchorMessageId ?: 0L)
-	token = token * 31 + (unreadBoundaryMessageId ?: 0L)
-	return token
 }
 
 private fun RepliesThreadItemModel.toChatMessage(): ChatMessage {

@@ -3,6 +3,7 @@ package me.floow.shared.chats.uilogic.replies
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -16,6 +17,36 @@ import me.floow.shared.chats.model.RepliesThreadItemModel
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class RepliesStateHolderTest {
+
+	@Test
+	fun `open inbox receives replies without moving its opening anchor`() = runTest {
+		fun item(id: Long) = RepliesThreadItemModel(
+			messageId = id, actorDisplayName = "User", actorAvatarUrl = null,
+			text = "Reply", createdAtMillis = id, isUnread = true,
+		)
+		val pages = MutableStateFlow(RepliesScreenData(listOf(item(1)), unreadCount = 1))
+		val holder = RepliesStateHolder(
+			repository = object : RepliesRepository {
+				override fun observe() = pages
+				override suspend fun load(openMode: ChatOpenMode, anchorSeq: Long?) = Result.success(pages.value)
+				override suspend fun markAllRead() = Result.success(Unit)
+			},
+			scope = this,
+		)
+		holder.load(openMode = ChatOpenMode.FROM_UNREAD)
+		advanceUntilIdle()
+		val original = holder.state.value as RepliesScreenState.HasData
+		pages.value = RepliesScreenData(listOf(item(1), item(2)), unreadCount = 2)
+		advanceUntilIdle()
+		val updated = holder.state.value as RepliesScreenState.HasData
+		assertEquals(listOf(1L, 2L), updated.items.map { it.messageId })
+		assertEquals(2, updated.unreadCount)
+		assertEquals(original.openAnchorMessageId, updated.openAnchorMessageId)
+		holder.dispose()
+		pages.value = RepliesScreenData(emptyList(), unreadCount = 0)
+		advanceUntilIdle()
+		assertEquals(updated, holder.state.value)
+	}
 
 	@Test
 	fun `load sets has data on success`() = runTest {
