@@ -106,6 +106,8 @@ internal data class CommentsVmState(
 					canLoadMore = previousCursor != null && failedPageIsOlder == null,
 					canLoadNewer = nextCursor != null && failedPageIsOlder == null,
 					pageLoadFailedAtOlderEdge = failedPageIsOlder,
+					isLoadingInitialContent = isLoading,
+					initialContentLoadFailed = isError,
 					hasNewerHistory = nextCursor != null,
 					isLoadingMore = isLoadingMore
 				)

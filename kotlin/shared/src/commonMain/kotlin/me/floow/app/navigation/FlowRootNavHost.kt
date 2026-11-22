@@ -571,7 +571,7 @@ private fun SubscreenContent(
                 stateHolder = repliesStateHolder,
                 onBackClick = handleBack,
                 onOpenThread = { target ->
-					pushOverlay(FlowSubscreen.Comments(postId = target.postId, targetCommentId = target.commentId))
+                    pushOverlay(FlowSubscreen.Comments(target.postId, target.commentId, target.replyToCommentId))
                 },
                 onOpenActorProfile = { target ->
                     pushOverlay(FlowSubscreen.Profile(userId = target.userId))
@@ -724,7 +724,9 @@ private fun SubscreenContent(
             }
 
             SharedCommentsRoute(
-                initialData = initialCommentsData,
+                initialData = initialCommentsData.copy(
+                    fallbackTargetCommentId = subscreen.fallbackCommentId?.toLongOrNull()?.let(::CommentId),
+                ),
                 onBackClick = handleBack,
                 onAuthorClick = { authorId ->
                     pushOverlay(FlowSubscreen.Profile(userId = authorId))

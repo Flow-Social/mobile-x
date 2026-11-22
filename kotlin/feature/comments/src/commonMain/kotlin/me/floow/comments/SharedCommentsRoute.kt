@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -18,6 +19,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -217,8 +219,9 @@ fun SharedCommentsRoute(
 		)
 	}
 
-	DisposableEffect(component, onCommentCountDelta) {
-		component.setOnCommentCountDelta(onCommentCountDelta)
+	val latestCommentCountDelta by rememberUpdatedState(onCommentCountDelta)
+	DisposableEffect(component) {
+		component.setOnCommentCountDelta { postId, delta -> latestCommentCountDelta(postId, delta) }
 		onDispose {
 			component.setOnCommentCountDelta(null)
 			component.dispose()
@@ -432,7 +435,7 @@ fun SharedCommentsRoute(
 						onRequestScrollToBottom = component::requestScrollToBottom,
 						onUserStartedScroll = {},
 						onViewportSnapshotChanged = { snapshot: ChatViewportSnapshot ->
-							component.onVisibleMessageIdsChanged(snapshot.visibleMessageIds)
+							component.onVisibleMessageIdsChanged(snapshot.readableIncomingIds)
 						},
 						onAnchorRestoreSettled = { _, _ -> },
 						onAnchorRestoreTimedOut = {},
@@ -470,6 +473,15 @@ fun SharedCommentsRoute(
 						)
 							currentHasDataState.mutationError?.let { error ->
 								Text(error, color = MaterialTheme.colorScheme.error, modifier = Modifier.align(Alignment.BottomCenter))
+							}
+							when {
+								currentHasDataState.isLoadingInitialContent ->
+									FlowLoadingIndicator(modifier = Modifier.align(Alignment.Center))
+								currentHasDataState.initialContentLoadFailed ->
+									TextButton(
+										onClick = { component.loadInitial(initialData.initialTargetCommentId) },
+										modifier = Modifier.align(Alignment.Center),
+									) { Text("Повторить загрузку комментариев") }
 							}
 						}
 				}

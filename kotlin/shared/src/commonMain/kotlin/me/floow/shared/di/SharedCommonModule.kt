@@ -139,7 +139,7 @@ val sharedCommonModule = module {
         )
     }
     single<me.floow.domain.data.repos.CommentsReadCursorStore> {
-        me.floow.shared.comments.CommonCommentsReadCursorStore()
+        me.floow.shared.comments.CommonCommentsReadCursorStore(get(), get(), getOrNull())
     }
     single<me.floow.shared.profile.uilogic.edit.ProfileEditorRepository> {
         me.floow.shared.profile.uilogic.edit.AndroidProfileEditorRepository(

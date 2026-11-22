@@ -27,6 +27,7 @@ import me.floow.api.chats.stringOrNull
 import me.floow.api.util.ApiConfig
 import me.floow.api.util.HttpClientProvider
 import me.floow.api.util.JsonSerializer
+import me.floow.api.util.collectTimelineSocket
 import me.floow.api.util.extensions.addAuthTokenHeader
 import me.floow.domain.api.CommentsRealtimeApi
 import me.floow.domain.api.models.CommentItem
@@ -66,89 +67,35 @@ class CommentsRealtimeApiImpl(
 		replayLimit: Int
 	): Flow<CommentsRealtimeEvent> = flow {
 		if (postId <= 0L) return@flow
-		val authToken = authenticationManager.getAuthTokenOrNull()
-			?: return@flow
-
 		val sanitizedReplayLimit = replayLimit.coerceIn(1, MAX_COMMENTS_REALTIME_REPLAY_LIMIT)
-		var nextAfterSeq = afterSeq.coerceAtLeast(0L)
-		var reconnectDelayMs = RealtimeTransportPolicy.INITIAL_RECONNECT_DELAY_MS
-
-		while (currentCoroutineContext().isActive) {
-			val session = try {
+		var appliedEventSeq = afterSeq.coerceAtLeast(0L)
+		collectTimelineSocket(
+			networkMonitor, logger, "CommentsRealtimeApiImpl.subscribePostComments",
+			connect = connect@{
+				val token = authenticationManager.getAuthTokenOrNull() ?: return@connect null
 				httpClient.webSocketSession {
-					addAuthTokenHeader(authToken)
+					addAuthTokenHeader(token)
 					url {
 						protocol = wsUrl.protocol
 						host = wsUrl.host
 						port = wsUrl.port
 						pathSegments = wsUrl.rawSegments
 						parameters.append("post_id", postId.toString())
-						if (nextAfterSeq > 0L) {
-							parameters.append("after_seq", nextAfterSeq.toString())
-						}
+						parameters.append("ordered_replay", "1")
+						parameters.append("after_seq", appliedEventSeq.toString())
 						if (sanitizedReplayLimit != DEFAULT_COMMENTS_REALTIME_REPLAY_LIMIT) {
 							parameters.append("replay_limit", sanitizedReplayLimit.toString())
 						}
 					}
 				}
-			} catch (throwable: Throwable) {
-				logger.d(
-					"CommentsRealtimeApiImpl.subscribePostComments",
-					"Failed to open websocket session (postId=$postId afterSeq=$nextAfterSeq replayLimit=$sanitizedReplayLimit url=${wsUrl.protocol.name}://${wsUrl.host}:${wsUrl.port}${wsUrl.encodedPath}) ${throwable::class.simpleName}: ${throwable.message}"
-				)
-				if (networkMonitor != null && !networkMonitor.isOnline.value) {
-					logger.d("CommentsRealtimeApiImpl.subscribePostComments", "Network is offline. Waiting for connection...")
-					networkMonitor.isOnline.first { it }
-				}
-				AppLifecycleBridge.delayWithForegroundWakeup(reconnectDelayMs)
-					reconnectDelayMs = RealtimeTransportPolicy.nextReconnectDelay(reconnectDelayMs, false)
-				continue
-			}
-
-			var receivedAnyEvent = false
-			coroutineScope {
-				val lifecycleWatcher = launch {
-					AppLifecycleBridge.isForeground.collectLatest { isForeground ->
-						if (!isForeground) {
-							runCatching {
-								session.close(
-									CloseReason(
-										CloseReason.Codes.NORMAL,
-										"App in background"
-									)
-								)
-							}
-						}
-					}
-				}
-				try {
-					for (frame in session.incoming) {
-						if (frame !is Frame.Text) continue
-						val event = parseCommentsRealtimeEvent(frame.readText()) ?: continue
-						nextAfterSeq = maxOf(nextAfterSeq, event.seq, event.maxSeq)
-						receivedAnyEvent = true
-						emit(event)
-					}
-				} catch (throwable: Throwable) {
-					logger.d(
-						"CommentsRealtimeApiImpl.subscribePostComments",
-						"WebSocket stream error: ${throwable.message}"
-					)
-				} finally {
-					lifecycleWatcher.cancel()
-					runCatching { session.outgoing.close() }
-				}
-			}
-
-			if (!currentCoroutineContext().isActive) {
-				break
-			}
-			if (networkMonitor != null && !networkMonitor.isOnline.value) {
-				logger.d("CommentsRealtimeApiImpl.subscribePostComments", "Network is offline. Waiting for connection...")
-				networkMonitor.isOnline.first { it }
-			}
-			reconnectDelayMs = RealtimeTransportPolicy.nextReconnectDelay(reconnectDelayMs, receivedAnyEvent)
-			AppLifecycleBridge.delayWithForegroundWakeup(reconnectDelayMs)
+			},
+		) consume@{ raw ->
+			val event = parseCommentsRealtimeEvent(raw) ?: return@consume false
+			val isMutation = event !is CommentsRealtimeEvent.Hello && event !is CommentsRealtimeEvent.ResyncRequired
+			if (isMutation && event.seq > 0 && event.seq <= appliedEventSeq) return@consume false
+			emit(event)
+			if (isMutation) appliedEventSeq = maxOf(appliedEventSeq, event.seq)
+			true
 		}
 	}
 }

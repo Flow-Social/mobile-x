@@ -1,8 +1,10 @@
 package me.floow.comments.uilogic
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -28,7 +30,6 @@ import me.floow.domain.models.CommentRealtimeEvent
 import me.floow.domain.models.PostImageVariant
 import me.floow.domain.realtime.CommentTimelineMutation
 import me.floow.domain.realtime.reduceCommentRealtimeEvent
-import me.floow.domain.realtime.mergeRealtimeCursor
 import me.floow.domain.realtime.RealtimeViewCursorState
 import me.floow.domain.readmodel.resolveMaxVisibleUnreadCursor
 import me.floow.domain.utils.currentTimeMillis
@@ -246,17 +247,17 @@ class CommentsStateHolder(
 				messageFieldValue = if (isSamePost) it.messageFieldValue else "",
 				messageFieldReply = if (isSamePost) it.messageFieldReply else null,
 				messageToEditId = if (isSamePost) it.messageToEditId else null,
-				highlightedMessageId = null,
-				scrollToBottomRequestToken = 0L,
+				highlightedMessageId = if (isSamePost) it.highlightedMessageId else null,
+				scrollToBottomRequestToken = if (isSamePost) it.scrollToBottomRequestToken else 0L,
 				lastSuccessfulLoadAt = if (isSamePost) it.lastSuccessfulLoadAt else 0L,
 				timelineSessionToken = if (isSamePost) it.timelineSessionToken else nextTimelineSessionToken
 			)
 		}
-		pendingDeleteJob?.cancel()
-		pendingDeleteJob = null
-		pendingDelete = null
-		pendingDeleteOrder = null
 		if (!isSamePost) {
+			pendingDeleteJob?.cancel()
+			pendingDeleteJob = null
+			pendingDelete = null
+			pendingDeleteOrder = null
 			realtimeJob?.cancel()
 			realtimeJob = null
 			lastRealtimeSeq = 0L
@@ -268,9 +269,13 @@ class CommentsStateHolder(
 			locallyOwnedCommentIdsState.value = emptySet()
 			resetGroupedMessagesCache()
 			scope.launch {
-				lastQueuedReadUpToSeq = commentsReadCursorStore.getLocalLastReadSeq(postId)
+				val localRead = commentsReadCursorStore.getLocalLastReadSeq(postId)
+				if (_state.value.postId == postId) {
+					lastQueuedReadUpToSeq = maxOf(lastQueuedReadUpToSeq, localRead)
+				}
 			}
 		}
+		if (isSamePost) return
 		initialTargetSearchState = InitialTargetSearchState()
 		_isInitialTargetResolved.value = true
 		initialTargetStartedAtMs = null
@@ -739,10 +744,13 @@ class CommentsStateHolder(
 			return
 		}
 		val commentIdValue = commentId.toString()
+		val session = _state.value.timelineSessionToken
 		scope.launch {
 			when (commentsRepository.updateComment(commentIdValue, updatedText)) {
 				is UpdateDataResponse.Success -> {
 					_state.update { state ->
+						if (state.timelineSessionToken != session) return@update state
+						val sameDraft = state.messageToEditId == messageId && state.messageFieldValue == newText
 						val updated = state.comments.map { comment ->
 							if (comment.id == commentIdValue) {
 								comment.copy(text = updatedText, updatedAt = currentTimeMillis())
@@ -755,16 +763,20 @@ class CommentsStateHolder(
 							comments = updated,
 							commentIdByMessageId = commentIdByMessageId,
 							messageIdByCommentId = messageIdByCommentId,
-							messageToEditId = null,
-							messageFieldValue = "",
-							messageFieldReply = null
+							messageToEditId = if (sameDraft) null else state.messageToEditId,
+							messageFieldValue = if (sameDraft) "" else state.messageFieldValue,
+							mutationError = if (sameDraft) null else state.mutationError
 						)
 					}
 				}
 
 				is UpdateDataResponse.Failure -> {
 					logger.d("CommentsViewModel.editComment", "Failed to update comment")
-					_state.update { it.copy(mutationError = "Не удалось изменить комментарий") }
+					_state.update {
+						if (it.timelineSessionToken == session && it.messageToEditId == messageId)
+							it.copy(mutationError = "Не удалось изменить комментарий")
+						else it
+					}
 				}
 			}
 		}
@@ -822,6 +834,10 @@ class CommentsStateHolder(
 	}
 
 	override fun jumpToComment(messageId: Long) {
+		if (messageId > 0 && !_state.value.commentIdByMessageId.containsKey(messageId)) {
+			startInitialLoad(CommentId(messageId), null)
+			return
+		}
 		_state.update { it.copy(highlightedMessageId = messageId) }
 		scope.launch {
 			delay(2500)
@@ -854,7 +870,7 @@ class CommentsStateHolder(
 			selfUserId = refreshSelfUserId(),
 			locallyOwnedCommentIds = locallyOwnedCommentIdsState.value,
 			serverReadUpToSeq = lastQueuedReadUpToSeq,
-			localReadUpToSeq = lastQueuedReadUpToSeq
+			localReadUpToSeq = maxOf(lastQueuedReadUpToSeq, pendingReadUpToSeq ?: 0L)
 		)
 		val readUpToSeq = resolveMaxVisibleUnreadCursor(
 			visibleMessageIds = visibleMessageIds,
@@ -903,12 +919,10 @@ class CommentsStateHolder(
 				if (_state.value.postId != postId) {
 					return@collect
 				}
-				lastRealtimeSeq = mergeRealtimeCursor(
-					currentCursor = lastRealtimeSeq,
-					eventSeq = event.seq,
-					eventMaxCursor = event.maxSeq
-				)
 				applyRealtimeEvent(event)
+				if (event !is CommentRealtimeEvent.Hello && event !is CommentRealtimeEvent.ResyncRequired) {
+					lastRealtimeSeq = maxOf(lastRealtimeSeq, event.seq)
+				}
 			}
 		}
 	}
@@ -1142,7 +1156,9 @@ class CommentsStateHolder(
 		val postId = _state.value.postId
 		val pendingRead = pendingReadUpToSeq
 		if (postId.isNotBlank() && pendingRead != null && pendingRead > lastQueuedReadUpToSeq) {
-			scope.launch { commentsReadCursorStore.enqueueReadUpTo(postId, pendingRead) }
+			scope.launch(NonCancellable, start = CoroutineStart.UNDISPATCHED) {
+				commentsReadCursorStore.enqueueReadUpTo(postId, pendingRead)
+			}
 		}
 		val pending = pendingDelete
 		if (pending != null) {
@@ -1161,8 +1177,6 @@ class CommentsStateHolder(
 		realtimeJob = null
 		enqueuePendingReadJob?.cancel()
 		enqueuePendingReadJob = null
-		realtimeJob?.cancel()
-		realtimeJob = null
 		scope.cancel()
 	}
 
