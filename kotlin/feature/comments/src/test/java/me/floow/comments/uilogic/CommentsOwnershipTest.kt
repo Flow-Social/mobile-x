@@ -41,6 +41,53 @@ import org.junit.Test
 class CommentsOwnershipTest {
 
 	@Test
+	fun `opening and closing the same discussion never leaves a subscriber behind`(): Unit = runBlocking {
+		val events = kotlinx.coroutines.flow.MutableSharedFlow<CommentRealtimeEvent>()
+		val repo = object : CommentsRepository by TestCommentsRepository(listOf(comment("41", "peer", "Before"))) {
+			override fun subscribePostComments(postId: String, afterSeq: Long, replayLimit: Int) = events
+		}
+		repeat(3) { visit ->
+			val holder = CommentsStateHolder(
+				commentsRepository = repo,
+				commentsReadCursorStore = TestCommentsReadCursorStore(),
+				authenticationManager = TestAuthenticationManager(signedIn = true, selfUserId = "self"),
+				logger = TestLogger(),
+				scope = CoroutineScope(coroutineContext + SupervisorJob()),
+			)
+			fun open(title: String) {
+				holder.setInitialData(
+					postId = "10", postAuthorId = "peer", postAuthorName = "Author",
+					postAuthorAvatarUrl = null, postAuthorUsername = null, postImageUrls = emptyList(),
+					postImageVariants = emptyList(), postDescription = null, postCreatedAt = 0L,
+					postLikesCount = 0, defaultTitle = title,
+				)
+				holder.startInitialLoad(null, null)
+			}
+			try {
+				open("Comments")
+				withTimeout(3_000) { events.subscriptionCount.first { it == 1 } }
+				open("Discussion")
+				val updated = "Updated on visit $visit"
+				val seq = (visit + 1).toLong()
+				events.emit(CommentRealtimeEvent.CommentUpdated(
+					"10", null, comment("41", "peer", updated).copy(updatedAt = seq + 1),
+					seq, 0, 0, null, seq,
+				))
+				withTimeout(3_000) {
+					holder.state.first { state ->
+						state is ChatScreenUiState.HasData &&
+							state.messages.any { group -> group.messages.any { it.messageText == updated } }
+					}
+				}
+				assertEquals(1, events.subscriptionCount.value)
+			} finally {
+				holder.dispose()
+			}
+			withTimeout(3_000) { events.subscriptionCount.first { it == 0 } }
+		}
+	}
+
+	@Test
 	fun `failed delete can be retried independently and replaces the surviving quote`(): Unit = runBlocking {
 		val first = comment("41", "self", "First")
 		val second = comment("42", "self", "Second")
@@ -182,7 +229,7 @@ class CommentsOwnershipTest {
 			commentsReadCursorStore = TestCommentsReadCursorStore(),
 			authenticationManager = TestAuthenticationManager(signedIn = true, selfUserId = "self"),
 			logger = TestLogger(),
-			scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+			scope = CoroutineScope(coroutineContext + SupervisorJob()),
 			pendingCommentStore = store,
 		).apply {
 			setInitialData(

@@ -234,6 +234,7 @@ fun SharedCommentsRoute(
 	}
 
 	LaunchedEffect(
+		component,
 		initialData.postId,
 		initialData.postAuthorId,
 		initialData.initialTargetCommentId,
@@ -261,6 +262,7 @@ fun SharedCommentsRoute(
 	}
 
 	LaunchedEffect(
+		component,
 		isInitialTargetResolved,
 		(state as? ChatScreenUiState.HasData)?.messages,
 		(state as? ChatScreenUiState.HasData)?.canLoadNewer,
