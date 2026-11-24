@@ -57,11 +57,14 @@ import flow.shared.generated.resources.there_is_nothing
 import me.floow.shared.chats.model.ChatListItemModel
 import me.floow.shared.chats.model.ChatListItemVisualType
 import me.floow.shared.chats.uilogic.ChatsScreenState
+import me.floow.shared.preview.PreviewFixtures
 import me.floow.uikit.components.loading.FlowLoadingIndicator
 import me.floow.uikit.components.sheet.FlowModalSheetOverlay
 import me.floow.uikit.components.buttons.SolidOvalIconButton
 import me.floow.uikit.components.topbar.TitleTopBarWithActionButton
 import me.floow.uikit.theme.LocalTypography
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -401,3 +404,81 @@ private fun SharedBlankContentBox(
 		}
 	}
 }
+
+@Composable
+fun SharedChatsContent(
+	state: ChatsScreenState,
+	onSearchClick: () -> Unit = {},
+	onChatClick: (ChatListItemModel) -> Unit = {},
+	onChatLongClick: (ChatListItemModel) -> Unit = {},
+	onDeleteConversation: (ChatListItemModel, Boolean) -> Unit = { _, _ -> },
+	onLoadMore: () -> Unit = {},
+	onVisiblePeerIdsChanged: (List<String>) -> Unit = {},
+	modifier: Modifier = Modifier,
+	playbackBar: @Composable () -> Unit = {},
+	floatingVideo: @Composable () -> Unit = {},
+) {
+	SharedChatsScreen(
+		onSearchClick = onSearchClick,
+		state = state,
+		onChatClick = onChatClick,
+		onChatLongClick = onChatLongClick,
+		onDeleteConversation = onDeleteConversation,
+		onLoadMore = onLoadMore,
+		onVisiblePeerIdsChanged = onVisiblePeerIdsChanged,
+		modifier = modifier,
+		playbackBar = playbackBar,
+		floatingVideo = floatingVideo,
+	)
+}
+
+@Preview
+@Composable
+private fun SharedChatsContentPreview() {
+	FlowPreview(darkTheme = false) {
+		SharedChatsContent(
+			state = PreviewFixtures.mockChatsStateHasData
+		)
+	}
+}
+
+@Preview
+@Composable
+private fun SharedChatsContentDarkPreview() {
+	FlowPreview(darkTheme = true) {
+		SharedChatsContent(
+			state = PreviewFixtures.mockChatsStateHasData
+		)
+	}
+}
+
+@Preview
+@Composable
+private fun SharedChatsContentEmptyPreview() {
+	FlowPreview(darkTheme = false) {
+		SharedChatsContent(
+			state = PreviewFixtures.mockChatsStateNoChats
+		)
+	}
+}
+
+@Preview
+@Composable
+private fun SharedChatsContentLoadingPreview() {
+	FlowPreview(darkTheme = false) {
+		SharedChatsContent(
+			state = PreviewFixtures.mockChatsStateLoading
+		)
+	}
+}
+
+@Preview
+@Composable
+private fun SharedChatsContentErrorDarkPreview() {
+	FlowPreview(darkTheme = true) {
+		SharedChatsContent(
+			state = PreviewFixtures.mockChatsStateError
+		)
+	}
+}
+

@@ -48,6 +48,8 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -401,4 +403,56 @@ internal fun ReplyContent(
 
 internal fun parseChatMessageMarkdown(text: String, isSpoilerRevealed: Boolean = false): AnnotatedString {
 	return buildFlowAnnotatedText(text, isSpoilerRevealed = isSpoilerRevealed)
+}
+
+@Preview
+@Composable
+private fun ChatBubblePreview() {
+	FlowPreview(darkTheme = false) {
+		Column(
+			verticalArrangement = Arrangement.spacedBy(8.dp),
+			modifier = Modifier.padding(16.dp)
+		) {
+			ChatBubble(
+				chatMessage = PrimaryInMessage(
+					id = 1L,
+					messageText = "Привет! Зацени новый дизайн пузырей сообщений.",
+					createdAtMillis = 1711200000000L,
+					authorName = "Богдан"
+				),
+				onReplyClick = {},
+				showAuthorHeaderForInMessages = true
+			)
+			ChatBubble(
+				chatMessage = PrimaryOutMessage(
+					id = 2L,
+					messageText = "Выглядит очень круто!",
+					createdAtMillis = 1711200060000L
+				),
+				onReplyClick = {}
+			)
+		}
+	}
+}
+
+@Preview
+@Composable
+private fun ChatBubbleDarkPreview() {
+	FlowPreview(darkTheme = true) {
+		Column(
+			verticalArrangement = Arrangement.spacedBy(8.dp),
+			modifier = Modifier.padding(16.dp)
+		) {
+			ChatBubble(
+				chatMessage = ReplyOutMessage(
+					id = 3L,
+					messageText = "Да, ответ с цитированием тоже работает отлично.",
+					replyMessageId = 1L,
+					replyMessageText = "Привет! Зацени новый дизайн пузырей сообщений.",
+					createdAtMillis = 1711200120000L
+				),
+				onReplyClick = {}
+			)
+		}
+	}
 }

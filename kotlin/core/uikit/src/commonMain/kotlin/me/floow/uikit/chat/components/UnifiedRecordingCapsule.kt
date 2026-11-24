@@ -49,6 +49,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import me.floow.uikit.chat.model.ChatMediaRecordingState
 import me.floow.uikit.chat.model.ChatMediaRecordingType
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 import me.floow.uikit.theme.LocalTypography
 import org.jetbrains.compose.resources.painterResource
 import flow.core.uikit.generated.resources.Res
@@ -245,3 +247,41 @@ private fun RecordingWaveform(
         }
     }
 }
+
+@Preview
+@Composable
+private fun UnifiedRecordingCapsulePreview() {
+    FlowPreview(darkTheme = false) {
+        Box(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+            UnifiedRecordingCapsule(
+                state = ChatMediaRecordingState(
+                    isRecording = true,
+                    elapsedMs = 14_000L,
+                    audioLevel = 0.6f,
+                ),
+                onCancelClick = {},
+                onStopClick = {},
+            )
+        }
+    }
+}
+
+@Preview
+@Composable
+private fun UnifiedRecordingCapsuleDarkPreview() {
+    FlowPreview(darkTheme = true) {
+        Box(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+            UnifiedRecordingCapsule(
+                state = ChatMediaRecordingState(
+                    isRecording = true,
+                    isLocked = true,
+                    elapsedMs = 45_000L,
+                    audioLevel = 0.8f,
+                ),
+                onCancelClick = {},
+                onStopClick = {},
+            )
+        }
+    }
+}
+

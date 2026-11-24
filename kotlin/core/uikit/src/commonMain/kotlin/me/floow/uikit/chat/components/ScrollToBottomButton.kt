@@ -23,6 +23,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import me.floow.uikit.theme.LocalTypography
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 
 @Composable
 fun ScrollToBottomButton(
@@ -89,5 +91,29 @@ fun ScrollToBottomButton(
 				}
 			}
 		}
+	}
+}
+
+@Preview
+@Composable
+private fun ScrollToBottomButtonPreview() {
+	FlowPreview(darkTheme = false) {
+		ScrollToBottomButton(
+			visible = true,
+			badgeCount = 5,
+			onClick = {}
+		)
+	}
+}
+
+@Preview
+@Composable
+private fun ScrollToBottomButtonDarkPreview() {
+	FlowPreview(darkTheme = true) {
+		ScrollToBottomButton(
+			visible = true,
+			badgeCount = 0,
+			onClick = {}
+		)
 	}
 }

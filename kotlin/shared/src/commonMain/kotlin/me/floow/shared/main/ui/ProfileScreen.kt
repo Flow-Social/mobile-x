@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import me.floow.shared.post.ui.PostScreenModel
+import me.floow.shared.preview.PreviewFixtures
 import me.floow.shared.profile.ui.ProfileScreenSuccessState
 import me.floow.shared.profile.ui.model.ProfilePostItem
 import me.floow.shared.profile.uilogic.ProfileMessageTarget
@@ -172,39 +173,7 @@ fun ProfileContent(
 private fun ProfileContentPreview() {
     FlowPreview(darkTheme = false) {
         ProfileContent(
-            state = ProfileScreenState.Success(
-                id = "mock_user",
-                shortUsername = "lerochka",
-                avatarUri = null,
-                backgroundUri = null,
-                displayName = "Лера",
-                description = "СПбГИК 2 курс. Кодинг, СММ и чай.",
-                totalLikesReceived = 1420,
-                isSelf = true,
-                isOnline = true,
-                posts = listOf(
-                    ProfilePostItem(
-                        id = "p1",
-                        description = "Первый тестовый пост для превью",
-                        viewerUrls = emptyList(),
-                        previewUrls = emptyList(),
-                        likesCount = 42,
-                        commentsCount = 7,
-                    ),
-                    ProfilePostItem(
-                        id = "p2",
-                        description = "Второй пост в сетке",
-                        viewerUrls = emptyList(),
-                        previewUrls = emptyList(),
-                        likesCount = 128,
-                        commentsCount = 14,
-                    )
-                ),
-                arePostsLoading = false,
-                arePostsError = false,
-                canLoadMorePosts = false,
-                isLoadingMorePosts = false,
-            )
+            state = PreviewFixtures.mockProfileStateSuccess
         )
     }
 }
@@ -214,22 +183,27 @@ private fun ProfileContentPreview() {
 private fun ProfileContentDarkEmptyPreview() {
     FlowPreview(darkTheme = true) {
         ProfileContent(
-            state = ProfileScreenState.Success(
-                id = "mock_user_empty",
-                shortUsername = "empty_user",
-                avatarUri = null,
-                backgroundUri = null,
-                displayName = "Новый пользователь",
-                description = null,
-                totalLikesReceived = 0,
-                isSelf = false,
-                isOnline = false,
-                posts = emptyList(),
-                arePostsLoading = false,
-                arePostsError = false,
-                canLoadMorePosts = false,
-                isLoadingMorePosts = false,
-            )
+            state = PreviewFixtures.mockProfileStateEmpty
+        )
+    }
+}
+
+@Preview
+@Composable
+private fun ProfileContentLoadingPreview() {
+    FlowPreview(darkTheme = false) {
+        ProfileContent(
+            state = PreviewFixtures.mockProfileStateLoading
+        )
+    }
+}
+
+@Preview
+@Composable
+private fun ProfileContentErrorDarkPreview() {
+    FlowPreview(darkTheme = true) {
+        ProfileContent(
+            state = PreviewFixtures.mockProfileStateError
         )
     }
 }

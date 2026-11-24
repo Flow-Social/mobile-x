@@ -32,6 +32,9 @@ import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.compose.material3.Text
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 import kotlinx.coroutines.launch
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -197,6 +200,30 @@ fun FlowSpoilerBox(
 					drawParticlesBlock()
 				}
 			}
+		}
+	}
+}
+
+@Preview
+@Composable
+private fun FlowSpoilerBoxPreview() {
+	FlowPreview(darkTheme = false) {
+		FlowSpoilerBox(
+			isRevealed = false
+		) {
+			Text("Секретный текст под спойлером")
+		}
+	}
+}
+
+@Preview
+@Composable
+private fun FlowSpoilerBoxDarkPreview() {
+	FlowPreview(darkTheme = true) {
+		FlowSpoilerBox(
+			isRevealed = true
+		) {
+			Text("Раскрытый спойлер в темной теме")
 		}
 	}
 }

@@ -26,6 +26,8 @@ import androidx.compose.ui.unit.sp
 import flow.core.uikit.generated.resources.Res
 import flow.core.uikit.generated.resources.chat_selection_copy_icon
 import flow.core.uikit.generated.resources.chat_selection_delete_icon
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 import org.jetbrains.compose.resources.painterResource
 
 @Composable
@@ -96,5 +98,37 @@ fun ChatSelectionTopBar(
 		}
 
 		HorizontalDivider(color = dividerColor ?: MaterialTheme.colorScheme.outlineVariant)
+	}
+}
+
+@Preview
+@Composable
+private fun ChatSelectionTopBarPreview() {
+	FlowPreview(darkTheme = false) {
+		ChatSelectionTopBar(
+			selectedCount = 3,
+			canCopy = true,
+			canDelete = true,
+			onCloseClick = {},
+			onCopyClick = {},
+			onDeleteClick = {},
+			modifier = Modifier.fillMaxWidth()
+		)
+	}
+}
+
+@Preview
+@Composable
+private fun ChatSelectionTopBarDarkPreview() {
+	FlowPreview(darkTheme = true) {
+		ChatSelectionTopBar(
+			selectedCount = 1,
+			canCopy = true,
+			canDelete = false,
+			onCloseClick = {},
+			onCopyClick = {},
+			onDeleteClick = {},
+			modifier = Modifier.fillMaxWidth()
+		)
 	}
 }

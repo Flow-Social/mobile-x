@@ -53,7 +53,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import me.floow.uikit.chat.model.MediaTransferActionIcon
+import me.floow.uikit.chat.model.MediaTransferPhase
 import me.floow.uikit.chat.model.MediaTransferUiState
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 
 @Composable
 fun MediaTransferOverlay(
@@ -361,3 +364,45 @@ private fun MediaTransferUiState.shouldShowIndeterminateRing(): Boolean {
 		MediaTransferActionIcon.Play -> false
 	}
 }
+
+@Preview
+@Composable
+private fun MediaTransferOverlayPreview() {
+	FlowPreview(darkTheme = false) {
+		Box(
+			modifier = Modifier.size(160.dp).background(Color.Gray),
+			contentAlignment = Alignment.Center,
+		) {
+			MediaTransferOverlay(
+				state = MediaTransferUiState(
+					phase = MediaTransferPhase.Uploading,
+					progress = 0.65f,
+					actionIcon = MediaTransferActionIcon.Cancel,
+					canCancel = true,
+					sizeText = "4.2 MB",
+				),
+			)
+		}
+	}
+}
+
+@Preview
+@Composable
+private fun MediaTransferOverlayDarkPreview() {
+	FlowPreview(darkTheme = true) {
+		Box(
+			modifier = Modifier.size(160.dp).background(Color.DarkGray),
+			contentAlignment = Alignment.Center,
+		) {
+			MediaTransferOverlay(
+				state = MediaTransferUiState(
+					phase = MediaTransferPhase.Failed,
+					canRetry = true,
+					actionIcon = MediaTransferActionIcon.Retry,
+					sizeText = "Ошибка",
+				),
+			)
+		}
+	}
+}
+

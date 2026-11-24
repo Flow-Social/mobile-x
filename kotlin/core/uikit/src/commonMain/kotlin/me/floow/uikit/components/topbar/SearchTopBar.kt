@@ -33,6 +33,8 @@ import androidx.compose.ui.unit.dp
 import flow.core.uikit.generated.resources.Res
 import flow.core.uikit.generated.resources.nav_back_icon
 import me.floow.uikit.theme.LocalTypography
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 import org.jetbrains.compose.resources.painterResource
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -115,5 +117,35 @@ fun SearchTopBar(
 		}
 
 		HorizontalDivider()
+	}
+}
+
+@Preview
+@Composable
+private fun SearchTopBarPreview() {
+	FlowPreview(darkTheme = false) {
+		SearchTopBar(
+			onBackClick = {},
+			placeholder = "Поиск по сообщениям",
+			searchFieldValue = "",
+			onSearchFieldUpdate = {},
+			autoFocusOnStart = false,
+			modifier = Modifier.fillMaxWidth()
+		)
+	}
+}
+
+@Preview
+@Composable
+private fun SearchTopBarDarkPreview() {
+	FlowPreview(darkTheme = true) {
+		SearchTopBar(
+			onBackClick = {},
+			placeholder = "Поиск по сообщениям",
+			searchFieldValue = "Котики",
+			onSearchFieldUpdate = {},
+			autoFocusOnStart = false,
+			modifier = Modifier.fillMaxWidth()
+		)
 	}
 }

@@ -11,6 +11,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 
 @Composable
 fun ModalUnderlayContainer(
@@ -63,6 +67,42 @@ fun ModalUnderlayContainer(
                 }
         ) {
             content()
+        }
+    }
+}
+
+@Preview
+@Composable
+private fun ModalUnderlayContainerPreview() {
+    FlowPreview(darkTheme = false) {
+        ModalUnderlayContainer(
+            isActive = true,
+            progressProvider = { 0.5f },
+        ) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("Контент под шторкой (масштаб уменьшен)")
+            }
+        }
+    }
+}
+
+@Preview
+@Composable
+private fun ModalUnderlayContainerDarkPreview() {
+    FlowPreview(darkTheme = true) {
+        ModalUnderlayContainer(
+            isActive = true,
+            progressProvider = { 0.5f },
+        ) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("Контент под шторкой (темная тема)")
+            }
         }
     }
 }

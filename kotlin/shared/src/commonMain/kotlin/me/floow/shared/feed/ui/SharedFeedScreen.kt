@@ -40,6 +40,7 @@ import me.floow.domain.models.resolvedImageVariants
 import me.floow.domain.models.viewerImageUrls
 import me.floow.shared.feed.uilogic.SharedFeedScreenState
 import me.floow.shared.image.PrefetchImageUrlsEffect
+import me.floow.shared.preview.PreviewFixtures
 import me.floow.shared.profile.ui.model.ProfilePostItem
 import me.floow.uikit.components.media.viewer2.FullscreenImageViewerAction
 import me.floow.uikit.components.media.viewer2.FullscreenImageViewerModel
@@ -52,6 +53,8 @@ import me.floow.uikit.components.media.viewer2.rememberFullscreenImageViewerStat
 import me.floow.uikit.components.media.viewer2.viewerSourceRevealProgress
 import me.floow.uikit.components.loading.FlowInlineLoadingIndicator
 import me.floow.uikit.components.misc.PostActionsSheetContent
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 
 @Composable
 internal expect fun rememberNoMorePostsPainter(): androidx.compose.ui.graphics.painter.Painter
@@ -488,3 +491,91 @@ private fun SharedFeedSuccessState(
         }
     }
 }
+
+@Composable
+internal fun SharedFeedContent(
+    state: SharedFeedScreenState,
+    modifier: Modifier = Modifier,
+    undoAnimationSignal: Long = 0L,
+    undoAnimationFrom: SharedUndoAnimationFrom = SharedUndoAnimationFrom.LEFT,
+    onSkipClick: () -> Unit = {},
+    onLikeClick: () -> Unit = {},
+    onDeletePost: (String) -> Unit = {},
+    onProfileClick: (String) -> Unit = {},
+    onProfileTagClick: (String) -> Unit = {},
+    onPostLinkClick: (String, String) -> Unit = { _, _ -> },
+    onCommentsClick: (Post) -> Unit = {},
+    onSharePost: (Post) -> Unit = {},
+    onEditPost: (ProfilePostItem) -> Unit = {},
+    contentPadding: PaddingValues = PaddingValues(0.dp),
+    onRefreshClick: () -> Unit = {},
+) {
+    SharedFeedScreen(
+        state = state,
+        undoAnimationSignal = undoAnimationSignal,
+        undoAnimationFrom = undoAnimationFrom,
+        onSkipClick = onSkipClick,
+        onLikeClick = onLikeClick,
+        onDeletePost = onDeletePost,
+        onProfileClick = onProfileClick,
+        onProfileTagClick = onProfileTagClick,
+        onPostLinkClick = onPostLinkClick,
+        onCommentsClick = onCommentsClick,
+        onSharePost = onSharePost,
+        onEditPost = onEditPost,
+        contentPadding = contentPadding,
+        onRefreshClick = onRefreshClick,
+        modifier = modifier,
+    )
+}
+
+@Preview
+@Composable
+private fun SharedFeedContentPreview() {
+    FlowPreview(darkTheme = false) {
+        SharedFeedContent(
+            state = PreviewFixtures.mockFeedStateSuccess
+        )
+    }
+}
+
+@Preview
+@Composable
+private fun SharedFeedContentDarkPreview() {
+    FlowPreview(darkTheme = true) {
+        SharedFeedContent(
+            state = PreviewFixtures.mockFeedStateSuccess
+        )
+    }
+}
+
+@Preview
+@Composable
+private fun SharedFeedContentEmptyPreview() {
+    FlowPreview(darkTheme = false) {
+        SharedFeedContent(
+            state = PreviewFixtures.mockFeedStateNoMorePosts
+        )
+    }
+}
+
+@Preview
+@Composable
+private fun SharedFeedContentLoadingPreview() {
+    FlowPreview(darkTheme = false) {
+        SharedFeedContent(
+            state = PreviewFixtures.mockFeedStateLoading
+        )
+    }
+}
+
+@Preview
+@Composable
+private fun SharedFeedContentErrorDarkPreview() {
+    FlowPreview(darkTheme = true) {
+        SharedFeedContent(
+            state = PreviewFixtures.mockFeedStateError
+        )
+    }
+}
+

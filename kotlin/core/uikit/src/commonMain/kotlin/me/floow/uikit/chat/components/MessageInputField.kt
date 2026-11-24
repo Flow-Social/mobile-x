@@ -117,8 +117,11 @@ import androidx.compose.ui.text.font.FontFamily
 import me.floow.uikit.chat.components.ChatTailVector
 import me.floow.uikit.chat.input.ChatInputController
 import me.floow.uikit.chat.input.ChatInputMode
+import me.floow.uikit.chat.input.rememberChatInputController
 import me.floow.uikit.chat.model.VideoRecordingMode
 import me.floow.uikit.chat.model.VideoRecordingState
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 import me.floow.uikit.theme.LocalTypography
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -940,4 +943,45 @@ private fun Modifier.chatInputFadingEdge(
 			)
 		}
 	}
+
+@Preview
+@Composable
+private fun MessageInputFieldPreview() {
+	FlowPreview(darkTheme = false) {
+		val controller = rememberChatInputController(
+			text = "Привет! Как дела?",
+			maxLength = null,
+			fallbackPanelHeightPx = 300,
+			onTextChanged = {},
+		)
+		MessageInputField(
+			controller = controller,
+			onSendClick = {},
+			sendButtonActive = true,
+			modifier = Modifier.fillMaxWidth().padding(16.dp),
+		)
+	}
+}
+
+@Preview
+@Composable
+private fun MessageInputFieldDarkPreview() {
+	FlowPreview(darkTheme = true) {
+		val controller = rememberChatInputController(
+			text = "",
+			maxLength = null,
+			fallbackPanelHeightPx = 300,
+			onTextChanged = {},
+		)
+		MessageInputField(
+			controller = controller,
+			onSendClick = {},
+			sendButtonActive = false,
+			showRecordButton = true,
+			voiceRecordingState = VoiceRecordingInputState(isRecording = true, durationMs = 8_000L, audioLevel = 0.5f),
+			modifier = Modifier.fillMaxWidth().padding(16.dp),
+		)
+	}
+}
+
 

@@ -8,6 +8,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 
 const val FLOW_LOADING_INDICATOR_TAG = "flow_loading_indicator"
 
@@ -46,3 +48,19 @@ internal expect fun PlatformFlowLoadingIndicator(
 
 @Composable
 internal expect fun platformFlowLoadingIndicatorColor(): Color
+
+@Preview
+@Composable
+private fun FlowLoadingIndicatorPreview() {
+    FlowPreview(darkTheme = false) {
+        FlowLoadingIndicator()
+    }
+}
+
+@Preview
+@Composable
+private fun FlowInlineLoadingIndicatorDarkPreview() {
+    FlowPreview(darkTheme = true) {
+        FlowInlineLoadingIndicator()
+    }
+}

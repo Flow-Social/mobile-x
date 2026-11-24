@@ -31,6 +31,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 
 @Composable
 fun VideoRecordControlBar(
@@ -162,5 +164,43 @@ private fun VideoRecordPrimaryButton(
         contentAlignment = Alignment.Center,
     ) {
         icon()
+    }
+}
+
+@Preview
+@Composable
+private fun VideoRecordControlBarPreview() {
+    FlowPreview(darkTheme = false) {
+        VideoRecordControlBar(
+            elapsed = "00:12",
+            maxDuration = "01:00",
+            isLocked = false,
+            isSending = false,
+            isSwitchingCamera = false,
+            onSwitchCameraClick = {},
+            onStopClick = {},
+            onInstantSendClick = {},
+            onCancelClick = {},
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+
+@Preview
+@Composable
+private fun VideoRecordControlBarDarkLockedPreview() {
+    FlowPreview(darkTheme = true) {
+        VideoRecordControlBar(
+            elapsed = "00:35",
+            maxDuration = "01:00",
+            isLocked = true,
+            isSending = false,
+            isSwitchingCamera = false,
+            onSwitchCameraClick = {},
+            onStopClick = {},
+            onInstantSendClick = {},
+            onCancelClick = {},
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }

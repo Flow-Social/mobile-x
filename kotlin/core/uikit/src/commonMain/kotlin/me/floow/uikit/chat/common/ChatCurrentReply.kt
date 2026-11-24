@@ -24,6 +24,8 @@ import flow.core.uikit.generated.resources.current_reply_close_icon
 import flow.core.uikit.generated.resources.edit_icon
 import flow.core.uikit.generated.resources.reply_out_icon
 import me.floow.uikit.theme.LocalTypography
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 import org.jetbrains.compose.resources.painterResource
 
 @Composable
@@ -71,5 +73,33 @@ fun ChatCurrentReply(
 				contentDescription = null,
 			)
 		}
+	}
+}
+
+@Preview
+@Composable
+private fun ChatCurrentReplyPreview() {
+	FlowPreview(darkTheme = false) {
+		ChatCurrentReply(
+			title = "Богдан",
+			subtitle = "Привет! Зацени новый дизайн чата",
+			onClose = {},
+			isEditMode = false,
+			modifier = Modifier.fillMaxWidth()
+		)
+	}
+}
+
+@Preview
+@Composable
+private fun ChatCurrentReplyDarkEditPreview() {
+	FlowPreview(darkTheme = true) {
+		ChatCurrentReply(
+			title = "Редактирование",
+			subtitle = "Исправляем опечатку в сообщении",
+			onClose = {},
+			isEditMode = true,
+			modifier = Modifier.fillMaxWidth()
+		)
 	}
 }

@@ -9,6 +9,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 
 @Composable
 fun PostActionsSheetContent(
@@ -87,5 +89,39 @@ fun PostActionsSheetContent(
                     .padding(16.dp)
             )
         }
+    }
+}
+
+@Preview
+@Composable
+private fun PostActionsSheetContentPreview() {
+    FlowPreview(darkTheme = false) {
+        PostActionsSheetContent(
+            canEdit = true,
+            editText = "Редактировать запись",
+            deleteText = "Удалить запись",
+            shareText = "Поделиться",
+            onEdit = {},
+            onDelete = {},
+            onShare = {},
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+
+@Preview
+@Composable
+private fun PostActionsSheetContentDarkPreview() {
+    FlowPreview(darkTheme = true) {
+        PostActionsSheetContent(
+            canEdit = false,
+            editText = "Редактировать запись",
+            deleteText = "Удалить запись",
+            shareText = "Поделиться",
+            onEdit = {},
+            onDelete = {},
+            onShare = {},
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }

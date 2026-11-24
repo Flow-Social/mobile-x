@@ -114,7 +114,31 @@ private fun StyledIconButton(
 @Preview
 @Composable
 private fun StyledIconButtonPreview() {
-    FlowPreview {
+    FlowPreview(darkTheme = false) {
+        Row(modifier = Modifier.padding(16.dp)) {
+            SolidOvalIconButton(onClick = {}) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = null,
+                    modifier = Modifier.size(FlowIconSize.Default)
+                )
+            }
+            Spacer(Modifier.width(16.dp))
+            ImageCircularIconButton(onClick = {}) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = null,
+                    modifier = Modifier.size(FlowIconSize.Default)
+                )
+            }
+        }
+    }
+}
+
+@Preview
+@Composable
+private fun StyledIconButtonDarkPreview() {
+    FlowPreview(darkTheme = true) {
         Row(modifier = Modifier.padding(16.dp)) {
             SolidOvalIconButton(onClick = {}) {
                 Icon(

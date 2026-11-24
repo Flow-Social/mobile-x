@@ -34,6 +34,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 
 val RecordingLockPillWidth = 32.dp
 val RecordingLockPillHeight = 39.dp
@@ -146,5 +148,27 @@ fun RecordingLockPill(
                 )
             }
         }
+    }
+}
+
+@Preview
+@Composable
+private fun RecordingLockPillPreview() {
+    FlowPreview(darkTheme = false) {
+        RecordingLockPill(
+            isLocked = false,
+            lockProgress = 0.5f
+        )
+    }
+}
+
+@Preview
+@Composable
+private fun RecordingLockPillDarkLockedPreview() {
+    FlowPreview(darkTheme = true) {
+        RecordingLockPill(
+            isLocked = true,
+            lockProgress = 1f
+        )
     }
 }

@@ -70,9 +70,22 @@ fun ProfileTopBar(
 @Preview
 @Composable
 private fun ProfileTopBarPreview() {
-    FlowPreview {
+    FlowPreview(darkTheme = false) {
         ProfileTopBar(
             profileUsername = "__Alin04k@__",
+            profileAvatar = {},
+            onEditProfileClick = {},
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+
+@Preview
+@Composable
+private fun ProfileTopBarDarkPreview() {
+    FlowPreview(darkTheme = true) {
+        ProfileTopBar(
+            profileUsername = "lerochka",
             profileAvatar = {},
             onEditProfileClick = {},
             modifier = Modifier.fillMaxWidth()

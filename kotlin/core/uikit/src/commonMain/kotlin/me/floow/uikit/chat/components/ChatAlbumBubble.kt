@@ -67,6 +67,8 @@ import me.floow.uikit.chat.model.VideoCircleUploadStatus
 import me.floow.uikit.components.misc.textwrap.TextWrap
 import me.floow.uikit.components.misc.textwrap.buildFlowAnnotatedText
 import me.floow.uikit.theme.LocalTypography
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 
 import me.floow.domain.media.MediaDownloadState
 
@@ -657,6 +659,66 @@ private fun formatMediaFileSize(bytes: Long): String {
 		val intPart = mb10 / 10L
 		val fracPart = mb10 % 10L
 		"$intPart.$fracPart МБ"
+	}
+}
+
+@Preview
+@Composable
+private fun ChatAlbumBubblePreview() {
+	FlowPreview(darkTheme = false) {
+		Box(modifier = Modifier.padding(16.dp)) {
+			ChatAlbumBubble(
+				message = ImageMessage(
+					id = 1L,
+					messageText = "Фотография из отпуска",
+					createdAtMillis = 1711200000000L,
+					isOutgoing = true,
+					images = listOf(
+						ChatImageItem(
+							id = 101L,
+							remoteUrl = "https://images.unsplash.com/photo-1.jpg",
+							width = 800,
+							height = 600
+						)
+					)
+				),
+				isSelectionMode = false,
+				onImageClick = { _, _, _ -> }
+			)
+		}
+	}
+}
+
+@Preview
+@Composable
+private fun ChatAlbumBubbleDarkPreview() {
+	FlowPreview(darkTheme = true) {
+		Box(modifier = Modifier.padding(16.dp)) {
+			ChatAlbumBubble(
+				message = ImageMessage(
+					id = 2L,
+					messageText = "Альбом из двух фотографий",
+					createdAtMillis = 1711200060000L,
+					isOutgoing = false,
+					images = listOf(
+						ChatImageItem(
+							id = 201L,
+							remoteUrl = "https://images.unsplash.com/photo-2.jpg",
+							width = 600,
+							height = 600
+						),
+						ChatImageItem(
+							id = 202L,
+							remoteUrl = "https://images.unsplash.com/photo-3.jpg",
+							width = 600,
+							height = 600
+						)
+					)
+				),
+				isSelectionMode = false,
+				onImageClick = { _, _, _ -> }
+			)
+		}
 	}
 }
 

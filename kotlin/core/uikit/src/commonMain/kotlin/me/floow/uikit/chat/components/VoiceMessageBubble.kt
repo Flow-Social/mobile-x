@@ -53,6 +53,8 @@ import me.floow.uikit.chat.model.VideoCircleUploadStatus
 import me.floow.uikit.chat.model.VoiceMessage
 import me.floow.uikit.chat.model.formatChatClockTime
 import me.floow.uikit.theme.LocalTypography
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 
 import androidx.compose.ui.graphics.luminance
 
@@ -300,5 +302,53 @@ private fun formatSpeed(speed: Float): String {
         speed >= 1.9f -> "2X"
         speed >= 1.4f -> "1.5X"
         else -> "1X"
+    }
+}
+
+@Preview
+@Composable
+private fun VoiceMessageBubblePreview() {
+    FlowPreview(darkTheme = false) {
+        Box(modifier = Modifier.padding(16.dp)) {
+            VoiceMessageBubble(
+                message = VoiceMessage(
+                    id = 1L,
+                    createdAtMillis = 1711200000000L,
+                    isOutgoing = true,
+                    durationMs = 42000L,
+                    waveform = listOf(10, 25, 45, 80, 95, 60, 40, 20, 75, 90, 50, 30, 15)
+                ),
+                isPlaying = false,
+                currentPositionMs = 0L,
+                speed = 1.0f,
+                onPlayPauseClick = {},
+                onSeek = {},
+                onToggleSpeed = {}
+            )
+        }
+    }
+}
+
+@Preview
+@Composable
+private fun VoiceMessageBubbleDarkPreview() {
+    FlowPreview(darkTheme = true) {
+        Box(modifier = Modifier.padding(16.dp)) {
+            VoiceMessageBubble(
+                message = VoiceMessage(
+                    id = 2L,
+                    createdAtMillis = 1711200060000L,
+                    isOutgoing = false,
+                    durationMs = 28000L,
+                    waveform = listOf(15, 30, 70, 90, 100, 85, 40, 30, 60, 80, 40, 20)
+                ),
+                isPlaying = true,
+                currentPositionMs = 12000L,
+                speed = 1.5f,
+                onPlayPauseClick = {},
+                onSeek = {},
+                onToggleSpeed = {}
+            )
+        }
     }
 }

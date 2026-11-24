@@ -17,12 +17,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import me.floow.uikit.R
 import me.floow.uikit.theme.LocalTypography
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 
 private val curiousPicsList = listOf(
 	R.drawable.curious_pic_a,
@@ -39,7 +41,10 @@ fun ErrorWithButtonContentBox(
 	buttonContent: @Composable () -> Unit,
 	modifier: Modifier = Modifier
 ) {
-	val curiousPicResource = remember { curiousPicsList.random() }
+	val isInspection = LocalInspectionMode.current
+	val curiousPicResource = remember(isInspection) {
+		if (isInspection) curiousPicsList.first() else curiousPicsList.random()
+	}
 
 	Box(
 		contentAlignment = Alignment.Center,
@@ -87,10 +92,7 @@ fun ErrorWithButtonContentBox(
 @Preview
 @Composable
 private fun NotFoundScreenPreview() {
-	Surface(
-		modifier = Modifier
-			.fillMaxSize()
-	) {
+	FlowPreview(darkTheme = false) {
 		ErrorWithButtonContentBox(
 			title = "Страница не найдена :(",
 			description = "Страницы не существует или она была удалена.",
@@ -98,8 +100,23 @@ private fun NotFoundScreenPreview() {
 			buttonContent = {
 				Text("Назад", color = MaterialTheme.colorScheme.primary)
 			},
-			modifier = Modifier
-				.fillMaxSize()
+			modifier = Modifier.fillMaxSize()
+		)
+	}
+}
+
+@Preview
+@Composable
+private fun NotFoundScreenDarkPreview() {
+	FlowPreview(darkTheme = true) {
+		ErrorWithButtonContentBox(
+			title = "Страница не найдена :(",
+			description = "Страницы не существует или она была удалена.",
+			onButtonClick = {},
+			buttonContent = {
+				Text("Назад", color = MaterialTheme.colorScheme.primary)
+			},
+			modifier = Modifier.fillMaxSize()
 		)
 	}
 }

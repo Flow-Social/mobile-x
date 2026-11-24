@@ -12,11 +12,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import me.floow.uikit.R
 import me.floow.uikit.theme.LocalTypography
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 
 @Composable
 fun BlankContentBox(
@@ -60,8 +61,19 @@ fun BlankContentBox(
 @Preview
 @Composable
 private fun BlankContentBoxPreview() {
-	BlankContentBox(
-		modifier = Modifier
-			.fillMaxSize()
-	)
+	FlowPreview(darkTheme = false) {
+		BlankContentBox(
+			modifier = Modifier.fillMaxSize()
+		)
+	}
+}
+
+@Preview
+@Composable
+private fun BlankContentBoxDarkPreview() {
+	FlowPreview(darkTheme = true) {
+		BlankContentBox(
+			modifier = Modifier.fillMaxSize()
+		)
+	}
 }

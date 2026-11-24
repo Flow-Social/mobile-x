@@ -45,10 +45,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import me.floow.uikit.chat.model.ChatMessage
+import me.floow.uikit.chat.model.PrimaryInMessage
+import me.floow.uikit.chat.model.PrimaryOutMessage
 import me.floow.uikit.chat.model.ImageMessage
 import me.floow.uikit.chat.model.VideoCircleOutMessage
 import me.floow.uikit.chat.model.VoiceMessage
 import me.floow.uikit.theme.LocalTypography
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 
 @Composable
 fun FlowPinnedMessagesBar(
@@ -219,5 +223,53 @@ private fun PinnedMessagePreview(message: ChatMessage) {
 				)
 			}
 		}
+	}
+}
+
+@Preview
+@Composable
+private fun FlowPinnedMessagesBarPreview() {
+	FlowPreview(darkTheme = false) {
+		FlowPinnedMessagesBar(
+			pinnedMessages = listOf(
+				PrimaryInMessage(
+					id = 1L,
+					messageText = "Важное закрепленное сообщение в чате",
+					createdAtMillis = 1711200000000L,
+					isPinned = true,
+					authorName = "Богдан"
+				),
+				PrimaryOutMessage(
+					id = 2L,
+					messageText = "Второй закреп",
+					createdAtMillis = 1711200060000L,
+					isPinned = true
+				)
+			),
+			onMessageClick = {},
+			onUnpinClick = {},
+			modifier = Modifier.fillMaxWidth()
+		)
+	}
+}
+
+@Preview
+@Composable
+private fun FlowPinnedMessagesBarDarkPreview() {
+	FlowPreview(darkTheme = true) {
+		FlowPinnedMessagesBar(
+			pinnedMessages = listOf(
+				PrimaryInMessage(
+					id = 1L,
+					messageText = "Закреп в темной теме",
+					createdAtMillis = 1711200000000L,
+					isPinned = true,
+					authorName = "Лера"
+				)
+			),
+			onMessageClick = {},
+			onUnpinClick = {},
+			modifier = Modifier.fillMaxWidth()
+		)
 	}
 }

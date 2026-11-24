@@ -180,15 +180,34 @@ fun NetworkAvatar(
 @Preview
 @Composable
 private fun InitialAvatarPreview() {
-    FlowPreview {
+    FlowPreview(darkTheme = false) {
         Row(modifier = Modifier.padding(16.dp)) {
             InitialAvatar(
-                name = "Bogdan",
+                name = "Богдан",
                 size = 48.dp
             )
             Spacer(Modifier.width(16.dp))
             NetworkAvatar(
-                name = "Alina",
+                name = "Лера",
+                imageSource = FlowImageSource.of("https://example.com/avatar.jpg"),
+                size = 48.dp
+            )
+        }
+    }
+}
+
+@Preview
+@Composable
+private fun InitialAvatarDarkPreview() {
+    FlowPreview(darkTheme = true) {
+        Row(modifier = Modifier.padding(16.dp)) {
+            InitialAvatar(
+                name = "Богдан",
+                size = 48.dp
+            )
+            Spacer(Modifier.width(16.dp))
+            NetworkAvatar(
+                name = "Лера",
                 imageSource = FlowImageSource.of("https://example.com/avatar.jpg"),
                 size = 48.dp
             )

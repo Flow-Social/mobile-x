@@ -33,6 +33,8 @@ import flow.core.uikit.generated.resources.status_checked
 import flow.core.uikit.generated.resources.status_nochecked
 import me.floow.uikit.chat.model.ChatMessageDeliveryStatus
 import me.floow.uikit.chat.model.formatChatClockTime
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 import org.jetbrains.compose.resources.painterResource
 
 val FlowStatusIconColor = Color(0xFF89898D)
@@ -121,4 +123,36 @@ fun ChatMediaClockOverlay(
         isOverlay = true,
         modifier = modifier,
     )
+}
+
+@Preview
+@Composable
+private fun MessageDeliveryStatusIconPreview() {
+    FlowPreview(darkTheme = false) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(16.dp)
+        ) {
+            MessageDeliveryStatusIcon(status = ChatMessageDeliveryStatus.SENDING, isRead = false)
+            MessageDeliveryStatusIcon(status = ChatMessageDeliveryStatus.SENT, isRead = false)
+            MessageDeliveryStatusIcon(status = ChatMessageDeliveryStatus.SENT, isRead = true)
+            MessageDeliveryStatusIcon(status = ChatMessageDeliveryStatus.FAILED, isRead = false)
+        }
+    }
+}
+
+@Preview
+@Composable
+private fun MessageDeliveryStatusIconDarkPreview() {
+    FlowPreview(darkTheme = true) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(16.dp)
+        ) {
+            MessageDeliveryStatusIcon(status = ChatMessageDeliveryStatus.SENDING, isRead = false)
+            MessageDeliveryStatusIcon(status = ChatMessageDeliveryStatus.SENT, isRead = false)
+            MessageDeliveryStatusIcon(status = ChatMessageDeliveryStatus.SENT, isRead = true)
+            MessageDeliveryStatusIcon(status = ChatMessageDeliveryStatus.FAILED, isRead = false)
+        }
+    }
 }

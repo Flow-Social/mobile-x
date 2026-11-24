@@ -146,7 +146,7 @@ private fun borderColor(
 @Preview
 @Composable
 private fun TextFieldWithAdditionalTextPreview() {
-	FlowPreview {
+	FlowPreview(darkTheme = false) {
 		Box(modifier = Modifier.padding(16.dp)) {
 			TextFieldWithAdditionalText(
 				title = "Имя пользователя",

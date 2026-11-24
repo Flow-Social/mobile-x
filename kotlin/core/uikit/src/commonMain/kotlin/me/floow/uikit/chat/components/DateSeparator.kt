@@ -10,6 +10,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import me.floow.uikit.theme.LocalTypography
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 
 @Composable
 fun DateSeparator(
@@ -25,4 +27,20 @@ fun DateSeparator(
 			.border(1.dp, MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(20.dp))
 			.padding(horizontal = 10.dp, vertical = 8.dp)
 	)
+}
+
+@Preview
+@Composable
+private fun DateSeparatorPreview() {
+	FlowPreview(darkTheme = false) {
+		DateSeparator(text = "24 марта")
+	}
+}
+
+@Preview
+@Composable
+private fun DateSeparatorDarkPreview() {
+	FlowPreview(darkTheme = true) {
+		DateSeparator(text = "Сегодня")
+	}
 }

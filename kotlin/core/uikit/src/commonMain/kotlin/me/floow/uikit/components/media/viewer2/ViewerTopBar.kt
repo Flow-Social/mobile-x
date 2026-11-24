@@ -27,6 +27,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 
 @Composable
 fun ViewerTopBar(
@@ -97,5 +99,37 @@ fun ViewerTopBar(
                 )
             }
         }
+    }
+}
+
+@Preview
+@Composable
+private fun ViewerTopBarPreview() {
+    FlowPreview(darkTheme = false) {
+        ViewerTopBar(
+            title = "Лера",
+            subtitle = "24 марта в 16:30",
+            countText = "1 из 4",
+            onBackClick = {},
+            onMenuClick = {},
+            backgroundColor = Color.Black.copy(alpha = 0.5f),
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+
+@Preview
+@Composable
+private fun ViewerTopBarDarkPreview() {
+    FlowPreview(darkTheme = true) {
+        ViewerTopBar(
+            title = "Богдан",
+            subtitle = "Вчера в 20:15",
+            countText = "3 из 10",
+            onBackClick = {},
+            onMenuClick = {},
+            backgroundColor = Color.Black.copy(alpha = 0.8f),
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }

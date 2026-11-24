@@ -59,6 +59,9 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import me.floow.uikit.platform.PlatformBackHandler
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
+import androidx.compose.material3.Text
 
 interface FlowModalSheetScope {
     val dragHandleModifier: Modifier
@@ -571,6 +574,54 @@ fun FlowModalSheetOverlay(
                 .nestedScroll(sheetNestedScrollConnection)
         ) {
             sheetScope.content()
+        }
+    }
+}
+
+@Preview
+@Composable
+private fun FlowModalSheetOverlayPreview() {
+    FlowPreview(darkTheme = false) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            FlowModalSheetOverlay(
+                entryId = 1L,
+                onClose = {},
+                canDragToDismiss = true,
+                sheetHeightFraction = 0.5f,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("Содержимое шторки")
+                }
+            }
+        }
+    }
+}
+
+@Preview
+@Composable
+private fun FlowModalSheetOverlayDarkPreview() {
+    FlowPreview(darkTheme = true) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            FlowModalSheetOverlay(
+                entryId = 2L,
+                onClose = {},
+                canDragToDismiss = true,
+                sheetHeightFraction = 0.5f,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("Содержимое шторки в темной теме")
+                }
+            }
         }
     }
 }

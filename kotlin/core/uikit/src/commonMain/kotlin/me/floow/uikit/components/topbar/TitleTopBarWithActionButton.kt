@@ -61,7 +61,22 @@ fun TitleTopBarWithActionButton(
 @Preview
 @Composable
 private fun TitleTopBarWithActionButtonPreview() {
-    FlowPreview {
+    FlowPreview(darkTheme = false) {
+        TitleTopBarWithActionButton(
+            titleText = "Настройки",
+            actionButton = {
+                TextButton(onClick = {}) {
+                    Text("Готово")
+                }
+            }
+        )
+    }
+}
+
+@Preview
+@Composable
+private fun TitleTopBarWithActionButtonDarkPreview() {
+    FlowPreview(darkTheme = true) {
         TitleTopBarWithActionButton(
             titleText = "Настройки",
             actionButton = {

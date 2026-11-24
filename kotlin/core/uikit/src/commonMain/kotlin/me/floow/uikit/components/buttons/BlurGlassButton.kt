@@ -176,6 +176,25 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawAlignedBackgrou
 @Preview
 @Composable
 private fun BlurGlassButtonPreview() {
+    FlowPreview(darkTheme = false) {
+        Box(modifier = Modifier.padding(24.dp)) {
+            BlurGlassButton(
+                painter = ColorPainter(Color.LightGray),
+                onClick = {}
+            ) {
+                Text(
+                    text = "Подтвердить",
+                    color = Color.Black,
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp)
+                )
+            }
+        }
+    }
+}
+
+@Preview
+@Composable
+private fun BlurGlassButtonDarkPreview() {
     FlowPreview(darkTheme = true) {
         Box(modifier = Modifier.padding(24.dp)) {
             BlurGlassButton(

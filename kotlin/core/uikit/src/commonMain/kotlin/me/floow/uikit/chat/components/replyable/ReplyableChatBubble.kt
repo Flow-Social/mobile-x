@@ -21,8 +21,12 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import me.floow.uikit.chat.components.ChatBubble
 import me.floow.uikit.chat.model.ChatMessage
+import me.floow.uikit.chat.model.PrimaryInMessage
 import me.floow.uikit.chat.model.PrimaryOutMessage
 import me.floow.uikit.chat.model.ReplyOutMessage
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
+import androidx.compose.foundation.layout.padding
 
 @Composable
 internal fun ReplyableChatBubble(
@@ -131,5 +135,42 @@ private fun Modifier.widthByBubbleType(chatMessage: ChatMessage): Modifier {
 		is PrimaryOutMessage, is ReplyOutMessage -> this.then(Modifier.fillMaxWidth())
 		is me.floow.uikit.chat.model.VideoCircleOutMessage -> this.then(Modifier.fillMaxWidth())
 		else -> this
+	}
+}
+
+@Preview
+@Composable
+private fun ReplyableChatBubblePreview() {
+	FlowPreview(darkTheme = false) {
+		Box(modifier = Modifier.padding(16.dp)) {
+			ReplyableChatBubble(
+				chatMessage = PrimaryInMessage(
+					id = 1L,
+					messageText = "Свайпни вправо чтобы ответить на сообщение",
+					createdAtMillis = 1711200000000L,
+					authorName = "Богдан"
+				),
+				onReplyClick = {},
+				onReply = {}
+			)
+		}
+	}
+}
+
+@Preview
+@Composable
+private fun ReplyableChatBubbleDarkPreview() {
+	FlowPreview(darkTheme = true) {
+		Box(modifier = Modifier.padding(16.dp)) {
+			ReplyableChatBubble(
+				chatMessage = PrimaryOutMessage(
+					id = 2L,
+					messageText = "Свайп в тёмной теме",
+					createdAtMillis = 1711200060000L
+				),
+				onReplyClick = {},
+				onReply = {}
+			)
+		}
 	}
 }

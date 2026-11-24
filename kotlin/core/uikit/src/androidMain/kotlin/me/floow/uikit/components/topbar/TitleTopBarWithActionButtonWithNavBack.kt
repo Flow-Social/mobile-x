@@ -127,9 +127,28 @@ private fun TopBarAction(
 @Preview
 @Composable
 private fun TitleTopBarWithActionButtonWithNavBackPreview() {
-	FlowPreview {
+	FlowPreview(darkTheme = false) {
 		TitleTopBarWithActionButtonWithNavBack(
-			titleText = "Chats",
+			titleText = "Чаты",
+			onBackClick = {},
+			icon = {
+				Icon(
+					painterResource(R.drawable.chats_icon),
+					null
+				)
+			},
+			onActionButtonClick = {},
+			modifier = Modifier.fillMaxWidth()
+		)
+	}
+}
+
+@Preview
+@Composable
+private fun TitleTopBarWithActionButtonWithNavBackDarkPreview() {
+	FlowPreview(darkTheme = true) {
+		TitleTopBarWithActionButtonWithNavBack(
+			titleText = "Чаты",
 			onBackClick = {},
 			icon = {
 				Icon(
