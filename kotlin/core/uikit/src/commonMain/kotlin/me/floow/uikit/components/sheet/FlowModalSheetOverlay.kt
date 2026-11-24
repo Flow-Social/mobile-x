@@ -52,6 +52,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
@@ -97,7 +98,8 @@ fun FlowModalSheetOverlay(
     val density = LocalDensity.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    var sheetOffsetY by remember(entryId) { mutableFloatStateOf(Float.NaN) }
+    val isInspection = LocalInspectionMode.current
+    var sheetOffsetY by remember(entryId) { mutableFloatStateOf(if (isInspection) 0f else Float.NaN) }
     var sheetExpansionPx by remember(entryId) { mutableFloatStateOf(0f) }
     var sheetGestureImeDismissRequested by remember(entryId) { mutableStateOf(false) }
 
@@ -397,7 +399,11 @@ fun FlowModalSheetOverlay(
 
         PlatformBackHandler(onBack = ::closeWithAnimation)
 
-        LaunchedEffect(entryId) {
+        LaunchedEffect(entryId, isInspection) {
+            if (isInspection) {
+                onRevealChanged(1f)
+                return@LaunchedEffect
+            }
             if (sheetOffsetY.isNaN()) {
                 isClosing = false
                 sheetExpansionPx = 0f

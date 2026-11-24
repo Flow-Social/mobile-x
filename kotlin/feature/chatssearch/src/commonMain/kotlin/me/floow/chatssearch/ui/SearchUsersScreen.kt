@@ -18,6 +18,79 @@ import me.floow.chatssearch.ui.states.LoadingState
 import me.floow.chatssearch.ui.states.NoSearchInputState
 import me.floow.chatssearch.ui.states.SearchResultsState
 import me.floow.chatssearch.uilogic.SearchUsersScreenUiState
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
+
+@Composable
+public fun SearchUsersContent(
+	state: SearchUsersScreenUiState,
+	modifier: Modifier = Modifier,
+	onBackClick: () -> Unit = {},
+	onUserPick: (String) -> Unit = {},
+	onSearchFieldUpdate: (String) -> Unit = {},
+	onRetry: () -> Unit = {},
+	strings: SearchUsersStrings = SearchUsersPreviewFixtures.strings,
+) {
+	SearchUsersScreen(
+		onBackClick = onBackClick,
+		onUserPick = onUserPick,
+		onSearchFieldUpdate = onSearchFieldUpdate,
+		onRetry = onRetry,
+		state = state,
+		strings = strings,
+		modifier = modifier,
+	)
+}
+
+@Preview
+@Composable
+private fun SearchUsersContentResultsPreview() {
+	FlowPreview(darkTheme = false) {
+		SearchUsersContent(
+			state = SearchUsersPreviewFixtures.mockHasResults,
+		)
+	}
+}
+
+@Preview
+@Composable
+private fun SearchUsersContentResultsDarkPreview() {
+	FlowPreview(darkTheme = true) {
+		SearchUsersContent(
+			state = SearchUsersPreviewFixtures.mockHasResults,
+		)
+	}
+}
+
+@Preview
+@Composable
+private fun SearchUsersContentRecentPreview() {
+	FlowPreview(darkTheme = false) {
+		SearchUsersContent(
+			state = SearchUsersPreviewFixtures.mockNoSearchInput,
+		)
+	}
+}
+
+@Preview
+@Composable
+private fun SearchUsersContentLoadingPreview() {
+	FlowPreview(darkTheme = false) {
+		SearchUsersContent(
+			state = SearchUsersPreviewFixtures.mockLoading,
+		)
+	}
+}
+
+@Preview
+@Composable
+private fun SearchUsersContentEmptyPreview() {
+	FlowPreview(darkTheme = true) {
+		SearchUsersContent(
+			state = SearchUsersPreviewFixtures.mockEmptyResults,
+		)
+	}
+}
 
 @Composable
 internal fun SearchUsersScreen(

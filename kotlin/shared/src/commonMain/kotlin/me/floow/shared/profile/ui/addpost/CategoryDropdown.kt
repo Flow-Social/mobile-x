@@ -57,7 +57,10 @@ import androidx.compose.ui.window.PopupProperties
 import flow.shared.generated.resources.Res
 import flow.shared.generated.resources.done_icon
 import flow.shared.generated.resources.dropdown_icon
+import me.floow.shared.preview.PreviewFixtures
 import me.floow.uikit.components.loading.FlowLoadingIndicator
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 import org.jetbrains.compose.resources.painterResource
 
 @Composable
@@ -502,4 +505,92 @@ private fun CategoryChipContainer(
             .focusProperties { canFocus = false },
         content = content,
     )
+}
+
+@Preview
+@Composable
+private fun CategoryDropdownPreview() {
+    FlowPreview(darkTheme = false) {
+        CategoryDropdownPreviewContent()
+    }
+}
+
+@Preview
+@Composable
+private fun CategoryDropdownDarkPreview() {
+    FlowPreview(darkTheme = true) {
+        CategoryDropdownPreviewContent()
+    }
+}
+
+@Composable
+private fun CategoryDropdownPreviewContent() {
+    val colors = CategoryDropdownDefaults.colors()
+    Column(
+        modifier = Modifier.padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        CategoryDropdown(
+            categories = PreviewFixtures.mockCreatePostCategories,
+            selectedCategoryCode = "photo",
+            selectedCategoryTitle = "Фотография",
+            placeholder = "Категория",
+            loadingText = "Загрузка...",
+            retryText = "Повторить",
+            isLoading = false,
+            isError = false,
+            expanded = false,
+            enabled = true,
+            onExpandedChange = {},
+            onSelect = {},
+            onRetry = {},
+        )
+        CategoryDropdown(
+            categories = emptyList(),
+            selectedCategoryCode = null,
+            selectedCategoryTitle = "",
+            placeholder = "Категория",
+            loadingText = "Загрузка...",
+            retryText = "Повторить",
+            isLoading = true,
+            isError = false,
+            expanded = false,
+            enabled = true,
+            onExpandedChange = {},
+            onSelect = {},
+            onRetry = {},
+        )
+        CategoryDropdown(
+            categories = emptyList(),
+            selectedCategoryCode = null,
+            selectedCategoryTitle = "",
+            placeholder = "Категория",
+            loadingText = "Загрузка...",
+            retryText = "Повторить",
+            isLoading = false,
+            isError = true,
+            expanded = false,
+            enabled = true,
+            onExpandedChange = {},
+            onSelect = {},
+            onRetry = {},
+        )
+        Surface(
+            color = colors.menuContainer,
+            shape = RoundedCornerShape(16.dp),
+            shadowElevation = 8.dp,
+            modifier = Modifier.widthIn(min = 184.dp, max = 248.dp),
+        ) {
+            Column(modifier = Modifier.padding(vertical = 6.dp)) {
+                PreviewFixtures.mockCreatePostCategories.forEach { category ->
+                    CategoryPopupMenuRow(
+                        category = category,
+                        selected = category.code == "photo",
+                        onClick = {},
+                        colors = colors,
+                    )
+                }
+            }
+        }
+    }
 }

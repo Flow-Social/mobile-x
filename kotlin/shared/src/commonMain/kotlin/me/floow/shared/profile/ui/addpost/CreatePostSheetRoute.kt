@@ -93,6 +93,112 @@ import me.floow.uikit.components.loading.FlowLoadingIndicator
 import me.floow.uikit.components.topbar.ModalSheetTopBar
 import org.koin.compose.getKoin
 import org.koin.core.parameter.parametersOf
+import me.floow.shared.preview.PreviewFixtures
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
+
+@Composable
+fun CreatePostContent(
+    uiState: CreatePostUiState = PreviewFixtures.mockCreatePostUiState,
+    modifier: Modifier = Modifier,
+    galleryState: CreatePostGalleryState = if (androidx.compose.ui.platform.LocalInspectionMode.current) {
+        PreviewFixtures.mockGalleryState
+    } else {
+        rememberCreatePostGalleryState()
+    },
+    onCloseClick: () -> Unit = {},
+    onGalleryImageClick: (CreatePostGalleryImage) -> Unit = {},
+    onRemoveImageClick: (String) -> Unit = {},
+    onDescriptionChange: (String) -> Unit = {},
+    onCategoryChange: (String) -> Unit = {},
+    onRetryCategoriesClick: () -> Unit = {},
+    onPublishClick: () -> Unit = {},
+    onRandomClick: () -> Unit = {},
+) {
+    CreatePostSheetScreen(
+        uiState = uiState,
+        galleryState = galleryState,
+        onCloseClick = onCloseClick,
+        onGalleryImageClick = onGalleryImageClick,
+        onRemoveImageClick = onRemoveImageClick,
+        onDescriptionChange = onDescriptionChange,
+        onCategoryChange = onCategoryChange,
+        onRetryCategoriesClick = onRetryCategoriesClick,
+        onPublishClick = onPublishClick,
+        onPreviewImageClick = null,
+        onRandomClick = onRandomClick,
+        modifier = modifier,
+        title = "Создать Пост",
+        showCategorySelector = true,
+    )
+}
+
+@Composable
+fun EditPostContent(
+    uiState: CreatePostUiState = PreviewFixtures.mockEditPostUiState,
+    modifier: Modifier = Modifier,
+    galleryState: CreatePostGalleryState = if (androidx.compose.ui.platform.LocalInspectionMode.current) {
+        PreviewFixtures.mockGalleryState
+    } else {
+        rememberCreatePostGalleryState()
+    },
+    onCloseClick: () -> Unit = {},
+    onRemoveImageClick: (String) -> Unit = {},
+    onDescriptionChange: (String) -> Unit = {},
+    onCategoryChange: (String) -> Unit = {},
+    onRetryCategoriesClick: () -> Unit = {},
+    onPublishClick: () -> Unit = {},
+    onRandomClick: () -> Unit = {},
+) {
+    CreatePostSheetScreen(
+        uiState = uiState,
+        galleryState = galleryState,
+        onCloseClick = onCloseClick,
+        onGalleryImageClick = {},
+        onRemoveImageClick = onRemoveImageClick,
+        onDescriptionChange = onDescriptionChange,
+        onCategoryChange = onCategoryChange,
+        onRetryCategoriesClick = onRetryCategoriesClick,
+        onPublishClick = onPublishClick,
+        onPreviewImageClick = null,
+        onRandomClick = onRandomClick,
+        modifier = modifier,
+        title = "Редактировать пост",
+        showCategorySelector = false,
+    )
+}
+
+@Preview
+@Composable
+private fun CreatePostContentPreview() {
+    FlowPreview(darkTheme = false) {
+        CreatePostContent()
+    }
+}
+
+@Preview
+@Composable
+private fun CreatePostContentDarkPreview() {
+    FlowPreview(darkTheme = true) {
+        CreatePostContent()
+    }
+}
+
+@Preview
+@Composable
+private fun EditPostContentPreview() {
+    FlowPreview(darkTheme = false) {
+        EditPostContent()
+    }
+}
+
+@Preview
+@Composable
+private fun EditPostContentDarkPreview() {
+    FlowPreview(darkTheme = true) {
+        EditPostContent()
+    }
+}
 
 @Composable
 fun CreatePostSheetRoute(

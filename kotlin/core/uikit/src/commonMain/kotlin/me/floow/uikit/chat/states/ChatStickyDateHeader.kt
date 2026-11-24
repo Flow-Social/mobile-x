@@ -13,6 +13,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import me.floow.uikit.chat.components.DateSeparator
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 
 /**
  * Renders the sticky/floating date separator at the top of the chat timeline,
@@ -43,5 +45,27 @@ internal fun ChatStickyDateHeader(
 		}
 
 		Spacer(Modifier.height(8.dp))
+	}
+}
+
+@Preview
+@Composable
+private fun ChatStickyDateHeaderPreview() {
+	FlowPreview(darkTheme = false) {
+		ChatStickyDateHeader(
+			visible = true,
+			dateText = "Сегодня",
+		)
+	}
+}
+
+@Preview
+@Composable
+private fun ChatStickyDateHeaderDarkPreview() {
+	FlowPreview(darkTheme = true) {
+		ChatStickyDateHeader(
+			visible = true,
+			dateText = "24 ноября",
+		)
 	}
 }

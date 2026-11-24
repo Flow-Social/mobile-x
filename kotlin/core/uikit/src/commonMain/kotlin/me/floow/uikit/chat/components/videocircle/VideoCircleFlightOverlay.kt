@@ -29,11 +29,15 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 
 private val FlightBackdropDim = Color(0x5B0F1015)
 private val FlightBackdropGradient = listOf(Color(0x48FFFFFF), Color(0x4E121213), Color(0x7A121213))
@@ -57,9 +61,10 @@ fun VideoCircleFlightOverlay(
     onFinished: () -> Unit,
     modifier: Modifier = Modifier,
 ) = key(flight) {
+    val isInspection = LocalInspectionMode.current
     val currentTarget by rememberUpdatedState(targetBounds)
     val currentOnFinished by rememberUpdatedState(onFinished)
-    val movement = remember { Animatable(0f) }
+    val movement = remember { Animatable(if (isInspection) 0.25f else 0f) }
     val landingFade = remember { Animatable(0f) }
     var origin by remember { mutableStateOf(Offset.Zero) }
     var lastTarget by remember { mutableStateOf<Rect?>(null) }
@@ -72,7 +77,8 @@ fun VideoCircleFlightOverlay(
             currentTarget()?.takeIf { it.width > 0f && it.height >= it.width * 0.95f }
         }.filterNotNull().collect { lastTarget = it }
     }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(isInspection) {
+        if (isInspection) return@LaunchedEffect
         try {
             val target = withTimeoutOrNull(100L) { snapshotFlow { lastTarget }.filterNotNull().first() }
             if (target != null) movement.animateTo(1f, VideoCircleMotion.FlightSpec)
@@ -122,6 +128,44 @@ fun VideoCircleFlightOverlay(
                 )
                 else -> VideoCircleShell(size = FlightImageSize)
             }
+        }
+    }
+}
+
+@Preview
+@Composable
+private fun VideoCircleFlightOverlayPreview() {
+    FlowPreview(darkTheme = true) {
+        val density = LocalDensity.current
+        val sourceBounds = remember(density) {
+            with(density) {
+                Rect(70.dp.toPx(), 160.dp.toPx(), 290.dp.toPx(), 380.dp.toPx())
+            }
+        }
+        val targetBounds = remember(density) {
+            with(density) {
+                Rect(120.dp.toPx(), 100.dp.toPx(), 280.dp.toPx(), 260.dp.toPx())
+            }
+        }
+        val flight = remember(sourceBounds) {
+            VideoCircleFlight(
+                messageUiKey = "flight_preview",
+                sourceBounds = sourceBounds,
+                thumbnailPath = "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=600",
+                preview = null,
+            )
+        }
+        Box(
+            Modifier
+                .size(width = 360.dp, height = 560.dp)
+                .background(Color(0xFF121217))
+        ) {
+            VideoCircleFlightOverlay(
+                flight = flight,
+                targetBounds = { targetBounds },
+                onFinished = {},
+                modifier = Modifier.fillMaxSize(),
+            )
         }
     }
 }

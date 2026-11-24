@@ -7,5 +7,4 @@ package me.floow.uikit.util
  * а на iOS — в `org.jetbrains.compose.ui.tooling.preview.Preview` без поломки сборки.
  */
 @OptIn(ExperimentalMultiplatform::class)
-@OptionalExpectation
 expect annotation class Preview()

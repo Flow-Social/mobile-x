@@ -21,6 +21,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.foundation.layout.padding
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 
 @Composable
 fun VideoRecordLockRail(
@@ -80,6 +83,36 @@ fun VideoRecordLockRail(
                 tint = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(FlowIconSize.Default),
             )
+        }
+    }
+}
+
+@Preview
+@Composable
+private fun VideoRecordLockRailPreview() {
+    FlowPreview(darkTheme = false) {
+        Box(
+            modifier = Modifier
+                .background(Color.Black.copy(alpha = 0.72f))
+                .padding(16.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            VideoRecordLockRail(visible = true)
+        }
+    }
+}
+
+@Preview
+@Composable
+private fun VideoRecordLockRailDarkPreview() {
+    FlowPreview(darkTheme = true) {
+        Box(
+            modifier = Modifier
+                .background(Color.Black)
+                .padding(16.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            VideoRecordLockRail(visible = true)
         }
     }
 }

@@ -18,6 +18,7 @@ import me.floow.uikit.chat.input.ChatInputController
 internal fun rememberSharedChatInputLifecycleBridge(
 	controller: ChatInputController,
 ) {
+    if (androidx.compose.ui.platform.LocalInspectionMode.current) return
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(controller, lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
@@ -37,6 +38,7 @@ internal fun rememberSharedChatInputPersistenceBridge(
 	controller: ChatInputController,
 	persistenceKey: Any?,
 ) {
+	if (androidx.compose.ui.platform.LocalInspectionMode.current) return
 	var persistedKeyboardHeightPx by rememberSaveable(persistenceKey) { mutableStateOf(0) }
 	val stableKeyboardHeightPx by remember(controller) {
 		derivedStateOf { controller.stableKeyboardHeightPx }

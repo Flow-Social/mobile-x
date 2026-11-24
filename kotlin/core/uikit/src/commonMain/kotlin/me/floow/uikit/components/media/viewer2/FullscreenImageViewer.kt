@@ -33,6 +33,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.platform.LocalDensity
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -745,5 +747,37 @@ private fun resolvePainterAspectRatio(painter: Painter, fallback: Float): Float 
         (width / height).coerceAtLeast(0.01f)
     } else {
         fallback.coerceAtLeast(0.01f)
+    }
+}
+
+@Composable
+fun FullscreenImageViewerContent(
+    model: FullscreenImageViewerModel = FullscreenImageViewerModel(
+        images = listOf("https://images.unsplash.com/photo-1517841905240-472988babdf9?w=800"),
+        title = "Фотография",
+        subtitleProvider = { "14:20" },
+        aspectRatioForPage = { 0.75f },
+    ),
+    state: FullscreenImageViewerState = rememberFullscreenImageViewerState(
+        phase = ViewerPhase.Opened,
+        page = 0,
+        chromeVisible = true,
+    ),
+    onAction: (FullscreenImageViewerAction) -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
+    FullscreenImageViewer(
+        model = model,
+        state = state,
+        onAction = onAction,
+        modifier = modifier,
+    )
+}
+
+@Preview
+@Composable
+private fun FullscreenImageViewerPreview() {
+    FlowPreview(darkTheme = true) {
+        FullscreenImageViewerContent()
     }
 }

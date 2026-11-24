@@ -38,6 +38,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -449,6 +451,41 @@ private fun AnimatedProfileIcon(
                     rotationZ = iconRotation,
                     translationY = iconLift
                 )
+        )
+    }
+}
+
+@Preview
+@Composable
+private fun FlowBottomBarFeedPreview() {
+    FlowPreview(darkTheme = false) {
+        FlowBottomBar(
+            selectedTab = MainTab.Feed,
+            onTabSelected = {},
+        )
+    }
+}
+
+@Preview
+@Composable
+private fun FlowBottomBarChatsDarkPreview() {
+    FlowPreview(darkTheme = true) {
+        FlowBottomBar(
+            selectedTab = MainTab.Chats,
+            onTabSelected = {},
+            chatsUnreadCount = 4,
+        )
+    }
+}
+
+@Preview
+@Composable
+private fun FlowBottomBarFeedUndoDarkPreview() {
+    FlowPreview(darkTheme = true) {
+        FlowBottomBar(
+            selectedTab = MainTab.Feed,
+            onTabSelected = {},
+            feedUndoEnabled = true,
         )
     }
 }

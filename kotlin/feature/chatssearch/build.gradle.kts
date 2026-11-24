@@ -7,6 +7,10 @@ plugins {
 }
 
 kotlin {
+	compilerOptions {
+		freeCompilerArgs.add("-Xexpect-actual-classes")
+	}
+
 	androidTarget()
 	iosArm64()
 	iosSimulatorArm64()
@@ -17,6 +21,7 @@ kotlin {
 			implementation(compose.foundation)
 			implementation(compose.ui)
 			implementation(compose.material3)
+			implementation(compose.components.uiToolingPreview)
 			implementation(project(":core:uikit"))
 			implementation(project(":core:domain"))
 			implementation(libs.kotlinx.coroutines)

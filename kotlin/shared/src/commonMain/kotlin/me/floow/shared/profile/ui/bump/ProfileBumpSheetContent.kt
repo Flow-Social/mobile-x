@@ -49,6 +49,37 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import me.floow.shared.profile.ui.qr.ProfileQrCode
 import me.floow.uikit.theme.LocalTypography
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
+
+@Composable
+fun ProfileBumpContent(
+    profileQrData: String? = "https://floow.me/profile/bogdan",
+    onShareLinkClick: () -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
+    ProfileBumpSheetContent(
+        profileQrData = profileQrData,
+        onShareLinkClick = onShareLinkClick,
+        modifier = modifier,
+    )
+}
+
+@Preview
+@Composable
+private fun ProfileBumpContentPreview() {
+    FlowPreview(darkTheme = false) {
+        ProfileBumpContent()
+    }
+}
+
+@Preview
+@Composable
+private fun ProfileBumpContentDarkPreview() {
+    FlowPreview(darkTheme = true) {
+        ProfileBumpContent()
+    }
+}
 
 @Composable
 fun ProfileBumpSheetContent(

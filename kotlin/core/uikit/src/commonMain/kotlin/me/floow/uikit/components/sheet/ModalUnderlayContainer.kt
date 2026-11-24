@@ -11,6 +11,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.ui.Alignment
 import me.floow.uikit.util.FlowPreview
@@ -80,10 +81,15 @@ private fun ModalUnderlayContainerPreview() {
             progressProvider = { 0.5f },
         ) {
             Box(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.surface),
                 contentAlignment = Alignment.Center
             ) {
-                Text("Контент под шторкой (масштаб уменьшен)")
+                Text(
+                    text = "Контент под шторкой (масштаб уменьшен)",
+                    color = MaterialTheme.colorScheme.onSurface
+                )
             }
         }
     }
@@ -98,10 +104,15 @@ private fun ModalUnderlayContainerDarkPreview() {
             progressProvider = { 0.5f },
         ) {
             Box(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.surface),
                 contentAlignment = Alignment.Center
             ) {
-                Text("Контент под шторкой (темная тема)")
+                Text(
+                    text = "Контент под шторкой (темная тема)",
+                    color = MaterialTheme.colorScheme.onSurface
+                )
             }
         }
     }

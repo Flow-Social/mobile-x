@@ -40,6 +40,45 @@ import org.jetbrains.compose.resources.stringResource
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import flow.shared.generated.resources.title_flow_logo
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
+
+@Composable
+fun LoginContent(
+    isLoading: Boolean = false,
+    onLoginClick: () -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
+    LoginScreen(
+        isLoading = isLoading,
+        onLoginClick = onLoginClick,
+        modifier = modifier,
+    )
+}
+
+@Preview
+@Composable
+private fun LoginScreenPreview() {
+    FlowPreview(darkTheme = false) {
+        LoginContent(isLoading = false)
+    }
+}
+
+@Preview
+@Composable
+private fun LoginScreenDarkPreview() {
+    FlowPreview(darkTheme = true) {
+        LoginContent(isLoading = false)
+    }
+}
+
+@Preview
+@Composable
+private fun LoginScreenLoadingPreview() {
+    FlowPreview(darkTheme = true) {
+        LoginContent(isLoading = true)
+    }
+}
 
 @Composable
 fun LoginScreen(

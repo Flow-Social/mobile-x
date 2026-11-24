@@ -47,6 +47,8 @@ import flow.shared.generated.resources.chat_playback_video
 import flow.shared.generated.resources.chat_playback_voice
 import flow.shared.generated.resources.chat_playback_you
 import me.floow.shared.chats.model.ChatMessageItemModel
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 import org.jetbrains.compose.resources.stringResource
 
 internal data class ChatPlaybackBarItem(
@@ -190,5 +192,39 @@ private fun ChatPlaybackBar(
                 drawRect(colors.primary, size = Size(playedWidth, size.height))
             }
         }
+    }
+}
+
+@Preview
+@Composable
+private fun ChatPlaybackBarPreview() {
+    FlowPreview(darkTheme = false) {
+        ChatPlaybackBar(
+            label = "Богдан · 14:32",
+            isPlaying = true,
+            speed = 1.5f,
+            progress = { 0.42f },
+            onPlayPause = {},
+            onOpenMessage = {},
+            onChangeSpeed = {},
+            onClose = {},
+        )
+    }
+}
+
+@Preview
+@Composable
+private fun ChatPlaybackBarDarkPreview() {
+    FlowPreview(darkTheme = true) {
+        ChatPlaybackBar(
+            label = "Голосовое сообщение · 12:15",
+            isPlaying = false,
+            speed = 1f,
+            progress = { 0.65f },
+            onPlayPause = {},
+            onOpenMessage = {},
+            onChangeSpeed = {},
+            onClose = {},
+        )
     }
 }

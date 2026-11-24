@@ -17,6 +17,7 @@ actual fun BumpDetectorEffect(
     enabled: Boolean,
     onImpactDetected: (peak: Float) -> Unit,
 ) {
+    if (androidx.compose.ui.platform.LocalInspectionMode.current) return
     val context = LocalContext.current
     val sensorManager = remember(context) {
         context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager

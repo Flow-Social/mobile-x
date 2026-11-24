@@ -31,6 +31,10 @@ import me.floow.shared.profile.uilogic.ProfileStateHolder
 import me.floow.shared.profile.uilogic.edit.EditProfileOverlayData
 import org.koin.compose.koinInject
 import org.koin.core.parameter.parametersOf
+import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 
 enum class MainTab {
     Feed,
@@ -217,5 +221,63 @@ fun MainTabsScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+fun MainTabsContent(
+    selectedTab: MainTab = MainTab.Feed,
+    onTabSelected: (MainTab) -> Unit = {},
+    feedUndoEnabled: Boolean = false,
+    chatsUnreadCount: Int = 0,
+    onFeedUndoClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit = {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text("Tab Content: $selectedTab")
+        }
+    }
+) {
+    MainScreenScaffold(
+        selectedTab = selectedTab,
+        onTabSelected = onTabSelected,
+        shellMode = if (selectedTab == MainTab.Profile) MainScreenScaffoldMode.Immersive else MainScreenScaffoldMode.Default,
+        feedUndoEnabled = feedUndoEnabled,
+        chatsUnreadCount = chatsUnreadCount,
+        onFeedUndoClick = onFeedUndoClick,
+        modifier = modifier
+    ) {
+        content()
+    }
+}
+
+@Preview
+@Composable
+private fun MainTabsContentPreview() {
+    FlowPreview(darkTheme = false) {
+        MainTabsContent(
+            selectedTab = MainTab.Feed,
+        )
+    }
+}
+
+@Preview
+@Composable
+private fun MainTabsContentDarkPreview() {
+    FlowPreview(darkTheme = true) {
+        MainTabsContent(
+            selectedTab = MainTab.Feed,
+        )
+    }
+}
+
+@Preview
+@Composable
+private fun MainTabsContentChatsDarkPreview() {
+    FlowPreview(darkTheme = true) {
+        MainTabsContent(
+            selectedTab = MainTab.Chats,
+            chatsUnreadCount = 3,
+        )
     }
 }

@@ -58,6 +58,49 @@ import flow.shared.generated.resources.flow_icon_dark
 import flow.shared.generated.resources.flow_icon_default
 import flow.shared.generated.resources.flow_icon_halloween
 import org.jetbrains.compose.resources.painterResource
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
+
+@Composable
+public fun SettingsContent(
+    currentTheme: AppThemeMode = AppThemeMode.DARK,
+    onThemeChange: (AppThemeMode) -> Unit = {},
+    currentIcon: AppIconMode = AppIconMode.DEFAULT,
+    onIconChange: (AppIconMode) -> Unit = {},
+    onLogout: () -> Unit = {},
+    onBackClick: () -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
+    SettingsScreen(
+        currentTheme = currentTheme,
+        onThemeChange = onThemeChange,
+        currentIcon = currentIcon,
+        onIconChange = onIconChange,
+        onLogout = onLogout,
+        onBackClick = onBackClick,
+        modifier = modifier,
+    )
+}
+
+@Preview
+@Composable
+private fun SettingsScreenPreview() {
+    FlowPreview(darkTheme = false) {
+        SettingsContent(
+            currentTheme = AppThemeMode.LIGHT,
+        )
+    }
+}
+
+@Preview
+@Composable
+private fun SettingsScreenDarkPreview() {
+    FlowPreview(darkTheme = true) {
+        SettingsContent(
+            currentTheme = AppThemeMode.DARK,
+        )
+    }
+}
 
 @Composable
 fun SettingsScreen(

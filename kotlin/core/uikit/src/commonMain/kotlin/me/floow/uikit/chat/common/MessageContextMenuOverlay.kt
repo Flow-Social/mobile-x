@@ -55,6 +55,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
@@ -69,6 +70,8 @@ import flow.core.uikit.generated.resources.chat_menu_edit_outline
 import flow.core.uikit.generated.resources.chat_menu_reply_outline
 import kotlinx.coroutines.launch
 import me.floow.uikit.chat.model.ChatContextMenuAction
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 import org.jetbrains.compose.resources.painterResource
 import kotlin.math.roundToInt
 
@@ -88,14 +91,17 @@ fun MessageContextMenuOverlay(
 	if (actions.isEmpty()) return
 	val labels = actions.associateWith { chatMenuLabel(it) }
 
+	val isInspection = LocalInspectionMode.current
 	val haptic = LocalHapticFeedback.current
 	val scope = rememberCoroutineScope()
-	val fallbackProgress = remember { Animatable(0f) }
+	val fallbackProgress = remember { Animatable(if (isInspection) 1f else 0f) }
 	val progress = elevatedData?.progress ?: fallbackProgress
 	var isClosing by remember(elevatedData?.messageId) { mutableStateOf(false) }
-	LaunchedEffect(progress) {
-		haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
-		progress.animateTo(1f, spring(dampingRatio = 0.86f, stiffness = 480f))
+	LaunchedEffect(progress, isInspection) {
+		if (!isInspection) {
+			haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+			progress.animateTo(1f, spring(dampingRatio = 0.86f, stiffness = 480f))
+		}
 	}
 
 	fun close(action: ChatContextMenuAction? = null) {
@@ -297,3 +303,49 @@ private fun actionIcon(action: ChatContextMenuAction) = when (action) {
 
 @Composable
 internal expect fun chatMenuLabel(action: ChatContextMenuAction): String
+
+@Preview
+@Composable
+private fun MessageContextMenuOverlayPreview() {
+	FlowPreview(darkTheme = false) {
+		Box(Modifier.size(width = 360.dp, height = 520.dp)) {
+			MessageContextMenuOverlay(
+				actions = listOf(
+					ChatContextMenuAction.Reply,
+					ChatContextMenuAction.Pin,
+					ChatContextMenuAction.CopyText,
+					ChatContextMenuAction.Edit,
+					ChatContextMenuAction.Select,
+					ChatContextMenuAction.Delete,
+				),
+				isOutgoing = true,
+				onActionClick = {},
+				onDismissRequest = {},
+				modifier = Modifier.fillMaxSize(),
+			)
+		}
+	}
+}
+
+@Preview
+@Composable
+private fun MessageContextMenuOverlayDarkPreview() {
+	FlowPreview(darkTheme = true) {
+		Box(Modifier.size(width = 360.dp, height = 520.dp)) {
+			MessageContextMenuOverlay(
+				actions = listOf(
+					ChatContextMenuAction.Reply,
+					ChatContextMenuAction.Pin,
+					ChatContextMenuAction.CopyText,
+					ChatContextMenuAction.Edit,
+					ChatContextMenuAction.Select,
+					ChatContextMenuAction.Delete,
+				),
+				isOutgoing = false,
+				onActionClick = {},
+				onDismissRequest = {},
+				modifier = Modifier.fillMaxSize(),
+			)
+		}
+	}
+}

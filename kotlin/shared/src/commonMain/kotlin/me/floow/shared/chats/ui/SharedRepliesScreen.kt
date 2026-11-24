@@ -26,6 +26,9 @@ import me.floow.uikit.chat.model.ChatViewportSnapshot
 import me.floow.uikit.chat.states.HasDataState
 import me.floow.uikit.components.loading.FlowLoadingIndicator
 import org.jetbrains.compose.resources.painterResource
+import me.floow.shared.preview.PreviewFixtures
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 
 @Composable
 fun SharedRepliesScreen(
@@ -149,4 +152,81 @@ fun SharedRepliesScreen(
 		},
 		modifier = modifier.fillMaxSize(),
 	)
+}
+
+@Composable
+fun SharedRepliesContent(
+	state: RepliesScreenState,
+	onBackClick: () -> Unit = {},
+	onThreadClick: (RepliesThreadItemModel) -> Unit = {},
+	onActorClick: (RepliesThreadItemModel) -> Unit = {},
+	onSeeAllClick: () -> Unit = {},
+	onUserStartedScroll: () -> Unit = {},
+	onViewportSnapshotChanged: (ChatViewportSnapshot) -> Unit = {},
+	onAnchorRestoreSettled: (Long, Int) -> Unit = { _, _ -> },
+	onRetry: () -> Unit = {},
+	modifier: Modifier = Modifier,
+) {
+	SharedRepliesScreen(
+		state = state,
+		onBackClick = onBackClick,
+		onThreadClick = onThreadClick,
+		onActorClick = onActorClick,
+		onSeeAllClick = onSeeAllClick,
+		onUserStartedScroll = onUserStartedScroll,
+		onViewportSnapshotChanged = onViewportSnapshotChanged,
+		onAnchorRestoreSettled = onAnchorRestoreSettled,
+		onRetry = onRetry,
+		modifier = modifier,
+	)
+}
+
+@Preview
+@Composable
+private fun SharedRepliesContentPreview() {
+	FlowPreview(darkTheme = false) {
+		SharedRepliesContent(
+			state = PreviewFixtures.mockRepliesStateHasData,
+		)
+	}
+}
+
+@Preview
+@Composable
+private fun SharedRepliesContentDarkPreview() {
+	FlowPreview(darkTheme = true) {
+		SharedRepliesContent(
+			state = PreviewFixtures.mockRepliesStateHasData,
+		)
+	}
+}
+
+@Preview
+@Composable
+private fun SharedRepliesContentEmptyPreview() {
+	FlowPreview(darkTheme = false) {
+		SharedRepliesContent(
+			state = PreviewFixtures.mockRepliesStateEmpty,
+		)
+	}
+}
+
+@Preview
+@Composable
+private fun SharedRepliesContentLoadingPreview() {
+	FlowPreview(darkTheme = false) {
+		SharedRepliesContent(
+			state = PreviewFixtures.mockRepliesStateLoading,
+		)
+	}
+}
+
+@Preview
+@Composable
+private fun SharedRepliesContentErrorDarkPreview() {
+	FlowPreview(darkTheme = true) {
+		SharedRepliesContent(
+			state = PreviewFixtures.mockRepliesStateError,
+		)
+	}
 }

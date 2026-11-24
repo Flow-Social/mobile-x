@@ -38,7 +38,15 @@ import flow.shared.generated.resources.Res
 import flow.shared.generated.resources.ic_delete
 import me.floow.uikit.chat.model.ChatMessage
 import me.floow.uikit.theme.LocalTypography
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 import me.floow.uikit.util.overlayHorizontalSwipeZone
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.AlertDialogDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalInspectionMode
 import org.jetbrains.compose.resources.painterResource
 
 @Composable
@@ -50,6 +58,51 @@ internal fun SharedDeleteConfirmationDialog(
 	onConfirm: () -> Unit,
 	onDismiss: () -> Unit,
 ) {
+	if (LocalInspectionMode.current) {
+		Box(
+			modifier = Modifier
+				.width(360.dp)
+				.background(Color.Black.copy(alpha = 0.4f))
+				.padding(24.dp),
+			contentAlignment = Alignment.Center,
+		) {
+			Surface(
+				shape = AlertDialogDefaults.shape,
+				color = AlertDialogDefaults.containerColor,
+				tonalElevation = AlertDialogDefaults.TonalElevation,
+				modifier = Modifier.widthIn(min = 280.dp, max = 560.dp),
+			) {
+				Column(modifier = Modifier.padding(24.dp)) {
+					Text(
+						text = title,
+						style = MaterialTheme.typography.headlineSmall,
+						color = AlertDialogDefaults.titleContentColor,
+					)
+					Spacer(modifier = Modifier.height(16.dp))
+					Text(
+						text = text,
+						style = MaterialTheme.typography.bodyMedium,
+						color = AlertDialogDefaults.textContentColor,
+					)
+					Spacer(modifier = Modifier.height(24.dp))
+					Row(
+						modifier = Modifier.fillMaxWidth(),
+						horizontalArrangement = Arrangement.End,
+					) {
+						TextButton(onClick = onDismiss) {
+							Text(cancelText)
+						}
+						Spacer(modifier = Modifier.width(8.dp))
+						TextButton(onClick = onConfirm) {
+							Text(confirmText)
+						}
+					}
+				}
+			}
+		}
+		return
+	}
+
 	AlertDialog(
 		onDismissRequest = onDismiss,
 		title = { Text(title) },
@@ -188,5 +241,35 @@ private fun SharedPinnedMessageItem(
 				tint = MaterialTheme.colorScheme.onSurfaceVariant,
 			)
 		}
+	}
+}
+
+@Preview
+@Composable
+private fun SharedDeleteConfirmationDialogPreview() {
+	FlowPreview(darkTheme = false) {
+		SharedDeleteConfirmationDialog(
+			title = "Удалить сообщение?",
+			text = "Вы действительно хотите удалить выбранное сообщение для всех участников?",
+			confirmText = "Удалить",
+			cancelText = "Отмена",
+			onConfirm = {},
+			onDismiss = {},
+		)
+	}
+}
+
+@Preview
+@Composable
+private fun SharedDeleteConfirmationDialogDarkPreview() {
+	FlowPreview(darkTheme = true) {
+		SharedDeleteConfirmationDialog(
+			title = "Удалить чат?",
+			text = "Вся история переписки с Богданом будет удалена без возможности восстановления.",
+			confirmText = "Удалить",
+			cancelText = "Отмена",
+			onConfirm = {},
+			onDismiss = {},
+		)
 	}
 }

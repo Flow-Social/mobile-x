@@ -1,5 +1,8 @@
 package me.floow.shared.post.ui
 
+import me.floow.shared.preview.PreviewFixtures
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 import me.floow.uikit.theme.FlowIconSize
 
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -1338,4 +1341,83 @@ private fun categoryColor(category: String): Color {
     val b = 60 + ((seed shr 16) and 0x7F)
     val argb = 0xFF000000L or (r.toLong() shl 16) or (g.toLong() shl 8) or b.toLong()
     return Color(argb)
+}
+
+@Composable
+fun PostContent(
+    model: PostScreenModel,
+    modifier: Modifier = Modifier,
+    presentation: PostScreenPresentation = PostScreenPresentation.FullscreenLegacy,
+    onBackClick: () -> Unit = {},
+    onProfileClick: (String) -> Unit = {},
+    onCommentsClick: (PostMediaSourceSnapshot?) -> Unit = {},
+    onShareClick: () -> Unit = {},
+    onEditPost: (PostMediaSourceSnapshot?) -> Unit = {},
+    onDeletePost: () -> Unit = {},
+    onProfileTagClick: (String) -> Unit = {},
+    onPostLinkClick: (String, String) -> Unit = { _, _ -> },
+    onPresentFullscreenViewer: ((HostedFullscreenImageViewer?) -> Unit)? = null,
+    onProfileModalScrollAtTopChanged: (Boolean) -> Unit = {},
+    topBarModifier: Modifier = Modifier,
+) {
+    PostScreen(
+        model = model,
+        onBackClick = onBackClick,
+        onProfileClick = onProfileClick,
+        onCommentsClick = onCommentsClick,
+        onShareClick = onShareClick,
+        onEditPost = onEditPost,
+        onDeletePost = onDeletePost,
+        onProfileTagClick = onProfileTagClick,
+        onPostLinkClick = onPostLinkClick,
+        onPresentFullscreenViewer = onPresentFullscreenViewer,
+        onProfileModalScrollAtTopChanged = onProfileModalScrollAtTopChanged,
+        presentation = presentation,
+        topBarModifier = topBarModifier,
+        modifier = modifier,
+    )
+}
+
+@Preview
+@Composable
+private fun PostScreenFullscreenPreview() {
+    FlowPreview(darkTheme = false) {
+        PostContent(
+            model = PreviewFixtures.mockPostScreenModel,
+            presentation = PostScreenPresentation.FullscreenLegacy,
+        )
+    }
+}
+
+@Preview
+@Composable
+private fun PostScreenFullscreenDarkPreview() {
+    FlowPreview(darkTheme = true) {
+        PostContent(
+            model = PreviewFixtures.mockPostScreenModel,
+            presentation = PostScreenPresentation.FullscreenLegacy,
+        )
+    }
+}
+
+@Preview
+@Composable
+private fun PostScreenProfileModalPreview() {
+    FlowPreview(darkTheme = false) {
+        PostContent(
+            model = PreviewFixtures.mockPostScreenModel,
+            presentation = PostScreenPresentation.ProfileModal,
+        )
+    }
+}
+
+@Preview
+@Composable
+private fun PostScreenProfileModalDarkPreview() {
+    FlowPreview(darkTheme = true) {
+        PostContent(
+            model = PreviewFixtures.mockPostScreenModel,
+            presentation = PostScreenPresentation.ProfileModal,
+        )
+    }
 }

@@ -75,8 +75,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
+import me.floow.shared.preview.PreviewFixtures
+import me.floow.shared.profile.ui.addpost.CreatePostGalleryState
 import me.floow.shared.profile.ui.addpost.rememberCreatePostGalleryState
 import me.floow.uikit.components.sheet.FlowModalSheetOverlay
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 
 @Composable
 fun ChatAttachmentPickerSheet(
@@ -88,16 +92,6 @@ fun ChatAttachmentPickerSheet(
     entryId: Long = 105L,
 ) {
     val galleryState = rememberCreatePostGalleryState()
-
-    val selectedUris = remember {
-        mutableStateListOf<String>().apply { addAll(initialSelectedUris) }
-    }
-
-    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val galleryBackground = if (isDark) Color(0xFF050506) else Color.White
-    val textColor = MaterialTheme.colorScheme.onSurface
-    val secondaryTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-    val handleColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
 
     FlowModalSheetOverlay(
         entryId = entryId,
@@ -118,19 +112,54 @@ fun ChatAttachmentPickerSheet(
         sheetHeightFraction = 0.58f,
         modifier = modifier.fillMaxSize(),
     ) {
-        val isExpanded = expansionProgress > 0.45f
-        val topCornerRadius = (28f * (1f - expansionProgress)).coerceIn(0f, 28f).dp
-        val statusBarTopDp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-        val topInset = statusBarTopDp * expansionProgress
-        val gridState = rememberLazyGridState()
-        val scope = rememberCoroutineScope()
+        ChatAttachmentPickerSheetContent(
+            galleryState = galleryState,
+            isExpanded = expansionProgress > 0.45f,
+            expansionProgress = expansionProgress,
+            dragHandleModifier = dragHandleModifier,
+            onDismissRequest = onDismissRequest,
+            onImagesSelected = onImagesSelected,
+            initialSelectedUris = initialSelectedUris,
+            maxSelection = maxSelection,
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
+}
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .clip(RoundedCornerShape(topStart = topCornerRadius, topEnd = topCornerRadius))
-                .background(galleryBackground),
-        ) {
+@Composable
+internal fun ChatAttachmentPickerSheetContent(
+    galleryState: CreatePostGalleryState,
+    onDismissRequest: () -> Unit,
+    onImagesSelected: (images: List<String>, caption: String?) -> Unit,
+    modifier: Modifier = Modifier,
+    isExpanded: Boolean = false,
+    expansionProgress: Float = 0f,
+    dragHandleModifier: Modifier = Modifier,
+    initialSelectedUris: List<String> = emptyList(),
+    maxSelection: Int = 10,
+) {
+    val selectedUris = remember {
+        mutableStateListOf<String>().apply { addAll(initialSelectedUris) }
+    }
+
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val galleryBackground = if (isDark) Color(0xFF050506) else Color.White
+    val textColor = MaterialTheme.colorScheme.onSurface
+    val secondaryTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val handleColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+
+    val topCornerRadius = (28f * (1f - expansionProgress)).coerceIn(0f, 28f).dp
+    val statusBarTopDp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val topInset = statusBarTopDp * expansionProgress
+    val gridState = rememberLazyGridState()
+    val scope = rememberCoroutineScope()
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .clip(RoundedCornerShape(topStart = topCornerRadius, topEnd = topCornerRadius))
+            .background(galleryBackground),
+    ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -429,5 +458,41 @@ fun ChatAttachmentPickerSheet(
                 }
             }
         }
+}
+
+@Preview
+@Composable
+private fun ChatAttachmentPickerSheetPreview() {
+    FlowPreview(darkTheme = false) {
+        ChatAttachmentPickerSheetContent(
+            galleryState = PreviewFixtures.mockGalleryState,
+            initialSelectedUris = listOf(
+                PreviewFixtures.mockGalleryImages[0].uri,
+                PreviewFixtures.mockGalleryImages[2].uri,
+            ),
+            onDismissRequest = {},
+            onImagesSelected = { _, _ -> },
+            modifier = Modifier.height(480.dp),
+        )
+    }
+}
+
+@Preview
+@Composable
+private fun ChatAttachmentPickerSheetDarkPreview() {
+    FlowPreview(darkTheme = true) {
+        ChatAttachmentPickerSheetContent(
+            galleryState = PreviewFixtures.mockGalleryState,
+            initialSelectedUris = listOf(
+                PreviewFixtures.mockGalleryImages[1].uri,
+                PreviewFixtures.mockGalleryImages[4].uri,
+                PreviewFixtures.mockGalleryImages[5].uri,
+            ),
+            isExpanded = true,
+            expansionProgress = 1f,
+            onDismissRequest = {},
+            onImagesSelected = { _, _ -> },
+            modifier = Modifier.height(520.dp),
+        )
     }
 }

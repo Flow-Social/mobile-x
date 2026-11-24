@@ -1,5 +1,7 @@
 package me.floow.comments
 
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -592,4 +594,212 @@ private fun resolveImageAspect(
 		if (width > 0f && height > 0f) (width / height).coerceAtLeast(0.01f) else null
 	}
 	return variantAspect ?: 1f
+}
+
+@Composable
+fun SharedCommentsContent(
+	state: ChatScreenUiState,
+	onBackClick: () -> Unit = {},
+	onAuthorClick: (String) -> Unit = {},
+	onSendClick: (String) -> Unit = {},
+	onReply: (ChatMessage) -> Unit = {},
+	onReplyClick: (Long) -> Unit = {},
+	onRetry: () -> Unit = {},
+	commentsTitle: String = "Комментарии",
+	modifier: Modifier = Modifier,
+) {
+	val hasDataState = state as? ChatScreenUiState.HasData
+	val replyField = state.messageFieldReply
+	val config = remember {
+		ChatScreenConfig(
+			layoutMode = ChatLayoutMode.OldestAtTop,
+			scrollToBottomOnInitialLoad = false,
+			showTypingIndicator = false,
+			showPinActions = false,
+			showEmojiButton = false,
+			showMessageStatusIndicators = false,
+			scrollToBottomOnInputFocus = false,
+			liftMessageListWithIme = true,
+			showAuthorHeaderForInMessages = true,
+			maxInputLength = DEFAULT_CHAT_MESSAGE_MAX_LENGTH,
+			animateJumpToHighlightedMessage = false,
+			topBarMode = ChatTopBarMode.TitleOnly,
+			topBarTitle = commentsTitle,
+			showTopBarDropdown = false
+		)
+	}
+	val inputController = rememberChatInputController(
+		text = state.messageFieldValue,
+		maxLength = DEFAULT_CHAT_MESSAGE_MAX_LENGTH,
+		fallbackPanelHeightPx = 0,
+		onTextChanged = {},
+	)
+	val actualImeHeightPx = rememberChatInputLayoutState(controller = inputController)
+	val sendButtonActive = remember(state.messageFieldValue) {
+		state.messageFieldValue.isNotBlank()
+	}
+	val rowBoundsByMessageKey = remember { mutableStateMapOf<String, Rect>() }
+	val bubbleBoundsByMessageKey = remember { mutableStateMapOf<String, Rect>() }
+
+	ChatScreenBody(
+		title = commentsTitle,
+		subtitle = null,
+		avatarUrl = null,
+		isSavedMessages = false,
+		onBackClick = onBackClick,
+		isSelectionMode = false,
+		selectedCount = 0,
+		canCopySelection = false,
+		canDeleteSelection = false,
+		onSelectionCloseClick = {},
+		onCopySelectionClick = {},
+		onDeleteSelectionClick = {},
+		selectedCountLabel = "",
+		closeContentDescription = "",
+		copyContentDescription = "",
+		deleteContentDescription = "",
+		showInputBar = true,
+		inputController = inputController,
+		actualImeHeightPx = actualImeHeightPx,
+		onSendClick = { onSendClick(state.messageFieldValue) },
+		sendButtonActive = sendButtonActive,
+		isEditMode = hasDataState?.messageToEditId != null,
+		showEmojiButton = false,
+		composerReplyTitle = replyField?.let { "In reply to ${it.replyAuthorName}" },
+		composerReplySubtitle = replyField?.replyMessageText,
+		onComposerReplyClose = {},
+		onComposerReplyClick = null,
+		dividerColor = config.dividerColor,
+		content = { contentModifier, _, _ ->
+			when (state) {
+				is ChatScreenUiState.Loading -> Box(
+					modifier = contentModifier,
+					contentAlignment = Alignment.Center
+				) {
+					FlowLoadingIndicator()
+				}
+
+				is ChatScreenUiState.Error -> Box(
+					modifier = contentModifier,
+					contentAlignment = Alignment.Center
+				) {
+					Column(horizontalAlignment = Alignment.CenterHorizontally) {
+						Text("Failed to load comments", color = MaterialTheme.colorScheme.onSurfaceVariant)
+						Spacer(Modifier.height(12.dp))
+						Button(onClick = onRetry) { Text("Retry") }
+					}
+				}
+
+				is ChatScreenUiState.NoMessages -> Box(
+					modifier = contentModifier,
+					contentAlignment = Alignment.Center
+				) {
+					Text(
+						text = "No comments yet",
+						color = MaterialTheme.colorScheme.onSurfaceVariant
+					)
+				}
+
+				is ChatScreenUiState.HasData -> {
+					Box {
+						HasDataState(
+							state = state,
+							onChatBubbleClick = {},
+							onChatBubbleLongClick = {},
+							onToggleSelection = {},
+							onMessageActionClick = null,
+							onAvatarClick = { message ->
+								message.authorName?.let(onAuthorClick)
+							},
+							onReply = onReply,
+							onReplyClick = { onReplyClick(resolveReplyTargetId(it)) },
+							onRetrySendClick = null,
+							onPostImageClick = { _, _, _, _ -> },
+							onPostImageBoundsChanged = null,
+							hiddenPostImageIndex = null,
+							hiddenPostImageRevealProgress = 1f,
+							onRequestScrollToBottom = {},
+							onUserStartedScroll = {},
+							onViewportSnapshotChanged = {},
+							onAnchorRestoreSettled = { _, _ -> },
+							onAnchorRestoreTimedOut = {},
+							suspendInitialPlacement = false,
+							resolveContextMenuActions = { emptyList() },
+							onContextMenuOpenRequest = { _, _, _, _ -> },
+							onContextMenuDismissRequest = {},
+							rowBoundsByMessageKey = rowBoundsByMessageKey,
+							bubbleBoundsByMessageKey = bubbleBoundsByMessageKey,
+							onLoadMore = {},
+							config = config,
+							imageContent = { albumMessage, isSelectionMode, selectedImageIds, onToggleImageSelection, onClick, onLongClick, onRetry, onCancel ->
+								ChatAlbumBubble(
+									message = albumMessage,
+									isSelectionMode = isSelectionMode,
+									selectedImageIds = selectedImageIds,
+									onToggleImageSelection = onToggleImageSelection,
+									onClick = onClick,
+									onLongClick = onLongClick,
+									onImageClick = { _, _, _ -> },
+									onCancelUpload = onCancel,
+									onRetryUpload = onRetry,
+								)
+							},
+							modifier = contentModifier.background(MaterialTheme.colorScheme.surfaceContainer)
+						)
+					}
+				}
+			}
+		},
+		modifier = modifier.fillMaxSize()
+	)
+}
+
+@Preview
+@Composable
+private fun SharedCommentsContentPreview() {
+	FlowPreview(darkTheme = false) {
+		SharedCommentsContent(
+			state = CommentsPreviewFixtures.mockCommentsStateHasData,
+		)
+	}
+}
+
+@Preview
+@Composable
+private fun SharedCommentsContentDarkPreview() {
+	FlowPreview(darkTheme = true) {
+		SharedCommentsContent(
+			state = CommentsPreviewFixtures.mockCommentsStateHasData,
+		)
+	}
+}
+
+@Preview
+@Composable
+private fun SharedCommentsContentEmptyPreview() {
+	FlowPreview(darkTheme = false) {
+		SharedCommentsContent(
+			state = CommentsPreviewFixtures.mockCommentsStateNoMessages,
+		)
+	}
+}
+
+@Preview
+@Composable
+private fun SharedCommentsContentLoadingPreview() {
+	FlowPreview(darkTheme = false) {
+		SharedCommentsContent(
+			state = CommentsPreviewFixtures.mockCommentsStateLoading,
+		)
+	}
+}
+
+@Preview
+@Composable
+private fun SharedCommentsContentErrorDarkPreview() {
+	FlowPreview(darkTheme = true) {
+		SharedCommentsContent(
+			state = CommentsPreviewFixtures.mockCommentsStateError,
+		)
+	}
 }

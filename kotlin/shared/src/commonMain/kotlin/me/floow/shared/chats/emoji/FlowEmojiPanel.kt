@@ -47,6 +47,8 @@ import flow.shared.generated.resources.chat_emoji_delete
 import flow.shared.generated.resources.chat_emoji_recent
 import kotlinx.coroutines.launch
 import me.floow.uikit.theme.LocalTypography
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 import org.jetbrains.compose.resources.stringResource
 
 private val EmojiCellSize = 44.dp
@@ -173,6 +175,34 @@ fun FlowEmojiPanel(
                     }
                 }
             }
+        }
+    }
+}
+
+@Preview
+@Composable
+private fun FlowEmojiPanelPreview() {
+    FlowPreview(darkTheme = false) {
+        Box(Modifier.fillMaxWidth().height(340.dp)) {
+            FlowEmojiPanel(
+                onEmojiPicked = {},
+                onDelete = {},
+                canDelete = true,
+            )
+        }
+    }
+}
+
+@Preview
+@Composable
+private fun FlowEmojiPanelDarkPreview() {
+    FlowPreview(darkTheme = true) {
+        Box(Modifier.fillMaxWidth().height(340.dp)) {
+            FlowEmojiPanel(
+                onEmojiPicked = {},
+                onDelete = {},
+                canDelete = true,
+            )
         }
     }
 }

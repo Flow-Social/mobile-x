@@ -33,6 +33,65 @@ import me.floow.uikit.components.topbar.TitleTopBarWithActionButton
 import me.floow.uikit.theme.LocalTypography
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
+import androidx.compose.runtime.remember
+import me.floow.uikit.util.state.ValidatedField
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
+
+@Composable
+fun CreateProfileContent(
+    state: CreateProfileState,
+    onNameChange: (String) -> Unit = {},
+    onUsernameChange: (String) -> Unit = {},
+    onBiographyChange: (String) -> Unit = {},
+    onDoneClick: () -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
+    val snackbarHostState = remember { SnackbarHostState() }
+    CreateProfileScreen(
+        state = state,
+        snackbarHostState = snackbarHostState,
+        onNameChange = onNameChange,
+        onUsernameChange = onUsernameChange,
+        onBiographyChange = onBiographyChange,
+        onDoneClick = onDoneClick,
+        modifier = modifier,
+    )
+}
+
+@Preview
+@Composable
+private fun CreateProfileContentEmptyPreview() {
+    FlowPreview(darkTheme = false) {
+        CreateProfileContent(
+            state = CreateProfileState.Edit(),
+        )
+    }
+}
+
+@Preview
+@Composable
+private fun CreateProfileContentFilledDarkPreview() {
+    FlowPreview(darkTheme = true) {
+        CreateProfileContent(
+            state = CreateProfileState.Edit(
+                name = ValidatedField.Valid("Богдан"),
+                username = ValidatedField.Valid("bogdan"),
+                bio = ValidatedField.Valid("Flow iOS + Android"),
+            ),
+        )
+    }
+}
+
+@Preview
+@Composable
+private fun CreateProfileContentUploadingPreview() {
+    FlowPreview(darkTheme = true) {
+        CreateProfileContent(
+            state = CreateProfileState.Uploading,
+        )
+    }
+}
 
 @Composable
 fun CreateProfileScreen(
