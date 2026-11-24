@@ -11,7 +11,18 @@ internal val LogoutRed = Color(0xFFD44848)
 internal val LogoutBg = Color(0x29D44848)
 
 enum class AppThemeMode { SYSTEM, LIGHT, DARK }
-enum class AppIconMode { DEFAULT, BLUE, BLACK }
+enum class AppIconMode { DEFAULT, DARK, HALLOWEEN, CHRISTMAS }
+
+/** Shared preference state so settings immediately updates the root theme on both platforms. */
+object CommonThemePreference {
+    private val _mode = MutableStateFlow(PlatformThemeBridge.getTheme())
+    val mode: StateFlow<AppThemeMode> = _mode.asStateFlow()
+
+    fun set(mode: AppThemeMode) {
+        PlatformThemeBridge.setTheme(mode)
+        _mode.value = mode
+    }
+}
 
 object CommonMediaAutoDownloadSettings {
     private val _config = MutableStateFlow(PlatformAutoDownloadSettings.load())
@@ -90,5 +101,7 @@ expect object PlatformMediaCacheManager {
 expect object PlatformThemeBridge {
     fun getTheme(): AppThemeMode
     fun setTheme(mode: AppThemeMode)
+    fun getIcon(): AppIconMode
+    fun setIcon(mode: AppIconMode)
 }
 

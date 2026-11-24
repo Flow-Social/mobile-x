@@ -126,9 +126,12 @@ fun ProgressiveImage(
     val resolvedThumb = targets.thumb
 
     val platformContext = LocalPlatformContext.current
-    val imageLoader = remember(platformContext) { SingletonImageLoader.get(platformContext) }
+    val isInspection = androidx.compose.ui.platform.LocalInspectionMode.current
+    val imageLoader = remember(platformContext, isInspection) {
+        if (isInspection) null else runCatching { SingletonImageLoader.get(platformContext) }.getOrNull()
+    }
     val isTargetInMemory = remember(resolvedTarget, imageLoader) {
-        if (resolvedTarget.isNullOrBlank()) false
+        if (resolvedTarget.isNullOrBlank() || imageLoader == null) false
         else {
             imageLoader.memoryCache?.get(MemoryCache.Key(resolvedTarget)) != null
         }

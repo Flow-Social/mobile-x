@@ -86,6 +86,7 @@ import me.floow.shared.profile.ui.model.ProfilePostItem
 import me.floow.shared.profile.ui.settings.AppIconMode
 import me.floow.shared.profile.ui.settings.AppThemeMode
 import me.floow.shared.profile.ui.settings.PlatformThemeBridge
+import me.floow.shared.profile.ui.settings.CommonThemePreference
 import me.floow.shared.profile.ui.settings.SettingsScreen
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -788,17 +789,19 @@ private fun SubscreenContent(
         is FlowSubscreen.Settings -> {
             val tokenStorage = koinInject<TokenStorage>()
             val scope = rememberCoroutineScope()
-            var themeMode by remember { mutableStateOf(PlatformThemeBridge.getTheme()) }
-            var iconMode by remember { mutableStateOf(AppIconMode.DEFAULT) }
+            val themeMode by CommonThemePreference.mode.collectAsState()
+            var iconMode by remember { mutableStateOf(PlatformThemeBridge.getIcon()) }
 
             SettingsScreen(
                 currentTheme = themeMode,
                 onThemeChange = {
-                    themeMode = it
-                    PlatformThemeBridge.setTheme(it)
+                    CommonThemePreference.set(it)
                 },
                 currentIcon = iconMode,
-                onIconChange = { iconMode = it },
+                onIconChange = {
+                    iconMode = it
+                    PlatformThemeBridge.setIcon(it)
+                },
                 onLogout = {
                     scope.launch {
                         tokenStorage.clearTokens()

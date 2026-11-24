@@ -17,4 +17,17 @@ actual object PlatformThemeBridge {
     actual fun setTheme(mode: AppThemeMode) {
         NSUserDefaults.standardUserDefaults.setObject(mode.name, forKey = KEY_THEME_MODE)
     }
+
+    private const val KEY_ICON_MODE = "flow_app_icon"
+
+    actual fun getIcon(): AppIconMode = when (NSUserDefaults.standardUserDefaults.stringForKey(KEY_ICON_MODE)) {
+        "DARK" -> AppIconMode.DARK
+        "HALLOWEEN" -> AppIconMode.HALLOWEEN
+        "CHRISTMAS" -> AppIconMode.CHRISTMAS
+        else -> AppIconMode.DEFAULT
+    }
+
+    actual fun setIcon(mode: AppIconMode) {
+        NSUserDefaults.standardUserDefaults.setObject(mode.name, forKey = KEY_ICON_MODE)
+    }
 }

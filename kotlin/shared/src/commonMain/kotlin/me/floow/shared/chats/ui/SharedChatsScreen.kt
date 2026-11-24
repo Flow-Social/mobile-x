@@ -316,7 +316,9 @@ fun SharedChatsScreen(
 					SolidOvalIconButton(onClick = onSearchClick) {
 						Icon(
 							painter = painterResource(Res.drawable.search_icon),
-							modifier = Modifier.size(FlowIconSize.TopBar),
+							modifier = Modifier
+								.size(FlowIconSize.TopBar)
+								.padding(FlowIconSize.TopBarAddInset),
 							contentDescription = null,
 						)
 					}

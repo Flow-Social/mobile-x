@@ -17,7 +17,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.material3.TextButton
 import me.floow.uikit.theme.LocalTypography
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -52,5 +55,20 @@ fun TitleTopBarWithActionButton(
         if (showDivider) {
             HorizontalDivider()
         }
+    }
+}
+
+@Preview
+@Composable
+private fun TitleTopBarWithActionButtonPreview() {
+    FlowPreview {
+        TitleTopBarWithActionButton(
+            titleText = "Настройки",
+            actionButton = {
+                TextButton(onClick = {}) {
+                    Text("Готово")
+                }
+            }
+        )
     }
 }

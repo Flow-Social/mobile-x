@@ -30,6 +30,11 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
+import androidx.compose.ui.graphics.painter.ColorPainter
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 import kotlin.math.roundToInt
 
 @Composable
@@ -164,6 +169,25 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawAlignedBackgrou
     }) {
         with(painter) {
             draw(size = refractedImageSize)
+        }
+    }
+}
+
+@Preview
+@Composable
+private fun BlurGlassButtonPreview() {
+    FlowPreview(darkTheme = true) {
+        Box(modifier = Modifier.padding(24.dp)) {
+            BlurGlassButton(
+                painter = ColorPainter(Color.DarkGray),
+                onClick = {}
+            ) {
+                Text(
+                    text = "Подтвердить",
+                    color = Color.White,
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp)
+                )
+            }
         }
     }
 }

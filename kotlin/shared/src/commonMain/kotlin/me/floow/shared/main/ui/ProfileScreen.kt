@@ -30,6 +30,8 @@ import me.floow.shared.profile.uilogic.toEditProfileOverlayData
 import me.floow.shared.profile.uilogic.toMessageTarget
 import me.floow.shared.profile.uilogic.toPostScreenModel
 import me.floow.uikit.components.loading.FlowLoadingIndicator
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 
 @Composable
 fun ProfileScreen(
@@ -53,42 +55,87 @@ fun ProfileScreen(
         stateHolder.loadIfNeeded()
     }
 
-    when (val currentState = state) {
+    ProfileContent(
+        state = state,
+        modifier = modifier,
+        onAddPostButtonClick = onAddPostButtonClick,
+        onProfileEditClick = onProfileEditClick,
+        onMessageButtonClick = onMessageButtonClick,
+        onShareProfileClick = onShareProfileClick,
+        onBumpClick = onBumpClick,
+        onEditPost = onEditPost,
+        onOpenPost = onOpenPost,
+        onRetryPendingPost = { postId ->
+            scope.launch {
+                stateHolder.retryPendingPost(postId)
+            }
+        },
+        onDeletePost = { postId ->
+            scope.launch {
+                stateHolder.deletePost(postId)
+            }
+        },
+        onLoadMorePosts = stateHolder::loadMorePosts,
+        onSettingsClick = onSettingsClick,
+        onBackClick = onBackClick,
+        controlsStatusBar = controlsStatusBar,
+    )
+}
+
+@Composable
+fun ProfileContent(
+    state: ProfileScreenState,
+    modifier: Modifier = Modifier,
+    onAddPostButtonClick: () -> Unit = {},
+    onProfileEditClick: (EditProfileOverlayData) -> Unit = {},
+    onMessageButtonClick: (ProfileMessageTarget) -> Unit = {},
+    onShareProfileClick: (String) -> Unit = {},
+    onBumpClick: (slug: String) -> Unit = {},
+    onEditPost: (ProfilePostItem) -> Unit = {},
+    onOpenPost: (PostScreenModel) -> Unit = {},
+    onRetryPendingPost: (String) -> Unit = {},
+    onDeletePost: (String) -> Unit = {},
+    onLoadMorePosts: () -> Unit = {},
+    onSettingsClick: () -> Unit = {},
+    onBackClick: () -> Unit = {},
+    controlsStatusBar: Boolean = true,
+) {
+    when (state) {
         ProfileScreenState.Loading -> {
-            Box(modifier = modifier) {
+            Box(modifier = modifier.fillMaxSize()) {
                 FlowLoadingIndicator(modifier = Modifier.align(Alignment.Center))
             }
         }
 
         is ProfileScreenState.Error -> {
-            Box(modifier = modifier) {
+            Box(modifier = modifier.fillMaxSize()) {
                 Text(
-                    text = currentState.message,
+                    text = state.message,
                     modifier = Modifier.align(Alignment.Center)
                 )
             }
         }
 
         is ProfileScreenState.Success -> {
-            val actionContext = currentState.toActionContext()
+            val actionContext = state.toActionContext()
             ProfileScreenSuccessState(
-                id = currentState.id,
-                shortUsername = currentState.shortUsername,
-                avatarUri = currentState.avatarUri,
-                avatarThumb = currentState.avatarThumb,
-                backgroundUri = currentState.backgroundUri,
-                backgroundThumb = currentState.backgroundThumb,
-                displayName = currentState.displayName,
-                description = currentState.description,
-                totalLikesReceived = currentState.totalLikesReceived,
-                isSelf = currentState.isSelf,
-                posts = currentState.posts,
-                arePostsLoading = currentState.arePostsLoading,
-                arePostsError = currentState.arePostsError,
-                canLoadMorePosts = currentState.canLoadMorePosts,
-                isLoadingMorePosts = currentState.isLoadingMorePosts,
-                isOnline = currentState.isOnline,
-                lastSeenAtMillis = currentState.lastSeenAtMillis,
+                id = state.id,
+                shortUsername = state.shortUsername,
+                avatarUri = state.avatarUri,
+                avatarThumb = state.avatarThumb,
+                backgroundUri = state.backgroundUri,
+                backgroundThumb = state.backgroundThumb,
+                displayName = state.displayName,
+                description = state.description,
+                totalLikesReceived = state.totalLikesReceived,
+                isSelf = state.isSelf,
+                posts = state.posts,
+                arePostsLoading = state.arePostsLoading,
+                arePostsError = state.arePostsError,
+                canLoadMorePosts = state.canLoadMorePosts,
+                isLoadingMorePosts = state.isLoadingMorePosts,
+                isOnline = state.isOnline,
+                lastSeenAtMillis = state.lastSeenAtMillis,
                 onProfileEditClick = {
                     onProfileEditClick(actionContext.toEditProfileOverlayData())
                 },
@@ -96,7 +143,7 @@ fun ProfileScreen(
                 onMessageButtonClick = { onMessageButtonClick(actionContext.toMessageTarget()) },
                 onShareProfileClick = { onShareProfileClick(actionContext.shareProfileSlug()) },
                 onTopBarActionClick = {
-                    if (currentState.isSelf) {
+                    if (state.isSelf) {
                         onBumpClick(actionContext.shareProfileSlug())
                     } else {
                         onShareProfileClick(actionContext.shareProfileSlug())
@@ -105,25 +152,84 @@ fun ProfileScreen(
                 onBackClick = onBackClick,
                 onSettingsClick = onSettingsClick,
                 onPostClick = { postId, sourceSnapshot ->
-                    currentState.toPostScreenModel(postId, sourceSnapshot)?.let(onOpenPost)
+                    state.toPostScreenModel(postId, sourceSnapshot)?.let(onOpenPost)
                 },
                 onEditPost = { postId, _ ->
-                    currentState.posts.firstOrNull { it.id == postId }?.let(onEditPost)
+                    state.posts.firstOrNull { it.id == postId }?.let(onEditPost)
                 },
-                onRetryPendingPost = { postId ->
-                    scope.launch {
-                        stateHolder.retryPendingPost(postId)
-                    }
-                },
-                onDeletePost = { postId ->
-                    scope.launch {
-                        stateHolder.deletePost(postId)
-                    }
-                },
-                onLoadMorePosts = stateHolder::loadMorePosts,
+                onRetryPendingPost = onRetryPendingPost,
+                onDeletePost = onDeletePost,
+                onLoadMorePosts = onLoadMorePosts,
                 controlsStatusBar = controlsStatusBar,
                 modifier = modifier
             )
         }
+    }
+}
+
+@Preview
+@Composable
+private fun ProfileContentPreview() {
+    FlowPreview(darkTheme = false) {
+        ProfileContent(
+            state = ProfileScreenState.Success(
+                id = "mock_user",
+                shortUsername = "lerochka",
+                avatarUri = null,
+                backgroundUri = null,
+                displayName = "Лера",
+                description = "СПбГИК 2 курс. Кодинг, СММ и чай.",
+                totalLikesReceived = 1420,
+                isSelf = true,
+                isOnline = true,
+                posts = listOf(
+                    ProfilePostItem(
+                        id = "p1",
+                        description = "Первый тестовый пост для превью",
+                        viewerUrls = emptyList(),
+                        previewUrls = emptyList(),
+                        likesCount = 42,
+                        commentsCount = 7,
+                    ),
+                    ProfilePostItem(
+                        id = "p2",
+                        description = "Второй пост в сетке",
+                        viewerUrls = emptyList(),
+                        previewUrls = emptyList(),
+                        likesCount = 128,
+                        commentsCount = 14,
+                    )
+                ),
+                arePostsLoading = false,
+                arePostsError = false,
+                canLoadMorePosts = false,
+                isLoadingMorePosts = false,
+            )
+        )
+    }
+}
+
+@Preview
+@Composable
+private fun ProfileContentDarkEmptyPreview() {
+    FlowPreview(darkTheme = true) {
+        ProfileContent(
+            state = ProfileScreenState.Success(
+                id = "mock_user_empty",
+                shortUsername = "empty_user",
+                avatarUri = null,
+                backgroundUri = null,
+                displayName = "Новый пользователь",
+                description = null,
+                totalLikesReceived = 0,
+                isSelf = false,
+                isOnline = false,
+                posts = emptyList(),
+                arePostsLoading = false,
+                arePostsError = false,
+                canLoadMorePosts = false,
+                isLoadingMorePosts = false,
+            )
+        )
     }
 }

@@ -48,9 +48,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import me.floow.shared.chats.ui.PlatformBackHandler
+import flow.shared.generated.resources.Res
+import flow.shared.generated.resources.flow_icon_christmas
+import flow.shared.generated.resources.flow_icon_dark
+import flow.shared.generated.resources.flow_icon_default
+import flow.shared.generated.resources.flow_icon_halloween
+import org.jetbrains.compose.resources.painterResource
 
 @Composable
 fun SettingsScreen(
@@ -253,34 +260,49 @@ private fun IconSection(
             .padding(vertical = 18.dp, horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(text = "Иконка приложения", color = MaterialTheme.colorScheme.onBackground, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
-                text = "Иконка будет применена после перезапуска",
+                text = "Иконка приложения",
+                color = MaterialTheme.colorScheme.onBackground,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Medium
+            )
+            Text(
+                text = "Иконка будет применена на домашнем экране",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 13.sp
             )
         }
-        Row(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             AppIconCard(
                 label = "Обычная",
-                accentColor = Color(0xFF6576FF),
+                icon = Res.drawable.flow_icon_default,
                 selected = currentIcon == AppIconMode.DEFAULT,
                 onClick = { onIconChange(AppIconMode.DEFAULT) },
                 modifier = Modifier.weight(1f)
             )
             AppIconCard(
-                label = "Черная",
-                accentColor = Color(0xFF1E1F24),
-                selected = currentIcon == AppIconMode.BLACK,
-                onClick = { onIconChange(AppIconMode.BLACK) },
+                label = "Тёмная",
+                icon = Res.drawable.flow_icon_dark,
+                selected = currentIcon == AppIconMode.DARK,
+                onClick = { onIconChange(AppIconMode.DARK) },
                 modifier = Modifier.weight(1f)
             )
             AppIconCard(
-                label = "Голубая",
-                accentColor = Color(0xFF3897F0),
-                selected = currentIcon == AppIconMode.BLUE,
-                onClick = { onIconChange(AppIconMode.BLUE) },
+                label = "Хеллоуин",
+                icon = Res.drawable.flow_icon_halloween,
+                selected = currentIcon == AppIconMode.HALLOWEEN,
+                onClick = { onIconChange(AppIconMode.HALLOWEEN) },
+                modifier = Modifier.weight(1f)
+            )
+            AppIconCard(
+                label = "Рождество",
+                icon = Res.drawable.flow_icon_christmas,
+                selected = currentIcon == AppIconMode.CHRISTMAS,
+                onClick = { onIconChange(AppIconMode.CHRISTMAS) },
                 modifier = Modifier.weight(1f)
             )
         }
@@ -291,59 +313,44 @@ private fun IconSection(
 @Composable
 private fun AppIconCard(
     label: String,
-    accentColor: Color,
+    icon: org.jetbrains.compose.resources.DrawableResource,
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Box(
+    val borderColor = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+    val textColor = if (selected) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant
+
+    Column(
         modifier = modifier
-            .alpha(if (selected) 1f else 0.45f)
+            .border(if (selected) 2.dp else 1.dp, borderColor, RoundedCornerShape(16.dp))
             .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 14.dp),
-        contentAlignment = Alignment.Center
+            .padding(horizontal = 6.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+        Box(
+            modifier = Modifier
+                .size(52.dp)
+                .clip(RoundedCornerShape(14.dp)),
+            contentAlignment = Alignment.Center
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                Box(
-                    modifier = Modifier
-                        .size(54.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(accentColor),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "F",
-                        color = Color.White,
-                        fontSize = 28.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                if (selected) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .offset(x = 4.dp, y = 4.dp)
-                            .size(18.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = me.floow.assetboard.shared.AssetIconsFilledCheck,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(FlowIconSize.Status)
-                        )
-                    }
-                }
-            }
-            Text(text = label, color = MaterialTheme.colorScheme.onBackground, fontSize = 14.sp)
+            androidx.compose.foundation.Image(
+                painter = painterResource(icon),
+                contentDescription = label,
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
         }
+        Text(
+            text = label,
+            color = textColor,
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 

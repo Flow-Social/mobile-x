@@ -23,12 +23,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import me.floow.uikit.R
 import me.floow.uikit.components.buttons.WideOutlinedIconButton
 import me.floow.uikit.theme.LocalTypography
-import me.floow.uikit.util.ComponentPreviewBox
+import me.floow.uikit.util.FlowPreview
+import androidx.compose.ui.tooling.preview.Preview
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -126,8 +126,8 @@ private fun TopBarAction(
 
 @Preview
 @Composable
-private fun TitleTopBarWithActionButtonWithNavBackPreview(modifier: Modifier = Modifier) {
-	ComponentPreviewBox(Modifier.fillMaxSize()) {
+private fun TitleTopBarWithActionButtonWithNavBackPreview() {
+	FlowPreview {
 		TitleTopBarWithActionButtonWithNavBack(
 			titleText = "Chats",
 			onBackClick = {},
@@ -138,8 +138,7 @@ private fun TitleTopBarWithActionButtonWithNavBackPreview(modifier: Modifier = M
 				)
 			},
 			onActionButtonClick = {},
-			modifier = Modifier
-				.fillMaxSize()
+			modifier = Modifier.fillMaxWidth()
 		)
 	}
 }

@@ -4,10 +4,17 @@ import me.floow.uikit.theme.FlowIconSize
 
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -18,6 +25,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 
 @Composable
 fun SolidOvalIconButton(
@@ -26,20 +35,21 @@ fun SolidOvalIconButton(
     enabled: Boolean = true,
     icon: @Composable () -> Unit,
 ) {
-    val iconColor = if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) {
-        Color.White
-    } else {
-        Color.Black
-    }
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val containerColor = if (isDark) Color(0xFF26282E) else Color(0xFFECEEF2)
+    val contentColor = if (isDark) Color.White else Color(0xFF1E2024)
+    val borderTop = if (isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.06f)
+    val borderBottom = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.12f)
+
     StyledIconButton(
         onClick = onClick,
         modifier = modifier,
         enabled = enabled,
-        buttonWidth = 60.dp,
-        containerColor = Color(0xFFABABAB).copy(alpha = 0.03f),
-        contentColor = iconColor,
-        borderTopColor = Color.Black.copy(alpha = 0f),
-        borderBottomColor = Color.Black.copy(alpha = 0.1f),
+        buttonSize = 42.dp,
+        containerColor = containerColor,
+        contentColor = contentColor,
+        borderTopColor = borderTop,
+        borderBottomColor = borderBottom,
         icon = icon,
     )
 }
@@ -55,11 +65,11 @@ fun ImageCircularIconButton(
         onClick = onClick,
         modifier = modifier,
         enabled = enabled,
-        buttonWidth = 40.dp,
-        containerColor = Color.White.copy(alpha = 0.2f),
+        buttonSize = 42.dp,
+        containerColor = Color.White.copy(alpha = 0.20f),
         contentColor = Color.White,
-        borderTopColor = Color.White.copy(alpha = 0.25f),
-        borderBottomColor = Color.White.copy(alpha = 0f),
+        borderTopColor = Color.White.copy(alpha = 0.30f),
+        borderBottomColor = Color.White.copy(alpha = 0.05f),
         icon = icon,
     )
 }
@@ -69,7 +79,7 @@ private fun StyledIconButton(
     onClick: () -> Unit,
     modifier: Modifier,
     enabled: Boolean,
-    buttonWidth: Dp,
+    buttonSize: Dp = 42.dp,
     containerColor: Color,
     contentColor: Color,
     borderTopColor: Color,
@@ -78,7 +88,7 @@ private fun StyledIconButton(
 ) {
     FilledIconButton(
         onClick = onClick,
-        modifier = modifier.size(width = buttonWidth, height = 40.dp),
+        modifier = modifier.size(buttonSize),
         enabled = enabled,
         shape = CircleShape,
         colors = IconButtonDefaults.filledIconButtonColors(
@@ -96,8 +106,30 @@ private fun StyledIconButton(
                 ),
             contentAlignment = Alignment.Center,
         ) {
-            Box(Modifier.size(FlowIconSize.Default), contentAlignment = Alignment.Center) {
-                icon()
+            icon()
+        }
+    }
+}
+
+@Preview
+@Composable
+private fun StyledIconButtonPreview() {
+    FlowPreview {
+        Row(modifier = Modifier.padding(16.dp)) {
+            SolidOvalIconButton(onClick = {}) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = null,
+                    modifier = Modifier.size(FlowIconSize.Default)
+                )
+            }
+            Spacer(Modifier.width(16.dp))
+            ImageCircularIconButton(onClick = {}) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = null,
+                    modifier = Modifier.size(FlowIconSize.Default)
+                )
             }
         }
     }

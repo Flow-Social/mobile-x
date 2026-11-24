@@ -3,6 +3,24 @@ import UserNotifications
 import Shared
 
 class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    private let appIconPreferenceKey = "flow_app_icon"
+
+    override init() {
+        super.init()
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(appIconPreferenceChanged),
+            name: UserDefaults.didChangeNotification,
+            object: nil
+        )
+    }
+
+    @objc private func appIconPreferenceChanged() {
+        let mode = UserDefaults.standard.string(forKey: appIconPreferenceKey) ?? "DEFAULT"
+        let iconName: String? = mode == "DARK" ? "AppIconDark" : mode == "HALLOWEEN" ? "AppIconHalloween" : mode == "CHRISTMAS" ? "AppIconChristmas" : nil
+        guard UIApplication.shared.supportsAlternateIcons else { return }
+        UIApplication.shared.setAlternateIconName(iconName)
+    }
     func application(
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
