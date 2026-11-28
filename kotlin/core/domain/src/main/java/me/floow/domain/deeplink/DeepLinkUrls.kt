@@ -1,9 +1,10 @@
 package me.floow.domain.deeplink
 
 object DeepLinkUrls {
-    const val BASE_URL = "https://flow-social.github.io"
+    const val BASE_URL = "https://flow.setka.cyou"
+    const val GITHUB_BASE_URL = "https://flow-social.github.io"
     const val LEGACY_BASE_URL = "https://floow.me"
-    val SUPPORTED_BASE_URLS = listOf(BASE_URL, LEGACY_BASE_URL)
+    val SUPPORTED_BASE_URLS = listOf(BASE_URL, GITHUB_BASE_URL, LEGACY_BASE_URL)
 
     fun profileUrl(username: String): String = "$BASE_URL/$username"
 

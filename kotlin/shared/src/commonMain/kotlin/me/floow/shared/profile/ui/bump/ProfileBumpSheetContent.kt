@@ -54,7 +54,7 @@ import me.floow.uikit.util.Preview
 
 @Composable
 fun ProfileBumpContent(
-    profileQrData: String? = "https://floow.me/profile/bogdan",
+    profileQrData: String? = null,
     onShareLinkClick: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -69,7 +69,7 @@ fun ProfileBumpContent(
 @Composable
 private fun ProfileBumpContentPreview() {
     FlowPreview(darkTheme = false) {
-        ProfileBumpContent()
+        ProfileBumpContent(profileQrData = "https://flow.setka.cyou/profile/demo")
     }
 }
 
@@ -77,7 +77,7 @@ private fun ProfileBumpContentPreview() {
 @Composable
 private fun ProfileBumpContentDarkPreview() {
     FlowPreview(darkTheme = true) {
-        ProfileBumpContent()
+        ProfileBumpContent(profileQrData = "https://flow.setka.cyou/profile/demo")
     }
 }
 

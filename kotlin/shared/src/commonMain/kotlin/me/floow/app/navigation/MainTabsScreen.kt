@@ -123,7 +123,10 @@ fun MainTabsScreen(
                             onNavigateToCommentsWithPost?.invoke(post) ?: onNavigateToComments(post.id)
                         },
                         onSharePost = { post ->
-                            val url = "https://floow.me/${post.author.username?.value.orEmpty()}/${post.id}"
+                            val url = me.floow.domain.deeplink.DeepLinkUrls.postUrl(
+                                postId = post.id,
+                                username = post.author.username?.value
+                            )
                             me.floow.shared.platform.systemShareText(url)
                         },
                         manageLifecycle = isFeed,
@@ -206,7 +209,7 @@ fun MainTabsScreen(
                             onNavigateToChat(0L, target.userId, target.displayName, target.avatarUrl, false)
                         },
                         onShareProfileClick = { slug ->
-                            val url = "https://floow.me/$slug"
+                            val url = me.floow.domain.deeplink.DeepLinkUrls.profileUrl(slug)
                             me.floow.shared.platform.systemShareText(url)
                         },
                         onBumpClick = onNavigateToBump,

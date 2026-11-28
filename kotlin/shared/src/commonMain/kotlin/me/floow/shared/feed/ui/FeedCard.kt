@@ -132,7 +132,7 @@ internal fun SharedFeedPostCard(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             SharedPostHeader(post, recommendationReason, onProfileClick, onMoreClick, topCardColors)
-            val imageVariants = remember(post.id) { post.content.resolvedImageVariants() }
+            val imageVariants = remember(post.content) { post.content.resolvedImageVariants() }
             SharedImageGallery(
                 imageVariants = imageVariants,
                 hapticFeedback = hapticFeedback,

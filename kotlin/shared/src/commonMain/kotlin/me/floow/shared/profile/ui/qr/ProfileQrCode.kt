@@ -51,7 +51,7 @@ private fun ProfileQrCodePreview() {
     FlowPreview(darkTheme = false) {
         Box(Modifier.padding(16.dp)) {
             ProfileQrCode(
-                url = "https://floow.me/profile/bogdan",
+                url = "https://flow.setka.cyou/profile/demo",
                 modifier = Modifier.size(220.dp),
             )
         }
@@ -64,7 +64,7 @@ private fun ProfileQrCodeDarkPreview() {
     FlowPreview(darkTheme = true) {
         Box(Modifier.padding(16.dp)) {
             ProfileQrCode(
-                url = "https://floow.me/profile/bogdan",
+                url = "https://flow.setka.cyou/profile/demo",
                 modifier = Modifier.size(220.dp),
             )
         }

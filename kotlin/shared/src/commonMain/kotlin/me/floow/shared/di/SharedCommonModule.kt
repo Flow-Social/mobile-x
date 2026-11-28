@@ -124,9 +124,6 @@ val sharedCommonModule = module {
         )
     }
 
-    single<me.floow.shared.profile.image.LocalImageFileReader> { me.floow.shared.profile.image.createLocalImageFileReader() }
-    single<me.floow.domain.data.repos.PendingPostMediaStore> { me.floow.database.localstore.CommonPendingPostMediaStore() }
-    single<me.floow.domain.data.repos.PendingPostsSyncScheduler> { me.floow.database.localstore.CommonPendingPostsSyncScheduler { getOrNull() } }
     single<me.floow.shared.profile.uilogic.compose.PostComposerRepository> {
         me.floow.shared.profile.uilogic.compose.CommonPostComposerRepository(
             categoryCatalogRepository = get(),
@@ -140,15 +137,6 @@ val sharedCommonModule = module {
     }
     single<me.floow.domain.data.repos.CommentsReadCursorStore> {
         me.floow.shared.comments.CommonCommentsReadCursorStore(get(), get(), getOrNull())
-    }
-    single<me.floow.shared.profile.uilogic.edit.ProfileEditorRepository> {
-        me.floow.shared.profile.uilogic.edit.AndroidProfileEditorRepository(
-            profileRepository = get(),
-            profileLocalStore = get(),
-            usernameToIdCache = get(),
-            authenticationManager = get(),
-            authApi = get(),
-        )
     }
 
     factory { LoginViewModel(get()) }

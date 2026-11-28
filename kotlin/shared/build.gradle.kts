@@ -101,7 +101,7 @@ kotlin {
 
 android {
     namespace = "me.floow.shared"
-    compileSdk = 35
+    compileSdk = 37
 
     defaultConfig {
         minSdk = 28

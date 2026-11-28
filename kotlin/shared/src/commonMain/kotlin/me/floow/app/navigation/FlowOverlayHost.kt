@@ -259,9 +259,9 @@ fun FlowOverlayHost(
 
             is FlowOverlay.ProfileBump -> {
                 ProfileBumpSheetContent(
-                    profileQrData = "https://floow.me/profile/${currentOverlay.slug}",
+                    profileQrData = "${me.floow.domain.deeplink.DeepLinkUrls.BASE_URL}/profile/${currentOverlay.slug}",
                     onShareLinkClick = {
-                        val url = "https://floow.me/${currentOverlay.slug}"
+                        val url = me.floow.domain.deeplink.DeepLinkUrls.profileUrl(currentOverlay.slug)
                         me.floow.shared.platform.systemShareText(url)
                         overlayState.dismiss()
                     },

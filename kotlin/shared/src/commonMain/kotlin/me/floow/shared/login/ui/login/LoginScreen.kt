@@ -155,10 +155,10 @@ fun LoginScreen(
             ) {
                 TermsAndPolicyText(
                     onTermsClick = {
-                        openUrl("https://en.wikipedia.org/wiki/Terms_of_service")
+                        openUrl("https://flow.setka.cyou/terms")
                     },
                     onPrivacyClick = {
-                        openUrl("https://en.wikipedia.org/wiki/Privacy_policy")
+                        openUrl("https://flow.setka.cyou/privacy")
                     }
                 )
             }

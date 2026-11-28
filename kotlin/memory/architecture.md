@@ -5,7 +5,7 @@
 Все серверные компоненты развернуты на сервере:
 - **IP**: `31.77.9.57`
 - **SSH alias**: `ssh flow`
-- **Публичный SSL-домен**: `31.77.9.57.nip.io`
+- **Публичный SSL-домен Flow API**: `flow.setka.cyou` (legacy fallback: `31.77.9.57.nip.io`)
 
 ### На сервере работают:
 1. **Flow Backend (Go)**:
@@ -32,11 +32,11 @@
 
 Вся маршрутизация идет через единый Nginx:
 - **Конфигурация Flow**: `/etc/nginx/conf.d/flow.conf` (защищена от перезаписи сторонними деплоями).
-- **Порт 80 & 443 (`31.77.9.57.nip.io`)**:
+- **Порт 80 & 443 (`flow.setka.cyou` и `31.77.9.57.nip.io`)**:
   - `/api/v1/` -> `http://127.0.0.1:8080/api/v1/` (Flow REST + WebSocket)
   - `/api/v2/` -> `http://127.0.0.1:8080/api/v2/` (Flow REST + Realtime Chats)
-  - `/api/events` -> `http://127.0.0.1:5173` (SSE для `prostranstvo`)
-  - `/` -> `http://127.0.0.1:5173` (Фронтенд `prostranstvo`)
+  - `/api/events` -> `http://127.0.0.1:5173` (SSE для `prostranstvo`, только на `31.77.9.57.nip.io` / IP)
+  - `/` -> `http://127.0.0.1:5173` (Фронтенд `prostranstvo` на `31.77.9.57.nip.io`; на `flow.setka.cyou` отдаёт `404`)
 - **Порт 8081 SSL (`31.77.9.57.nip.io:8081`)**:
   - Проксирует на `http://127.0.0.1:3000` (Flow Admin Web).
   - Защищен HTTP Basic Auth (`auth_basic "Flow Admin"`, пароли в `/etc/nginx/.htpasswd`). Доступ открыт только по логину/паролю администратора.

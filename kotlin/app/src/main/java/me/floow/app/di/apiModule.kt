@@ -18,6 +18,7 @@ import me.floow.api.PushApiImpl
 import me.floow.api.PushTokensApiImpl
 import me.floow.api.UploadsApiImpl
 import me.floow.api.UsersApiImpl
+import me.floow.api.util.ApiConfig
 import me.floow.api.util.HttpClientProvider
 import me.floow.auth.GoogleOAuthImpl
 import me.floow.domain.api.AuthApi
@@ -38,11 +39,23 @@ import me.floow.domain.api.PushApi
 import me.floow.domain.api.PushTokensApi
 import me.floow.domain.api.UploadsApi
 import me.floow.domain.api.UsersApi
+import me.floow.domain.auth.AuthTokenState
 import me.floow.domain.auth.GoogleOAuth
+import me.floow.domain.auth.TokenStorage
 import org.koin.dsl.module
 
 val apiModule = module {
-    single<HttpClientProvider> { HttpClientProvider() }
+    single<HttpClientProvider> {
+        val tokenStorage = getOrNull<TokenStorage>()
+        HttpClientProvider {
+            refreshToken = { false }
+            onRefreshFailed = {
+                if (tokenStorage?.authState?.value is AuthTokenState.Authenticated) {
+                    tokenStorage.clearTokens()
+                }
+            }
+        }
+    }
     factory<BumpApi> { BumpApiImpl(get(), get(), get(), get()) }
     factory<ProfileApi> { ProfileApiImpl(get(), get(), get(), get()) }
     factory<AuthApi> { AuthApiImpl(get(), get(), get()) }

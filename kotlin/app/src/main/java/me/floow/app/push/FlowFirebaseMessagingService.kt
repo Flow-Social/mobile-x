@@ -106,7 +106,11 @@ class FlowFirebaseMessagingService : FirebaseMessagingService() {
 			)
 		}
 
-		NotificationManagerCompat.from(this).notify(notificationId, builder.build())
+		try {
+			NotificationManagerCompat.from(this).notify(notificationId, builder.build())
+		} catch (_: SecurityException) {
+			// Permission revoked concurrently
+		}
     }
 
 	override fun onDestroy() {
