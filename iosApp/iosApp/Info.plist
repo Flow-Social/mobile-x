@@ -62,17 +62,6 @@
 	<string>Flow требуется доступ к микрофону для записи голосовых сообщений и видеокружочков</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Flow требуется доступ к галерее для выбора фотографий для постов и аватара</string>
-	<key>CFBundleIcons</key>
-	<dict>
-		<key>CFBundlePrimaryIcon</key>
-		<dict><key>CFBundleIconFiles</key><array><string>AppIcon</string></array><key>CFBundleIconName</key><string>AppIcon</string></dict>
-		<key>CFBundleAlternateIcons</key>
-		<dict>
-			<key>AppIconDark</key><dict><key>CFBundleIconFiles</key><array><string>AppIconDark</string></array></dict>
-			<key>AppIconHalloween</key><dict><key>CFBundleIconFiles</key><array><string>AppIconHalloween</string></array></dict>
-			<key>AppIconChristmas</key><dict><key>CFBundleIconFiles</key><array><string>AppIconChristmas</string></array></dict>
-		</dict>
-	</dict>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
