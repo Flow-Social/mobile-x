@@ -38,6 +38,7 @@ class AndroidChatsListRepository(
 	private val notificationsRealtimeRepository: NotificationsRealtimeRepository,
 	private val presenceRepository: PresenceRepository,
 	private val authenticationManager: AuthenticationManager,
+	private val sessionCache: me.floow.shared.chats.uilogic.session.SharedChatSessionCache? = null,
 	private val activityStore: ConversationActivityStore = ConversationActivityStore(),
 	private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
 ) : ChatsListRepository {
@@ -212,6 +213,7 @@ class AndroidChatsListRepository(
 	override suspend fun deleteConversation(conversationId: Long, forEveryone: Boolean): Result<Unit> = runCatching {
 		when (chatsRepository.deleteConversation(conversationId, forEveryone)) {
 			is UpdateDataResponse.Success -> {
+				sessionCache?.forgetThread(conversationId)
 				latestConversations = latestConversations.filterNot { it.id == conversationId }
 				publishChats()
 			}

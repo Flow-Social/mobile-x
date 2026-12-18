@@ -857,6 +857,7 @@ private fun me.floow.domain.api.models.ChatMessageItem.toDirectChatMessage(): me
         clientMessageId = clientMessageId,
         replyToMessageId = replyToMessageId,
         replyToMessageText = replyToMessageText,
+		forwardedFrom = forwardedFrom,
         isPinned = isPinned,
         pinnedAt = pinnedAt,
         pinnedByUserId = pinnedByUserId,

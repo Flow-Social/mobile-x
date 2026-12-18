@@ -67,6 +67,7 @@ fun SharedCommentsRoute(
 	onBackClick: () -> Unit,
 	onAuthorClick: (String) -> Unit = {},
 	onCopyText: (String) -> Unit = {},
+	onForward: ((List<Long>) -> Unit)? = null,
 	onCommentCountDelta: (postId: String, delta: Int) -> Unit = { _, _ -> },
 	component: CommentsRouteComponent,
 	mediaTransferStore: PostMediaTransferStore,
@@ -118,7 +119,25 @@ fun SharedCommentsRoute(
 			.orEmpty()
 	}
 	var contextMenuMessageId by remember(hasDataState?.timelineSessionToken) { mutableStateOf<Long?>(null) }
-	var deleteConfirmationId by remember(hasDataState?.timelineSessionToken) { mutableStateOf<Long?>(null) }
+	var pendingDelete by remember(initialData.postId) { mutableStateOf(emptyList<Long>()) }
+    var selected by remember(initialData.postId) { mutableStateOf(emptySet<Long>()) }
+    fun toggle(id: Long) {
+        if (id <= 0 || messagesById[id] is PostPreviewMessage) return
+        selected = if (id in selected) selected - id else selected + id
+    }
+    LaunchedEffect(messagesById) { selected = selected.intersect(messagesById.keys) }
+    val selection = remember(selected, messagesById) {
+        val items = selected.mapNotNull(messagesById::get).sortedBy { it.id }
+        val text = items.map { it.messageText }.filter { it.isNotBlank() }.joinToString("\n")
+        me.floow.uikit.chat.model.ChatSelectionState(
+            selected, items.size, text.isNotBlank(), items.isNotEmpty() && items.all {
+                ChatContextMenuAction.Delete in component.resolveContextMenuActions(it)
+            }, text
+        )
+    }
+    fun menuActions(message: ChatMessage) = component.resolveContextMenuActions(message)
+        .filterNot { it == ChatContextMenuAction.Forward && onForward == null }
+
 	var contextMenuAnchorRect by remember(hasDataState?.timelineSessionToken) { mutableStateOf<Rect?>(null) }
 	var contextMenuHighlightRect by remember(hasDataState?.timelineSessionToken) { mutableStateOf<Rect?>(null) }
 
@@ -287,17 +306,21 @@ fun SharedCommentsRoute(
 		avatarUrl = null,
 		isSavedMessages = false,
 		onBackClick = onBackClick,
-		isSelectionMode = false,
-		selectedCount = 0,
-		canCopySelection = false,
-		canDeleteSelection = false,
-		onSelectionCloseClick = {},
-		onCopySelectionClick = {},
-		onDeleteSelectionClick = {},
-		selectedCountLabel = "",
-		closeContentDescription = "",
-		copyContentDescription = "",
-		deleteContentDescription = "",
+        isSelectionMode = selection.isSelectionMode,
+        selectedCount = selection.selectedCount,
+        canCopySelection = selection.canCopy,
+        canDeleteSelection = selection.canDelete,
+        onSelectionCloseClick = { selected = emptySet() },
+        onCopySelectionClick = { onCopyText(selection.copyText)
+            selected = emptySet() },
+        onForwardSelectionClick = onForward?.let { forward ->
+            { forward(selected.sorted()) }
+        },
+        onDeleteSelectionClick = { pendingDelete = selected.toList() },
+        selectedCountLabel = "Выбрано ${selection.selectedCount}",
+        closeContentDescription = "Закрыть выбор",
+        copyContentDescription = "Скопировать",
+        deleteContentDescription = "Удалить",
 		showInputBar = true,
 		inputController = inputController,
 		actualImeHeightPx = actualImeHeightPx,
@@ -360,10 +383,10 @@ fun SharedCommentsRoute(
 					val currentHasDataState = hasDataState ?: return@ChatScreenBody
 						Box {
 						HasDataState(
- 						state = currentHasDataState,
- 						onChatBubbleClick = {},
+						state = currentHasDataState.copy(selectionState = selection),
+						onChatBubbleClick = { if (selection.isSelectionMode) toggle(it.id) },
 						onChatBubbleLongClick = {},
-						onToggleSelection = {},
+						onToggleSelection = ::toggle,
 						onMessageActionClick = null,
 						onAvatarClick = { message ->
 							when (message) {
@@ -443,7 +466,7 @@ fun SharedCommentsRoute(
 						onAnchorRestoreSettled = { _, _ -> },
 						onAnchorRestoreTimedOut = {},
 						suspendInitialPlacement = hasInitialTarget && !isInitialTargetResolved,
-						resolveContextMenuActions = component::resolveContextMenuActions,
+						resolveContextMenuActions = ::menuActions,
 						onContextMenuOpenRequest = { message, anchorRect, highlightRect, _ ->
 							contextMenuMessageId = message.id
 							contextMenuAnchorRect = anchorRect
@@ -494,7 +517,7 @@ fun SharedCommentsRoute(
 			val menuTargetMessage = contextMenuMessageId?.let(messagesById::get)
 			if (menuTargetMessage != null) {
 				MessageContextMenuOverlay(
-					actions = component.resolveContextMenuActions(menuTargetMessage),
+					actions = menuActions(menuTargetMessage),
 					anchorRect = contextMenuAnchorRect,
 					highlightRect = contextMenuHighlightRect,
 					messageViewport = viewport,
@@ -507,11 +530,12 @@ fun SharedCommentsRoute(
 								}
 							}
 							ChatContextMenuAction.Edit -> component.startEditingComment(menuTargetMessage.id, menuTargetMessage.messageText)
-							ChatContextMenuAction.Delete -> deleteConfirmationId = menuTargetMessage.id
+							ChatContextMenuAction.Delete -> pendingDelete = listOf(menuTargetMessage.id)
+                            ChatContextMenuAction.Forward -> onForward?.invoke(listOf(menuTargetMessage.id))
 							ChatContextMenuAction.Retry -> component.retrySend(menuTargetMessage)
 							ChatContextMenuAction.Pin,
-							ChatContextMenuAction.Unpin,
-							ChatContextMenuAction.Select -> Unit
+							ChatContextMenuAction.Unpin -> Unit
+                            ChatContextMenuAction.Select -> toggle(menuTargetMessage.id)
 						}
 						contextMenuMessageId = null
 						contextMenuAnchorRect = null
@@ -529,18 +553,19 @@ fun SharedCommentsRoute(
 		modifier = modifier.fillMaxSize()
 	)
 
-	deleteConfirmationId?.let { id ->
+	if (pendingDelete.isNotEmpty()) {
 		AlertDialog(
-			onDismissRequest = { deleteConfirmationId = null },
-			title = { Text("Удалить комментарий?") },
+			onDismissRequest = { pendingDelete = emptyList() },
+			title = { Text(if (pendingDelete.size == 1) "Удалить комментарий?" else "Удалить выбранные комментарии?") },
 			confirmButton = {
 				TextButton(onClick = {
-					deleteConfirmationId = null
-					component.deleteComment(id)
+					pendingDelete.forEach(component::deleteComment)
+                    pendingDelete = emptyList()
+                    selected = emptySet()
 				}) { Text("Удалить") }
 			},
 			dismissButton = {
-				TextButton(onClick = { deleteConfirmationId = null }) { Text("Отмена") }
+				TextButton(onClick = { pendingDelete = emptyList() }) { Text("Отмена") }
 			},
 		)
 	}

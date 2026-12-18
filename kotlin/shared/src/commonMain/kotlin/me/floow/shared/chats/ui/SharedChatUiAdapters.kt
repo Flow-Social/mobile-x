@@ -316,6 +316,7 @@ private fun ChatMessageItemModel.toChatMessage(): ChatMessage {
 	if (image != null) {
 		return ImageMessage(
 			id = id,
+			forwardedFrom = forwardedFrom,
 			uiKey = clientMessageId?.let { "cmid_$it" } ?: "msg_$id",
 			clientMessageId = clientMessageId,
 			messageText = imageCaption(),
@@ -348,6 +349,7 @@ private fun ChatMessageItemModel.toChatMessage(): ChatMessage {
 	if (videoCircle != null) {
 		return VideoCircleOutMessage(
 			id = id,
+			forwardedFrom = forwardedFrom,
 			uiKey = clientMessageId?.let { "cmid_$it" } ?: "msg_$id",
 			clientMessageId = clientMessageId,
 			messageText = text,
@@ -371,6 +373,7 @@ private fun ChatMessageItemModel.toChatMessage(): ChatMessage {
 	if (voice != null) {
 		return VoiceMessage(
 			id = id,
+			forwardedFrom = forwardedFrom,
 			uiKey = clientMessageId?.let { "cmid_$it" } ?: "msg_$id",
 			clientMessageId = clientMessageId,
 			messageText = text,
@@ -391,6 +394,7 @@ private fun ChatMessageItemModel.toChatMessage(): ChatMessage {
 	if (postPreview != null) {
 		return PostPreviewMessage(
 			id = id,
+			forwardedFrom = forwardedFrom,
 			uiKey = clientMessageId?.let { "cmid_$it" } ?: "msg_$id",
 			clientMessageId = clientMessageId,
 			messageText = text,
@@ -413,6 +417,7 @@ private fun ChatMessageItemModel.toChatMessage(): ChatMessage {
 	return when {
 		isOutgoing && replyToMessageId != null -> ReplyOutMessage(
 			id = id,
+			forwardedFrom = forwardedFrom,
 			uiKey = clientMessageId?.let { "cmid_$it" } ?: "msg_$id",
 			clientMessageId = clientMessageId,
 			messageText = text,
@@ -426,6 +431,7 @@ private fun ChatMessageItemModel.toChatMessage(): ChatMessage {
 
 		!isOutgoing && replyToMessageId != null -> ReplyInMessage(
 			id = id,
+			forwardedFrom = forwardedFrom,
 			uiKey = clientMessageId?.let { "cmid_$it" } ?: "msg_$id",
 			clientMessageId = clientMessageId,
 			messageText = text,
@@ -441,6 +447,7 @@ private fun ChatMessageItemModel.toChatMessage(): ChatMessage {
 
 		isOutgoing -> PrimaryOutMessage(
 			id = id,
+			forwardedFrom = forwardedFrom,
 			uiKey = clientMessageId?.let { "cmid_$it" } ?: "msg_$id",
 			clientMessageId = clientMessageId,
 			messageText = text,
@@ -452,6 +459,7 @@ private fun ChatMessageItemModel.toChatMessage(): ChatMessage {
 
 		else -> PrimaryInMessage(
 			id = id,
+			forwardedFrom = forwardedFrom,
 			uiKey = clientMessageId?.let { "cmid_$it" } ?: "msg_$id",
 			clientMessageId = clientMessageId,
 			messageText = text,

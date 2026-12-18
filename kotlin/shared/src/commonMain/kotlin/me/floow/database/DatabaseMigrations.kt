@@ -1151,6 +1151,12 @@ object DatabaseMigrations {
         }
     }
 
+    val MIGRATION_39_40 = object : Migration(39, 40) {
+        override fun migrate(connection: SQLiteConnection) {
+            connection.execSQL("ALTER TABLE direct_chat_messages ADD COLUMN forwarded_from TEXT")
+        }
+    }
+
     val ALL_MIGRATIONS = arrayOf(
         MIGRATION_1_2,
         MIGRATION_2_3,
@@ -1190,5 +1196,6 @@ object DatabaseMigrations {
         MIGRATION_36_37,
         MIGRATION_37_38,
         MIGRATION_38_39,
+        MIGRATION_39_40,
     )
 }

@@ -149,13 +149,13 @@ fun ChatHeaderBar(
 			if (onTrailingClick != null) {
 				Box(
 					modifier = Modifier
-						.size(24.dp)
+						.size(44.dp)
 						.clickable(onClick = onTrailingClick),
 					contentAlignment = Alignment.Center,
 				) {
 					Icon(
-						painter = painterResource(Res.drawable.dropdown_icon),
-						contentDescription = null,
+						imageVector = me.floow.assetboard.coreuikit.AssetIconsFilledMoreVert,
+						contentDescription = "Меню чата",
 					)
 				}
 			}

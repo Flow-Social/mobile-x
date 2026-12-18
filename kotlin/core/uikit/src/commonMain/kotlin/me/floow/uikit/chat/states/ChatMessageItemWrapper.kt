@@ -375,6 +375,16 @@ internal fun LazyItemScope.ChatMessageItemWrapper(
 		}
 
 
+        message.forwardedFrom?.let { name ->
+            androidx.compose.material3.Text(
+                text = "Переслано от $name",
+                style = androidx.compose.material3.MaterialTheme.typography.labelMedium,
+                color = androidx.compose.material3.MaterialTheme.colorScheme.primary,
+                maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                modifier = Modifier.align(if (isOut) Alignment.End else Alignment.Start)
+                    .padding(horizontal = 18.dp, vertical = 3.dp)
+            )
+        }
         val mediaQuote = message.quote
         if ((isImage || isVoice || isVideoCircle || isPostPreview) && mediaQuote != null) {
             Row(

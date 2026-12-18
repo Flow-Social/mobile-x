@@ -281,6 +281,7 @@ private fun MessageContextMenuItem(
 
 private val ChatContextMenuAction.icon: ImageVector
 	get() = when (this) {
+		ChatContextMenuAction.Forward -> me.floow.assetboard.coreuikit.AssetIconsAutoMirroredFilledArrowBack
 		ChatContextMenuAction.Reply -> me.floow.assetboard.coreuikit.AssetIconsOutlinedContentCopy
 		ChatContextMenuAction.Pin,
 		ChatContextMenuAction.Unpin -> me.floow.assetboard.coreuikit.AssetIconsOutlinedPushPin
@@ -293,6 +294,7 @@ private val ChatContextMenuAction.icon: ImageVector
 
 internal val ChatContextMenuAction.labelResId: Int
 	get() = when (this) {
+		ChatContextMenuAction.Forward -> R.string.chat_menu_forward
 		ChatContextMenuAction.Reply -> R.string.chat_menu_reply
 		ChatContextMenuAction.Pin -> R.string.chat_menu_pin
 		ChatContextMenuAction.Unpin -> R.string.chat_menu_unpin

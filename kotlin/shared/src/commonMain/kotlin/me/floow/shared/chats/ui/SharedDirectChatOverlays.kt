@@ -43,6 +43,7 @@ internal class DirectChatImageViewerHost(
 	var viewerImages by mutableStateOf<List<String>>(emptyList())
 	var viewerOriginKeys by mutableStateOf<List<String>>(emptyList())
 	val liveOrigins: SnapshotStateMap<String, SharedImageOrigin> = mutableStateMapOf()
+	var imageIds: List<Long> = emptyList()
 	var activeViewerMessageKey by mutableStateOf<String?>(null)
 	var hiddenImageIndex by mutableStateOf<Int?>(null)
 	var activeOpeningPainter by mutableStateOf<Painter?>(null)
@@ -82,6 +83,7 @@ internal class DirectChatImageViewerHost(
 					viewerState.reduce(action, viewerImages.size)
 					hiddenImageIndex = null
 					viewerImages = emptyList()
+					imageIds = emptyList()
 					viewerOriginKeys = emptyList()
 					activeViewerMessageKey = null
 					activeOpeningPainter = null
@@ -111,6 +113,7 @@ internal class DirectChatImageViewerHost(
 	fun open(
 		messageUiKey: String,
 		urls: List<String>,
+		imageIds: List<Long>,
 		originKeys: List<String>,
 		page: Int,
 		item: ChatImageItem?,
@@ -119,6 +122,7 @@ internal class DirectChatImageViewerHost(
 	) {
 		activeViewerMessageKey = messageUiKey
 		viewerImages = urls
+		this.imageIds = imageIds
 		viewerOriginKeys = originKeys
 		activeOpeningPainter = painter
 		val imageAspect = resolveChatImageAspect(item, painter, bounds)
@@ -193,6 +197,8 @@ internal fun DirectChatOverlays(
 	onDismissDeleteSelection: () -> Unit,
 	onClearSelectionUi: () -> Unit,
 	imageViewerHost: DirectChatImageViewerHost,
+    onForwardImage: (Long) -> Unit,
+    onDeleteImage: (Long) -> Unit,
 ) {
 	if (isAttachmentPickerVisible) {
 		ChatAttachmentPickerModal(
@@ -289,11 +295,36 @@ internal fun DirectChatOverlays(
 
 	val currentViewerModel = imageViewerHost.modelOrNull()
 	if (currentViewerModel != null && imageViewerHost.isOpen) {
+        var menuId by remember { mutableStateOf<Long?>(null) }
+        val save = rememberSaveChatPhoto()
 		FullscreenImageViewer(
 			model = currentViewerModel,
 			state = imageViewerHost.viewerState,
-			onAction = imageViewerHost.hostedViewer.onAction,
-			modifier = Modifier.fillMaxSize(),
-		)
-	}
+			onAction = { action ->
+                if (action == FullscreenImageViewerAction.MenuClick) {
+                    menuId = imageViewerHost.imageIds.getOrNull(imageViewerHost.viewerState.page)
+                } else imageViewerHost.hostedViewer.onAction(action)
+            },
+            modifier = Modifier.fillMaxSize(),
+        )
+        menuId?.let { id ->
+            val message = messagesById[id]
+            val image = message?.content as? ChatMessageContent.Image
+            val url = image?.remoteUrl?.takeIf { it.isNotBlank() } ?: image?.localPath
+            ChatActionMenu(id, "Фотография", { menuId = null },
+                download = url?.let { source -> { menuId = null
+                    save(source) } },
+                forward = if (message != null && !message.isDeleted && id > 0) ({
+                    menuId = null
+                    imageViewerHost.requestClose()
+                    onForwardImage(id)
+                }) else null,
+                delete = if (message?.isOutgoing == true && !message.isDeleted) ({
+                    menuId = null
+                    imageViewerHost.requestClose()
+                    onDeleteImage(id)
+                }) else null,
+            )
+        }
+    }
 }

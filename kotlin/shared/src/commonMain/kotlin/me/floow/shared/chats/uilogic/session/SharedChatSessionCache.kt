@@ -31,6 +31,12 @@ class SharedChatSessionCache {
 		savedMessagesConversationId = null
 	}
 
+    fun forgetThread(id: Long) {
+        threadSnapshotsByConversationId.remove(id)
+        conversationIdByPeerUserId.entries.removeAll { it.value == id }
+        _chats.value = _chats.value?.filterNot { it.conversationId == id }
+    }
+
 	fun updateChats(items: List<ChatListItemModel>) {
 		_chats.value = items
 	}

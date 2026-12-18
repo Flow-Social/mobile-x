@@ -43,7 +43,7 @@ import me.floow.database.dbo.RepliesInboxNotificationEntity
         PendingPostMutationEntity::class,
         PendingCommentEntity::class,
     ],
-    version = 39,
+    version = 40,
     exportSchema = true
 )
 @ConstructedBy(AppDatabaseConstructor::class)

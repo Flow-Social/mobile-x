@@ -64,9 +64,6 @@ class CommentsStateHolder(
 ) : CommentsRouteComponent {
 	override fun resolveContextMenuActions(message: ChatMessage): List<ChatContextMenuAction> {
 		return message.resolveDefaultContextMenuActions()
-			.filterNot { action ->
-				action == ChatContextMenuAction.Pin || action == ChatContextMenuAction.Unpin
-			}
 	}
 
 	private val _state = MutableStateFlow(CommentsVmState())

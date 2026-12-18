@@ -18,6 +18,7 @@ data class ChatMessageItem(
 	val clientMessageId: String? = null,
 	val replyToMessageId: Long?,
 	val replyToMessageText: String?,
+	val forwardedFrom: String? = null,
 	val isPinned: Boolean,
 	val pinnedAt: Long?,
 	val pinnedByUserId: String?,

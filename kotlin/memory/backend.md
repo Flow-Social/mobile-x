@@ -134,3 +134,7 @@
 ## Presence: истечение сессий
 
 - Чтение текущего статуса не удаляет истёкшие сессии. Фоновая проверка публикует offline после удаления последней из них и сохраняет время последнего подтверждённого heartbeat. В Redis сессии истекают по score в sorted set; ключ удаляется при удалении последней записи.
+
+### Пересылка и поиск в переписке
+- POST /chats/conversations/{id}/messages принимает forward с одним числовым message_id или comment_id и флагом hide_author. Для повтора используется прежний client_message_id. Автор виден через forwarded_from, Room 40 хранит его в direct_chat_messages.
+- GET /chats/conversations/{id}/messages поддерживает search и before_id. Результаты поиска не подменяют окно истории.

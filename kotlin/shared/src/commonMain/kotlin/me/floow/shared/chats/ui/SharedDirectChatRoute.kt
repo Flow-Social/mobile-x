@@ -257,12 +257,12 @@ internal fun SharedDirectChatRoute(
 			.filter(String::isNotBlank)
 			.joinToString(separator = "\n")
 	}
-	val selectionState = remember(selectedMessageIds, selectedCopyText) {
+	val selectionState = remember(selectedMessageIds, selectedCopyText, selectedMessages) {
 		ChatSelectionState(
 			selectedMessageIds = selectedMessageIds,
 			selectedCount = selectedMessageIds.size,
 			canCopy = selectedCopyText.isNotBlank(),
-			canDelete = selectedMessageIds.isNotEmpty(),
+			canDelete = selectedMessages.isNotEmpty() && selectedMessages.all { it.isOutgoing && !it.isDeleted },
 			copyText = selectedCopyText,
 		)
 	}
@@ -343,7 +343,14 @@ internal fun SharedDirectChatRoute(
 		bubbleCornerRadiusPx = bubbleCornerRadiusPx,
 	)
 
-	val internalRecordingState by mediaHost.internalRecordingStateHolder.state.collectAsState()
+	var showMenu by remember(stateHolder) { mutableStateOf(false) }
+    var showSearch by remember(stateHolder) { mutableStateOf(false) }
+    var confirmDelete by remember(stateHolder) { mutableStateOf(false) }
+    var deleting by remember(stateHolder) { mutableStateOf(false) }
+    var forwarding by remember(stateHolder) { mutableStateOf(emptyList<Long>()) }
+    val conversationId = stateHolder.activeConversationIdOrNull() ?: playbackConversationId
+    val listRepository = koinInject<me.floow.shared.chats.uilogic.ChatsListRepository>()
+    val internalRecordingState by mediaHost.internalRecordingStateHolder.state.collectAsState()
 	val effectiveRecordingState = recordingState ?: internalRecordingState
 	val effectiveRecordButtonMode = recordButtonMode ?: mediaHost.internalRecordButtonMode
 	val effectiveRecordButtonModeToggle = onRecordButtonModeToggle ?: mediaHost::toggleRecordButtonMode
@@ -497,7 +504,11 @@ internal fun SharedDirectChatRoute(
 			messagesById[messageId]?.let { resolveContextMenuActions(it, canEdit = editTarget(it) != null) }.orEmpty()
 		},
 		onBackClick = onBackClick,
-		onHeaderClick = onHeaderClick,
+		onHeaderClick = if (initialRequest.isSavedMessages) null else onHeaderClick,
+        onMoreClick = if (deleting) null else ({ showMenu = true }),
+        onForwardSelectionClick = if (selectedMessages.isNotEmpty() && selectedMessages.all { it.id > 0 && !it.isDeleted }) ({
+            forwarding = selectedMessages.map { it.id }.sorted()
+        }) else null,
 		onInputChange = stateHolder::updateInput,
 		onSendClick = {
 			if (!editingMessage && effectiveImageDrafts.isNotEmpty()) {
@@ -545,7 +556,13 @@ internal fun SharedDirectChatRoute(
 			val message = contextMenuMessage ?: return@SharedDirectChatScreen
 			clearContextMenuState()
 			when (action) {
-				ChatContextMenuAction.Reply -> {
+				ChatContextMenuAction.Forward -> {
+                    val group = (message.content as? ChatMessageContent.Image)?.groupId?.takeIf { it.isNotBlank() }
+                    forwarding = if (group == null) listOf(message.id) else currentMessages
+                        .filter { (it.content as? ChatMessageContent.Image)?.groupId == group && it.id > 0 && !it.isDeleted }
+                        .sortedBy { (it.content as ChatMessageContent.Image).position }.map { it.id }
+                }
+                ChatContextMenuAction.Reply -> {
 					onReplyCreatedFeedback()
 					stateHolder.addReply(message.id)
 				}
@@ -699,8 +716,40 @@ internal fun SharedDirectChatRoute(
 		selectedMessageIds = selectedMessageIds,
 		onDismissDeleteSelection = { isDeleteSelectionConfirmationVisible = false },
 		onClearSelectionUi = ::clearSelectionUiState,
-		imageViewerHost = imageViewerHost,
-	)
+        imageViewerHost = imageViewerHost,
+        onForwardImage = { forwarding = listOf(it) },
+        onDeleteImage = { pendingDeleteMessageId = it },
+    )
+    val title = state.headerOrNull()?.title ?: initialRequest.peerDisplayName
+    if (showMenu) ChatActionMenu(
+        id = conversationId ?: 0L, title = title, onClose = { showMenu = false },
+        profile = if (!initialRequest.isSavedMessages && onHeaderClick != null) ({
+            showMenu = false
+            onHeaderClick()
+        }) else null,
+        search = if (conversationId != null) ({ showMenu = false
+            showSearch = true }) else null,
+        delete = if (!initialRequest.isSavedMessages && conversationId != null) ({ showMenu = false
+            confirmDelete = true }) else null,
+    )
+    if (showSearch && conversationId != null) ChatSearchSheet(conversationId, { showSearch = false }) {
+        showSearch = false
+        stateHolder.jumpToMessage(it)
+    }
+    if (confirmDelete && conversationId != null) DeleteConversationSheet(conversationId, title, { confirmDelete = false }) { both ->
+        confirmDelete = false
+        deleting = true
+        scope.launch {
+            val deleted = listRepository.deleteConversation(conversationId, both)
+            deleting = false
+            if (deleted.isSuccess) onBackClick() else snackbarHostState.showSnackbar("Не удалось удалить диалог")
+        }
+    }
+    if (forwarding.isNotEmpty()) ForwardMessagesSheet(forwarding, false, { forwarding = emptyList() }) {
+        forwarding = emptyList()
+        clearSelectionUiState()
+        scope.launch { snackbarHostState.showSnackbar("Переслано") }
+    }
 }
 
 private fun candidateContextBoundsKeys(
@@ -744,24 +793,9 @@ private fun ChatMessageItemModel.uiMessageKey(): String {
 }
 
 private fun resolveContextMenuActions(message: ChatMessageItemModel, canEdit: Boolean): List<ChatContextMenuAction> {
-	val hasServerId = message.id > 0L
-	val isPendingOutgoing = message.isOutgoing && !hasServerId && !message.clientMessageId.isNullOrBlank()
-	return buildList {
-		if (!message.isDeleted && !isPendingOutgoing) {
-			add(ChatContextMenuAction.Reply)
-			if (message.isPinned) add(ChatContextMenuAction.Unpin) else add(ChatContextMenuAction.Pin)
-		}
-		if (message.text.isNotBlank()) {
-			add(ChatContextMenuAction.CopyText)
-		}
-		if (message.isOutgoing && !message.isDeleted && hasServerId) {
-			if (canEdit) add(ChatContextMenuAction.Edit)
-			add(ChatContextMenuAction.Delete)
-		} else if (isPendingOutgoing && !message.isDeleted) {
-			add(ChatContextMenuAction.Delete)
-		}
-		if (isPendingOutgoing && message.deliveryState == ChatDeliveryState.FAILED) {
-			add(ChatContextMenuAction.Retry)
-		}
-	}
+    if (message.isDeleted) return emptyList()
+    return me.floow.uikit.chat.model.messageActions(
+        message.id, message.isOutgoing, message.text.isNotBlank(),
+        message.deliveryState == ChatDeliveryState.FAILED, canEdit && message.forwardedFrom == null, pinned = message.isPinned,
+    )
 }

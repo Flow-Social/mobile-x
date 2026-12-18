@@ -253,6 +253,7 @@ internal fun DirectChatImageAlbumBubble(
 				imageViewerHost.open(
 					messageUiKey = albumMessage.uiKey,
 					urls = allUrls,
+					imageIds = albumMessage.images.map { it.id },
 					originKeys = originKeys,
 					page = index,
 					item = item,

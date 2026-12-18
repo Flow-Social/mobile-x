@@ -4,6 +4,7 @@
     <string name="but_it_will_be_soon_we_promise">Но скоро будет, обещаем!</string>
     <string name="chat_menu_pin">Закрепить</string>
     <string name="chat_menu_unpin">Открепить</string>
+    <string name="chat_menu_forward">Переслать</string>
     <string name="chat_menu_reply">Ответить</string>
     <string name="chat_menu_copy_text">Скопировать</string>
     <string name="chat_menu_edit">Редактировать</string>

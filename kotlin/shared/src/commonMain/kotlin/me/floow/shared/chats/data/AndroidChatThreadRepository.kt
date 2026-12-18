@@ -794,6 +794,7 @@ internal fun DirectChatMessage.toItemModel(selfUserId: String?): ChatMessageItem
 		isOutgoing = isOutgoing,
 		replyToMessageId = replyToMessageId,
 		replyToMessageText = replyToMessageText,
+		forwardedFrom = forwardedFrom,
 		isPinned = isPinned,
 		pinnedAtMillis = pinnedAt,
 		isDeleted = false,

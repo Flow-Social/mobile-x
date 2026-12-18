@@ -91,6 +91,7 @@ val sharedCommonModule = module {
 
     single<ChatsListRepository> {
         AndroidChatsListRepository(
+            sessionCache = get(),
             chatsRepository = get(),
             notificationsRealtimeRepository = get(),
             presenceRepository = get(),

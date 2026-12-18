@@ -53,6 +53,8 @@ internal fun SubscreenContent(
     onPresentFullscreenViewer: (HostedFullscreenImageViewer?) -> Unit,
     onOpenPlaybackMessage: (ChatPlaybackTarget) -> Unit,
 ) {
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val copyText: (String) -> Unit = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(it)) }
     val overlayClose = LocalSwipeBackOverlayClose.current
     val handleBack: () -> Unit = {
         if (overlayClose != null) overlayClose() else onClose()
@@ -79,6 +81,7 @@ internal fun SubscreenContent(
             val directChatStateHolder = koinInject<DirectChatStateHolder>()
             val isSaved = subscreen.isSavedMessages || subscreen.conversationId == 100L || subscreen.peerUserId == "saved" || subscreen.peerUserId == "self"
             SharedDirectChatRoute(
+                onCopyText = copyText,
                 stateHolder = directChatStateHolder,
                 showVideoSurface = isTopScreen,
                 onOpenPlaybackMessage = onOpenPlaybackMessage,
@@ -217,7 +220,10 @@ internal fun SubscreenContent(
                 }
             }
 
+            val forwarding = remember(subscreen.postId) { mutableStateOf(emptyList<Long>()) }
             SharedCommentsRoute(
+                onCopyText = copyText,
+                onForward = { forwarding.value = it },
                 initialData = initialCommentsData.copy(
                     fallbackTargetCommentId = subscreen.fallbackCommentId?.toLongOrNull()?.let(::CommentId),
                 ),
@@ -231,6 +237,11 @@ internal fun SubscreenContent(
                 commentsPhotoSubtitle = "Фото",
                 modifier = Modifier.fillMaxSize(),
             )
+            if (forwarding.value.isNotEmpty()) {
+                me.floow.shared.chats.ui.ForwardMessagesSheet(forwarding.value, true,
+                    onClose = { forwarding.value = emptyList() },
+                    onSent = { forwarding.value = emptyList() })
+            }
         }
 
         is FlowSubscreen.PostDetail -> {

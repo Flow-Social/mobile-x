@@ -18,6 +18,9 @@ import me.floow.domain.api.models.ChatsUnpinMessageResponse
 import me.floow.domain.api.models.ChatsUpdateMessageResponse
 
 interface ChatsApi {
+    suspend fun forwardMessage(conversationId: Long, sourceId: Long, comment: Boolean, hideAuthor: Boolean, key: String): ChatsSendMessageResponse = ChatsSendMessageResponse.Error
+    suspend fun searchMessages(conversationId: Long, query: String, beforeId: Long?): ChatsGetMessagesResponse = ChatsGetMessagesResponse.Error
+
 	suspend fun getOrCreateDirectConversation(peerUserId: String): ChatsGetOrCreateDirectResponse
 
 	suspend fun getOrCreateSavedMessagesConversation(): ChatsGetOrCreateDirectResponse

@@ -4,6 +4,7 @@
     <string name="but_it_will_be_soon_we_promise">But it will be soon, we promise!</string>
     <string name="chat_menu_pin">Pin</string>
     <string name="chat_menu_unpin">Unpin</string>
+    <string name="chat_menu_forward">Forward</string>
     <string name="chat_menu_reply">Reply</string>
     <string name="chat_menu_copy_text">Copy</string>
     <string name="chat_menu_edit">Edit</string>

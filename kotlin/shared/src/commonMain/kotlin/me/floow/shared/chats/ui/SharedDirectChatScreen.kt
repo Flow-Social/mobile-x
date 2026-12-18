@@ -85,6 +85,8 @@ internal fun SharedDirectChatScreen(
 	resolveContextMenuActions: (Long) -> List<ChatContextMenuAction>,
 	onBackClick: () -> Unit,
 	onHeaderClick: (() -> Unit)?,
+	onMoreClick: (() -> Unit)? = null,
+	onForwardSelectionClick: (() -> Unit)? = null,
 	onInputChange: (String) -> Unit,
 	onSendClick: () -> String?,
     sendTransitions: ChatSendTransitions,
@@ -435,7 +437,8 @@ internal fun SharedDirectChatScreen(
 			else -> replyField?.replyMessageText
 		},
 		onComposerReplyClose = if (hasDataState?.messageToEditId != null) onCancelEditClick else onClearReplyClick,
-		onTrailingClick = null,
+		onTrailingClick = onMoreClick,
+		onForwardSelectionClick = onForwardSelectionClick,
 		headerAvatarPainter = savedMessagesAvatarPainter,
 		dividerColor = config.dividerColor,
 		snackbarHost = { SnackbarHost(snackbarHostState) },

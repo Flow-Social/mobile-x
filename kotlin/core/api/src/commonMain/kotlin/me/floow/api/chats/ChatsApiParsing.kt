@@ -50,6 +50,7 @@ internal fun JsonObject.toChatMessageItemOrNull(): ChatMessageItem? {
 		clientMessageId = clientMessageId,
 		replyToMessageId = replyToMessageId,
 		replyToMessageText = replyToMessageText,
+		forwardedFrom = stringOrNull("forwarded_from"),
 		isPinned = isPinned,
 		pinnedAt = pinnedAt,
 		pinnedByUserId = pinnedByUserId,

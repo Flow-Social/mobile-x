@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import flow.core.uikit.generated.resources.Res
 import flow.core.uikit.generated.resources.chat_selection_copy_icon
+import flow.core.uikit.generated.resources.chat_menu_reply_outline
 import flow.core.uikit.generated.resources.chat_selection_delete_icon
 import me.floow.uikit.util.FlowPreview
 import me.floow.uikit.util.Preview
@@ -38,6 +39,7 @@ fun ChatSelectionTopBar(
 	onCloseClick: () -> Unit,
 	onCopyClick: () -> Unit,
 	onDeleteClick: () -> Unit,
+	onForwardClick: (() -> Unit)? = null,
 	selectedCountLabel: String = "Выбрано: $selectedCount",
 	closeContentDescription: String = "Закрыть выбор",
 	copyContentDescription: String = "Скопировать",
@@ -74,6 +76,12 @@ fun ChatSelectionTopBar(
 				modifier = Modifier.weight(1f),
 			)
 
+            if (onForwardClick != null) {
+                IconButton(onClick = onForwardClick) {
+                    Icon(painterResource(flow.core.uikit.generated.resources.Res.drawable.chat_menu_reply_outline),
+                        contentDescription = "Переслать", modifier = Modifier.size(FlowIconSize.Default))
+                }
+            }
 			IconButton(
 				onClick = onCopyClick,
 				enabled = canCopy,

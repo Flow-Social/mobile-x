@@ -291,6 +291,7 @@ private fun MessageContextMenuItem(
 }
 
 private fun actionIcon(action: ChatContextMenuAction) = when (action) {
+	ChatContextMenuAction.Forward -> Res.drawable.chat_menu_reply_outline
 	ChatContextMenuAction.Reply -> Res.drawable.chat_menu_reply_outline
 	ChatContextMenuAction.Pin -> Res.drawable.chat_menu_pin_outline
 	ChatContextMenuAction.Unpin -> Res.drawable.chat_menu_unpin_outline
