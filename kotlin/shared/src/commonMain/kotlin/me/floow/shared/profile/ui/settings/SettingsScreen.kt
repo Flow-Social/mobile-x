@@ -36,6 +36,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -111,6 +112,7 @@ fun SettingsScreen(
     onLogout: () -> Unit,
     onBackClick: () -> Unit,
     modifier: Modifier = Modifier,
+    pushApi: me.floow.domain.api.PushTokensApi? = null,
 ) {
     var showLogoutDialog by remember { mutableStateOf(false) }
     var showDataAndStorage by remember { mutableStateOf(false) }
@@ -158,6 +160,7 @@ fun SettingsScreen(
         ) {
             ThemeSection(currentTheme = currentTheme, onThemeChange = onThemeChange)
             IconSection(currentIcon = currentIcon, onIconChange = onIconChange)
+            if (pushApi != null) ChatPreviewSetting(pushApi)
             DataAndStorageSection(onClick = { showDataAndStorage = true })
         }
 
@@ -439,6 +442,35 @@ private fun DataAndStorageSection(onClick: () -> Unit) {
                     modifier = Modifier.size(FlowIconSize.Status)
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun ChatPreviewSetting(api: me.floow.domain.api.PushTokensApi) {
+    var enabled by remember { mutableStateOf<Boolean?>(null) }
+    var busy by remember { mutableStateOf(true) }
+    var failed by remember { mutableStateOf(false) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    suspend fun sync(value: Boolean?) {
+        busy = true
+        val result = api.chatPreview(value)
+        if (result != null) enabled = result
+        failed = result == null
+        busy = false
+    }
+    androidx.compose.runtime.LaunchedEffect(Unit) { sync(null) }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Текст сообщений в уведомлениях", modifier = Modifier.weight(1f),
+                color = MaterialTheme.colorScheme.onBackground, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            androidx.compose.material3.Switch(
+                checked = enabled == true, enabled = enabled != null && !busy,
+                onCheckedChange = { scope.launch { sync(it) } },
+            )
+        }
+        if (failed) TextButton(onClick = { scope.launch { sync(null) } }, enabled = !busy) {
+            Text("Не удалось обновить. Повторить")
         }
     }
 }

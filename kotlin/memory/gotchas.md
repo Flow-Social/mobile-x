@@ -32,7 +32,7 @@
 ## 2. Безопасность и Авторизация
 
 ### 2.1. Очистка Room при логауте
-- **ПРАВИЛО**: При обычном логауте из настроек (`LogoutUseCase.kt`) по умолчанию база данных **ОЧИЩАЕТСЯ** (`clearLocalCache = true`), чтобы исключить утечку чужих чатов и профилей при смене пользователя на устройстве.
+- Настройки KMP вызывают `shared/auth/AccountLogout.kt`. При добавлении таблиц с данными аккаунта обновлять `AppDatabase.clearAccountRows()` в `database/RoomTransactions.kt`.
 
 ### 2.2. Флоу завершения регистрации Google
 - При первичной регистрации через Google (`hasPendingRegistration() == true`) клиент обязан завершать регистрацию через `POST /api/v1/auth/google/complete` (`authApi.completeGoogleRegistration(...)`), а **НЕ** через `PUT /profile` (который падает с 401, так как постоянного токена еще нет).

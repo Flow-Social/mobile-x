@@ -8,6 +8,31 @@ import me.floow.shared.chats.ui.currentChatEpochMillis
 
 class ChatTimelineReducer {
 
+    internal data class LocalChanges(val updates: List<ChatMessageItemModel>, val additions: List<ChatMessageItemModel>)
+
+    internal fun localChanges(
+        current: DirectChatScreenState.HasData,
+        incoming: List<ChatMessageItemModel>,
+        realtime: Boolean,
+    ): LocalChanges {
+        val known = current.messages.associateBy { it.id }
+        val clientIds = current.messages.mapNotNullTo(hashSetOf()) { it.clientMessageId }
+        val latest = known.keys.maxOrNull() ?: 0L
+        val live = !current.hasNewerMessages && !current.provisionalHistory
+        val updates = mutableListOf<ChatMessageItemModel>()
+        val additions = mutableListOf<ChatMessageItemModel>()
+        for (item in incoming) {
+            val previous = known[item.id]
+            if (previous == item) continue
+            val matched = previous != null || item.clientMessageId?.let(clientIds::contains) == true
+            if (!matched && !(live && (item.id <= 0L || (!realtime && item.id > latest)))) continue
+            updates.add(item)
+            if (!matched && item.id > latest) additions.add(item)
+        }
+        return LocalChanges(updates, additions)
+    }
+
+
 	companion object {
 		const val MAX_CANCELLED_CLIENT_MESSAGE_IDS = 64
 		const val LOCAL_ONLY_CONVERSATION_ID = -1L

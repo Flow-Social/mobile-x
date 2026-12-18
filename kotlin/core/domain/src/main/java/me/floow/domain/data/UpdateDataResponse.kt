@@ -4,6 +4,7 @@ import me.floow.domain.models.Post
 
 enum class FailureError {
 	Other,
+	SwipeRejected,
 	UsernameAlreadyExists
 }
 

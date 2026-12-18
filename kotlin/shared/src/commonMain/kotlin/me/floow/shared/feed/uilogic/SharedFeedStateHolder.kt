@@ -88,7 +88,6 @@ class SharedFeedStateHolder(
         private const val LOAD_MAX_ATTEMPTS_PER_CYCLE = 8
         private const val SYNC_BACKOFF_BASE_MS = 2_000L
         private const val SYNC_BACKOFF_MAX_MS = 5 * 60 * 1000L
-        private const val SYNC_MAX_ATTEMPTS = 6
         private const val FEED_STACK_CACHE_TTL_MS = 60_000L
         private val NO_PROGRESS_BACKOFF_STEPS_MS = longArrayOf(
             3_000L,
@@ -266,16 +265,16 @@ class SharedFeedStateHolder(
         if (!forceRestore && !userChanged && activeUserId == resolvedUserId) return
 
         syncRetryJob?.cancel()
-        val previousSyncQueueKey = activeSyncQueueKey
+        if (userChanged) {
+            syncJob?.cancel()
+            syncJob = null
+        }
         val previousFeedStackKey = activeUserId?.let(PostsCacheKeys::feedStackUserId)
         activeUserId = resolvedUserId
         activeSyncQueueKey = syncQueueUserId(resolvedUserId)
 
         if (userChanged) {
             scope.launch {
-                if (previousSyncQueueKey != null) {
-                    feedSyncLocalStore.clearUser(previousSyncQueueKey)
-                }
                 previousFeedStackKey?.let {
                     feedStackSnapshotLocalStore.clearUser(it)
                 }
@@ -310,9 +309,10 @@ class SharedFeedStateHolder(
 
     private suspend fun processSyncQueue(syncQueueKey: String) {
         refreshSyncIndicator(syncQueueKey)
-        while (true) {
+        while (activeSyncQueueKey == syncQueueKey) {
             val nowMs = currentTimeMillis()
             val command = feedSyncLocalStore.peekNext(syncQueueKey, nowMs) ?: break
+            if (activeSyncQueueKey != syncQueueKey) return
             val result = when (command.type) {
                 FeedSyncCommandType.SWIPE -> feedRepository.recordSwipe(
                     postId = command.postId,
@@ -321,26 +321,19 @@ class SharedFeedStateHolder(
                 FeedSyncCommandType.UNDO -> feedRepository.undoSwipe(command.postId)
             }
 
-            if (result is UpdateDataResponse.Success) {
+            val rejected = result is UpdateDataResponse.Failure &&
+                result.failureError == me.floow.domain.data.FailureError.SwipeRejected
+            if (result is UpdateDataResponse.Success || rejected) {
                 feedSyncLocalStore.remove(command.id)
             } else {
                 val nextAttempt = command.attempts + 1
-                if (nextAttempt >= SYNC_MAX_ATTEMPTS) {
-                    logger.d(
-                        "SharedFeedStateHolder.processSyncQueue",
-                        "Dropping sync command id=${command.id} after $nextAttempt attempts",
-                    )
-                    feedSyncLocalStore.remove(command.id)
-                } else {
-                    val retryDelayMs = computeRetryDelayMs(nextAttempt)
-                    feedSyncLocalStore.incrementAttempts(
-                        id = command.id,
-                        nextAttemptAt = nowMs + retryDelayMs,
-                    )
-                }
-                break
+                feedSyncLocalStore.incrementAttempts(
+                    id = command.id,
+                    nextAttemptAt = currentTimeMillis() + computeRetryDelayMs(nextAttempt),
+                )
             }
         }
+        if (activeSyncQueueKey != syncQueueKey) return
         refreshSyncIndicator(syncQueueKey)
         scheduleSyncRetryIfNeeded(syncQueueKey)
     }

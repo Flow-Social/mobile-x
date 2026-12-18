@@ -70,7 +70,7 @@ import flow.shared.generated.resources.plus_icon
 import flow.shared.generated.resources.reply_icon
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
+import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.launch
 import me.floow.domain.models.Post
 import me.floow.shared.feed.uilogic.SharedFeedItem
@@ -89,7 +89,7 @@ internal data class FeedSwipeConfig(
     val swipeThresholdUp: Float = 0.2f,
     val maxRotation: Float = 10f,
     val dismissDistance: Float = 1500f,
-    val dismissDuration: Int = 400,
+    val dismissDuration: Int = 280,
     val springDamping: Float = 0.7f,
     val springStiffness: Float = Spring.StiffnessMedium,
     val stackSpacing: Dp = 40.dp,
@@ -285,7 +285,8 @@ internal class FeedSwipeCardState(
                 else -> 0f
             }
 
-            val duration = 280
+            val remaining = (1f - startProgress).coerceIn(0f, 1f)
+            val duration = (config.dismissDuration * (0.65f + 0.35f * remaining)).toInt().coerceAtLeast(1)
             val anim = Animatable(0f)
             anim.animateTo(
                 targetValue = 1f,
@@ -307,7 +308,8 @@ internal class FeedSwipeCardState(
 
             onSwipe(direction)
 
-            delay(500)
+            // Let the new top card take over. If the action was ignored, release the gesture.
+            repeat(2) { withFrameNanos { } }
             if (isDismissing) {
                 resetVisualState()
             }

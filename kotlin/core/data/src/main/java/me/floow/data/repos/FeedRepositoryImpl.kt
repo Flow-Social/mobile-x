@@ -105,6 +105,7 @@ class FeedRepositoryImpl(
 		
 		return when (feedApi.recordSwipe(postId = postId, isLiked = isLiked)) {
 			RecordSwipeResponse.Success -> UpdateDataResponse.Success()
+			RecordSwipeResponse.Rejected -> UpdateDataResponse.Failure(FailureError.SwipeRejected)
 			RecordSwipeResponse.Error -> UpdateDataResponse.Failure(FailureError.Other)
 		}
 	}
@@ -114,6 +115,7 @@ class FeedRepositoryImpl(
 
 		return when (feedApi.undoSwipe(postId = postId)) {
 			RecordSwipeResponse.Success -> UpdateDataResponse.Success()
+			RecordSwipeResponse.Rejected -> UpdateDataResponse.Failure(FailureError.SwipeRejected)
 			RecordSwipeResponse.Error -> UpdateDataResponse.Failure(FailureError.Other)
 		}
 	}

@@ -1575,15 +1575,8 @@ class DirectChatStateHolder(
             when (current) {
                 is DirectChatScreenState.HasData -> {
                     if (current.conversationId != conversationId) return@update current
-                    val knownIds = current.messages.mapTo(mutableSetOf()) { it.id }
-                    val clientIds = current.messages.mapNotNullTo(mutableSetOf()) { it.clientMessageId }
-                    val currentMax = current.messages.maxOfOrNull { it.id } ?: 0L
-                    val updates = page.items.filter { item ->
-                        item.id in knownIds || item.clientMessageId?.let(clientIds::contains) == true ||
-                            (!current.hasNewerMessages && !current.provisionalHistory &&
-                                (item.id <= 0L || (realtimeContract == null && item.id > currentMax)))
-                    }
-                    val additions = updates.filter { it.id > currentMax && it.id !in knownIds && it.clientMessageId !in clientIds }
+                    val (updates, additions) = timelineReducer.localChanges(current, page.items, realtimeContract != null)
+                    if (updates.isEmpty() && (page.peerLastReadMessageId ?: 0L) <= current.peerLastReadMessageId) return@update current
                     val shouldAutoScroll = additions.isNotEmpty() && !current.keepAnchorRequest &&
                         scrollAnchorController.latestViewportSnapshot?.isAtBottom != false
                     if (!shouldAutoScroll) additions.forEach {

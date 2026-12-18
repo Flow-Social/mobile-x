@@ -17,7 +17,7 @@ import me.floow.chatssearch.uilogic.SearchUsersStateHolder
 import me.floow.comments.CommentsRouteInitialData
 import me.floow.comments.SharedCommentsRoute
 import me.floow.comments.uilogic.CommentsStateHolder
-import me.floow.domain.auth.TokenStorage
+import me.floow.shared.auth.AccountLogout
 import me.floow.domain.data.GetDataResponse
 import me.floow.domain.data.repos.PostsRepository
 import me.floow.domain.models.CommentId
@@ -280,7 +280,7 @@ internal fun SubscreenContent(
         }
 
         is FlowSubscreen.Settings -> {
-            val tokenStorage = koinInject<TokenStorage>()
+            val logout = koinInject<AccountLogout>()
             val scope = rememberCoroutineScope()
             val themeMode by CommonThemePreference.mode.collectAsState()
             var iconMode by remember { mutableStateOf(PlatformThemeBridge.getIcon()) }
@@ -295,9 +295,10 @@ internal fun SubscreenContent(
                     iconMode = it
                     PlatformThemeBridge.setIcon(it)
                 },
+                pushApi = koinInject<me.floow.domain.api.PushTokensApi>(),
                 onLogout = {
                     scope.launch {
-                        tokenStorage.clearTokens()
+                        logout.logout()
                     }
                 },
                 onBackClick = handleBack,

@@ -79,6 +79,7 @@ class CommentsStateHolder(
 	private var visibleAnchor: ChatAnchorRequest? = null
 	private var resyncAnchor: ChatAnchorRequest? = null
 	private var retrySnapshotAnchor: CommentId? = null
+	private var pageDeletes: MutableSet<String>? = null
 	private var snapshotMutations: MutableList<Pair<Long, CommentTimelineMutation>>? = null
 	private var pendingReadUpToSeq: Long? = null
 	private var lastQueuedReadUpToSeq: Long = 0L
@@ -91,20 +92,6 @@ class CommentsStateHolder(
 		MutableStateFlow(normalizeCommentSelfUserId(authenticationManager.getSelfUserIdOrNull()))
 	private val locallyOwnedCommentIdsState = MutableStateFlow<Set<String>>(emptySet())
 	private var selfUserIdRefreshJob: Job? = null
-	private var cachedGroupedSelfUserId: String? = null
-	private var cachedGroupedLocallyOwnedCommentIds: Set<String> = emptySet()
-	private var cachedGroupedCommentsRef: List<Comment>? = null
-	private var cachedGroupedActiveSends: Set<String> = emptySet()
-	private var cachedGroupedMessageIdByCommentRef: Map<Long, Long>? = null
-	private var cachedGroupedPostImageUrlsRef: List<String>? = null
-	private var cachedGroupedPostImageVariantsRef: List<PostImageVariant>? = null
-	private var cachedGroupedPostDescription: String? = null
-	private var cachedGroupedPostAuthorName: String = ""
-	private var cachedGroupedPostAuthorAvatarUrl: String? = null
-	private var cachedGroupedPostAuthorUsername: String? = null
-	private var cachedGroupedPostCreatedAt: Long = Long.MIN_VALUE
-	private var cachedGroupedPostLikesCount: Int = Int.MIN_VALUE
-	private var cachedGroupedMessages: List<DatedChatMessages> = emptyList()
 
 	init {
 		scope.launch {
@@ -116,12 +103,14 @@ class CommentsStateHolder(
 		scheduleSelfUserIdRefreshIfNeeded()
 	}
 
+	private val groups = CommentGroups()
+
 	override val state: StateFlow<ChatScreenUiState> = combine(
 		_state,
 		selfUserIdState,
 		locallyOwnedCommentIdsState
 	) { vmState, selfUserId, locallyOwnedCommentIds ->
-		val groupedMessages = computeGroupedMessages(
+		val groupedMessages = groups.render(
 			state = vmState,
 			selfUserId = selfUserId,
 			locallyOwnedCommentIds = locallyOwnedCommentIds
@@ -144,76 +133,6 @@ class CommentsStateHolder(
 		)
 
 	override val isInitialTargetResolved: StateFlow<Boolean> = _isInitialTargetResolved.asStateFlow()
-
-	private fun computeGroupedMessages(
-		state: CommentsVmState,
-		selfUserId: String?,
-		locallyOwnedCommentIds: Set<String>
-	): List<DatedChatMessages> {
-		val shouldRebuild = cachedGroupedSelfUserId != selfUserId ||
-			cachedGroupedLocallyOwnedCommentIds != locallyOwnedCommentIds ||
-			cachedGroupedCommentsRef !== state.comments ||
-			cachedGroupedActiveSends != state.activeSends ||
-			cachedGroupedMessageIdByCommentRef !== state.messageIdByCommentId ||
-			cachedGroupedPostImageUrlsRef !== state.postImageUrls ||
-			cachedGroupedPostImageVariantsRef !== state.postImageVariants ||
-			cachedGroupedPostDescription != state.postDescription ||
-			cachedGroupedPostAuthorName != state.postAuthorName ||
-			cachedGroupedPostAuthorAvatarUrl != state.postAuthorAvatarUrl ||
-			cachedGroupedPostAuthorUsername != state.postAuthorUsername ||
-			cachedGroupedPostCreatedAt != state.postCreatedAt ||
-			cachedGroupedPostLikesCount != state.postLikesCount
-		if (!shouldRebuild) return cachedGroupedMessages
-
-		val baseMessages = state.comments
-			.map {
-				it.toChatMessage(
-					selfUserId = selfUserId,
-					messageIdByCommentId = state.messageIdByCommentId,
-					locallyOwnedCommentIds = locallyOwnedCommentIds,
-					deliveryStatus = when (it.id) {
-						in state.activeSends -> ChatMessageDeliveryStatus.SENDING
-						in state.pendingSends -> ChatMessageDeliveryStatus.FAILED
-						else -> ChatMessageDeliveryStatus.SENT
-					}
-				)
-			}
-		val postMessage = state.buildPostPreviewMessage()
-		val messages = if (postMessage != null) {
-			listOf(postMessage) + baseMessages
-		} else {
-			baseMessages
-		}
-
-		cachedGroupedActiveSends = state.activeSends
-		val rebuiltGroups = messages
-			.groupBy { chatLocalDayStartMillis(it.createdAtMillis) }
-			.map { (dayStartMillis, list) ->
-				DatedChatMessages(dayStartMillis = dayStartMillis, messages = list)
-			}
-			.sortedWith(
-				compareBy<DatedChatMessages> {
-					// The post preview is the root of this screen and must stay
-					// before comments even when its creation date differs.
-					if (it.messages.any { message -> message is PostPreviewMessage }) 0 else 1
-				}.thenBy { it.dayStartMillis }
-			)
-
-		cachedGroupedSelfUserId = selfUserId
-		cachedGroupedLocallyOwnedCommentIds = locallyOwnedCommentIds
-		cachedGroupedCommentsRef = state.comments
-		cachedGroupedMessageIdByCommentRef = state.messageIdByCommentId
-		cachedGroupedPostImageUrlsRef = state.postImageUrls
-		cachedGroupedPostImageVariantsRef = state.postImageVariants
-		cachedGroupedPostDescription = state.postDescription
-		cachedGroupedPostAuthorName = state.postAuthorName
-		cachedGroupedPostAuthorAvatarUrl = state.postAuthorAvatarUrl
-		cachedGroupedPostAuthorUsername = state.postAuthorUsername
-		cachedGroupedPostCreatedAt = state.postCreatedAt
-		cachedGroupedPostLikesCount = state.postLikesCount
-		cachedGroupedMessages = rebuiltGroups
-		return rebuiltGroups
-	}
 
 	override fun setInitialData(
 		postId: String,
@@ -279,12 +198,12 @@ class CommentsStateHolder(
 			resyncAnchor = null
 			retrySnapshotAnchor = null
 			snapshotMutations = null
+			pageDeletes = null
 			pendingReadUpToSeq = null
 			lastQueuedReadUpToSeq = 0L
 			enqueuePendingReadJob?.cancel()
 			enqueuePendingReadJob = null
 			locallyOwnedCommentIdsState.value = emptySet()
-			resetGroupedMessagesCache()
 			scope.launch {
 				val localRead = commentsReadCursorStore.getLocalLastReadSeq(postId)
 				if (_state.value.postId == postId) {
@@ -509,22 +428,6 @@ class CommentsStateHolder(
 		}
 	}
 
-	private fun resetGroupedMessagesCache() {
-		cachedGroupedSelfUserId = null
-		cachedGroupedLocallyOwnedCommentIds = emptySet()
-		cachedGroupedCommentsRef = null
-		cachedGroupedMessageIdByCommentRef = null
-		cachedGroupedPostImageUrlsRef = null
-		cachedGroupedPostImageVariantsRef = null
-		cachedGroupedPostDescription = null
-		cachedGroupedPostAuthorName = ""
-		cachedGroupedPostAuthorAvatarUrl = null
-		cachedGroupedPostAuthorUsername = null
-		cachedGroupedPostCreatedAt = Long.MIN_VALUE
-		cachedGroupedPostLikesCount = Int.MIN_VALUE
-		cachedGroupedMessages = emptyList()
-	}
-
 	override fun loadMore() = loadPage(older = false)
 
 	override fun loadPrevious() = loadPage(older = true)
@@ -536,6 +439,8 @@ class CommentsStateHolder(
 		if (current.postId.isBlank() || current.isLoading ||
 			!TimelinePagingPolicy.canRequest(current.isLoadingMore, true)) return
 
+		val deleted = mutableSetOf<String>()
+		pageDeletes = deleted
 		_state.update { it.copy(isLoadingMore = true, failedPageIsOlder = null, loadingPageIsOlder = older) }
 		scope.launch {
 			try {
@@ -548,8 +453,9 @@ class CommentsStateHolder(
 						val existing = sortCommentsByOrder(state.comments, state.commentOrderById, { it.id }, { it.createdAt })
 						val existingById = existing.associateBy { it.id }
 						// The existing window may already contain a newer version from the socket.
-						val merged = if (older) mergeCommentsById(page.items, existing)
-						else mergeCommentsById(existing, page.items.map { item ->
+						val pageItems = page.items.filterNot { it.id in deleted }
+						val merged = if (older) mergeCommentsById(pageItems, existing)
+						else mergeCommentsById(existing, pageItems.map { item ->
 							existingById[item.id]?.takeIf { it.updatedAt >= item.updatedAt } ?: item
 						})
 						val order = createInitialCommentOrder(merged.map { it.id })
@@ -575,6 +481,8 @@ class CommentsStateHolder(
 			} catch (error: Exception) {
 				logger.d("CommentsStateHolder.loadPage", "Failed to load comments: ${error.message}")
 				failPage(current, older)
+			} finally {
+				if (pageDeletes === deleted) pageDeletes = null
 			}
 		}
 	}
@@ -820,6 +728,8 @@ class CommentsStateHolder(
 	}
 
 	private fun applyDeletedComment(id: String, session: Long) {
+		if (_state.value.timelineSessionToken != session) return
+		pageDeletes?.add(id)
 		var removed = false
 		_state.update {
 			if (it.timelineSessionToken != session) return@update it

@@ -45,8 +45,14 @@ internal fun DirectChatScreenState.inputValue(): String = when (this) {
 	is DirectChatScreenState.Error -> ""
 }
 
+internal fun DirectChatScreenState.HasData.datedWindow(): List<DatedChatMessages> {
+	val window = historyUpperBound?.let { bound -> messages.filter { it.id in 1L..bound } } ?: messages
+	return window.toDatedChatMessages()
+}
+
 internal fun DirectChatScreenState.toSharedChatUiState(
 	selectionState: ChatSelectionState,
+	cachedWindow: List<DatedChatMessages>? = null,
 ): ChatScreenUiState {
 	return when (this) {
 		DirectChatScreenState.Loading -> ChatScreenUiState.Loading(
@@ -76,18 +82,13 @@ internal fun DirectChatScreenState.toSharedChatUiState(
 		)
 
 		is DirectChatScreenState.HasData -> {
-			val visibleWindow = historyUpperBound?.let { bound -> messages.filter { it.id in 1L..bound } } ?: messages
-            val datedMessages = visibleWindow.toDatedChatMessages()
-			val latestServerMessageId = messages.maxOfOrNull { message ->
-				message.id.takeIf { id -> id > 0L } ?: 0L
-			} ?: 0L
 			val resolvedPeerLastReadMessageId = if (header.isSavedMessages) {
-				maxOf(peerLastReadMessageId, latestServerMessageId)
+				maxOf(peerLastReadMessageId, messages.maxOfOrNull { it.id } ?: 0L, 0L)
 			} else {
 				peerLastReadMessageId
 			}
 			ChatScreenUiState.HasData(
-				messages = datedMessages,
+				messages = cachedWindow ?: datedWindow(),
 				chatInterlocutorId = header.peerUserId,
 				chatInterlocutorAvatarUrl = header.avatarUrl,
 				messageFieldValue = input,

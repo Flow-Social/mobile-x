@@ -2,7 +2,6 @@ package me.floow.database.localstore
 
 import me.floow.domain.data.repos.PendingPostMediaStore
 import me.floow.domain.data.repos.PendingPostStagedMedia
-import me.floow.domain.data.repos.PendingPostsSyncScheduler
 import me.floow.domain.data.repos.UploadImageData
 import me.floow.domain.utils.currentTimeMillis
 
@@ -49,17 +48,5 @@ class CommonPendingPostMediaStore(
 
     override suspend fun deleteStaged(commandId: String) {
         fileStorage.deleteCommandFiles(commandId)
-    }
-}
-
-class CommonPendingPostsSyncScheduler(
-    private val engineProvider: () -> me.floow.shared.media.outbox.MediaOutboxEngine? = { null },
-) : PendingPostsSyncScheduler {
-    override fun enqueueNow() {
-        engineProvider()?.syncPosts()
-    }
-
-    override fun ensurePeriodic() {
-        engineProvider()?.syncPosts()
     }
 }

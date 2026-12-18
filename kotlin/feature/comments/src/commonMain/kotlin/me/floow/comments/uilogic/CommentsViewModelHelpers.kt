@@ -1,5 +1,7 @@
 package me.floow.comments.uilogic
 
+import me.floow.uikit.chat.model.DatedChatMessages
+import me.floow.uikit.chat.model.chatLocalDayStartMillis
 import me.floow.domain.models.Comment
 import me.floow.domain.models.CommentAuthor
 import me.floow.domain.models.CommentId
@@ -541,4 +543,57 @@ internal fun shouldReloadCommentsOnResync(
 		eventMaxCursor = eventMaxSeq,
 		lastHandledResyncCursor = lastHandledResyncSeq
 	)
+}
+
+// Confined to the state projection collector. Retain only the last visible window.
+internal class CommentGroups {
+    private data class Row(val source: Comment, val status: ChatMessageDeliveryStatus,
+                           val replyId: Long?, val message: ChatMessage, val day: Long)
+    private var rows = emptyMap<String, Row>()
+    private var previous: CommentsVmState? = null
+    private var user: String? = null
+    private var owned = emptySet<String>()
+    private var result = emptyList<DatedChatMessages>()
+
+    fun render(state: CommentsVmState, selfUserId: String?, locallyOwnedCommentIds: Set<String>): List<DatedChatMessages> {
+        val old = previous
+        val sameUser = old?.postId == state.postId && selfUserId == user && locallyOwnedCommentIds == owned
+        if (sameUser && old.comments === state.comments &&
+            old.messageIdByCommentId === state.messageIdByCommentId && old.activeSends == state.activeSends &&
+            old.pendingSends === state.pendingSends && old.postImageUrls === state.postImageUrls &&
+            old.postImageVariants === state.postImageVariants && old.postDescription == state.postDescription &&
+            old.postAuthorName == state.postAuthorName && old.postAuthorAvatarUrl == state.postAuthorAvatarUrl &&
+            old.postAuthorAvatarThumb == state.postAuthorAvatarThumb && old.postAuthorUsername == state.postAuthorUsername &&
+            old.postCreatedAt == state.postCreatedAt && old.postLikesCount == state.postLikesCount) return result
+
+        val next = HashMap<String, Row>(state.comments.size)
+        val days = linkedMapOf<Long, MutableList<ChatMessage>>()
+        val preview = state.buildPostPreviewMessage()
+        val firstDay = preview?.let { chatLocalDayStartMillis(it.createdAtMillis) }
+        if (firstDay != null) days[firstDay] = mutableListOf(preview)
+        for (comment in state.comments) {
+            val status = when (comment.id) {
+                in state.activeSends -> ChatMessageDeliveryStatus.SENDING
+                in state.pendingSends -> ChatMessageDeliveryStatus.FAILED
+                else -> ChatMessageDeliveryStatus.SENT
+            }
+            val replyId = comment.replyTo?.id?.toLongOrNull()?.let(state.messageIdByCommentId::get)
+            val cached = if (sameUser) rows[comment.id] else null
+            val row = if (cached != null && cached.source == comment && cached.status == status && cached.replyId == replyId) {
+                cached
+            } else {
+                val message = comment.toChatMessage(selfUserId, state.messageIdByCommentId, locallyOwnedCommentIds, status)
+                Row(comment, status, replyId, message, chatLocalDayStartMillis(message.createdAtMillis))
+            }
+            next[comment.id] = row
+            days.getOrPut(row.day) { mutableListOf() }.add(row.message)
+        }
+        rows = next
+        previous = state
+        user = selfUserId
+        owned = locallyOwnedCommentIds
+        result = days.entries.sortedBy { if (it.key == firstDay) Long.MIN_VALUE else it.key }
+            .map { DatedChatMessages(dayStartMillis = it.key, messages = it.value) }
+        return result
+    }
 }

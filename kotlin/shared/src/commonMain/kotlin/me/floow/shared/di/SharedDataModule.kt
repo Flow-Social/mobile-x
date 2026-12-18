@@ -39,6 +39,9 @@ class CommonDirectMessagesOutgoingRetryScheduler : DirectMessagesOutgoingRetrySc
 }
 
 val sharedDataModule = module {
+    single<me.floow.domain.data.repos.NotificationsReadCursorStore> {
+        me.floow.shared.chats.data.RepliesReadCursors(get(), get())
+    }
     single<PresenceSessionStore> { me.floow.shared.presence.createPresenceSessionStore() }
     single<DirectMessagesOutgoingRetryScheduler> { CommonDirectMessagesOutgoingRetryScheduler() }
     single<BumpRepository> { BumpRepositoryImpl(get()) }

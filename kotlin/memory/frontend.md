@@ -52,7 +52,8 @@
    - Первичная регистрация: при `is_new_user = true` используется `pending_token` и завершение через `POST /api/v1/auth/google/complete`.
 3. **Локальная база данных (Room)**:
    - Хранит кэш профиля, чаты, сообщения и исходящую очередь медиа.
-   - При обычном логауте (`LogoutUseCase`) база очищается (`clearLocalCache = true`).
+   - Выход через `FlowSubscreenHost` вызывает `AccountLogout` в commonMain, включая очистку таблиц Room и кеша чатов.
+   - `PostOutbox` выполняет CREATE/UPDATE отдельно от `MediaOutboxEngine`. Идентификатор автора хранится в `PendingPostImagePayload.ownerId`. Для старых команд без автора требуется ручной повтор.
    - При аварийном протухании сессии данные сначала спасаются через `RescueSyncManager.syncIfNeeded()`.
 
 ---

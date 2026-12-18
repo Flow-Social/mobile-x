@@ -33,6 +33,9 @@ import org.koin.android.ext.koin.androidContext
 import org.koin.dsl.module
 
 val dataModule = module {
+    single<me.floow.shared.push.PushTokenRegistrar> {
+        me.floow.shared.push.PushTokenRegistrarImpl(get(), get())
+    }
 	single<me.floow.domain.media.MediaDownloadController> { MediaDownloadManager(androidContext()) }
 	single { get<me.floow.domain.media.MediaDownloadController>() as MediaDownloadManager }
 	single<BumpRepository> { BumpRepositoryImpl(get()) }

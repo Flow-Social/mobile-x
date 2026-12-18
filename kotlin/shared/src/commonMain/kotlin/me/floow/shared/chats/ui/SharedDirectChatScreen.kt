@@ -182,7 +182,11 @@ internal fun SharedDirectChatScreen(
 	}
 	val config = remember(header) { sharedDirectChatConfig(header) }
     val textSource = remember(header.peerUserId) { mutableStateOf<ChatTextSendSource?>(null) }
-    val uiState = remember(state, selectionState) { state.toSharedChatUiState(selectionState) }
+	val thread = state as? DirectChatScreenState.HasData
+	val datedWindow = remember(thread?.messages, thread?.historyUpperBound) { thread?.datedWindow() }
+	val uiState = remember(state, selectionState, datedWindow) {
+		state.toSharedChatUiState(selectionState, datedWindow)
+	}
 	val density = LocalDensity.current
 	val fallbackPanelHeightPx = remember(density) { with(density) { 340.dp.roundToPx() } }
 	val inputController = rememberChatInputController(

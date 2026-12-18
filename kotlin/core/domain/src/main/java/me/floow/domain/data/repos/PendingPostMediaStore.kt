@@ -27,6 +27,7 @@ data class PendingPostImageEntry(
 @Serializable
 data class PendingPostImagePayload(
     val entries: List<PendingPostImageEntry> = emptyList(),
+    val ownerId: String? = null,
 )
 
 interface PendingPostMediaStore {

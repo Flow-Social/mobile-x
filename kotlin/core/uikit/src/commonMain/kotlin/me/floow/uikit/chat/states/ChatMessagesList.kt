@@ -346,10 +346,18 @@ internal fun rememberChatMessagesPositioningState(
 
 		runProgrammaticScroll {
 			if (centerInViewport) {
-				lazyListState.scrollToItem(index = targetIndex)
+				val distance = abs(lazyListState.firstVisibleItemIndex - targetIndex)
+				val layout = lazyListState.layoutInfo
+				val estimate = layout.visibleItemsInfo.map { it.size }.average().takeIf { it.isFinite() }?.toInt() ?: 0
+				val inset = ((layout.viewportEndOffset - layout.viewportStartOffset - estimate) / 2).coerceAtLeast(0)
+				if (animate && distance <= TELEGRAM_DUAL_SCROLL_THRESHOLD) {
+					lazyListState.animateScrollToItem(targetIndex, -inset)
+				} else {
+					lazyListState.scrollToItem(targetIndex, -inset)
+				}
 				withFrameNanos { }
 				val viewportTarget = resolveViewportTarget(lazyListState, targetIndex) ?: return@runProgrammaticScroll
-				if (!viewportTarget.fullyVisible || abs(viewportTarget.centerDelta) > thresholdPx) {
+				if (abs(viewportTarget.centerDelta) > thresholdPx) {
 					if (animate) {
 						lazyListState.animateScrollBy(
 							value = viewportTarget.centerDelta,

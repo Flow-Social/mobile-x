@@ -1,8 +1,39 @@
+import BackgroundTasks
 import SwiftUI
 import UserNotifications
 import Shared
 
 class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    private static let postTaskID = "me.floow.iosApp.posts"
+
+    private static func schedulePosts() {
+        let request = BGProcessingTaskRequest(identifier: postTaskID)
+        request.requiresNetworkConnectivity = true
+        do {
+            try BGTaskScheduler.shared.submit(request)
+        } catch {
+            NSLog("Flow deferred post scheduling unavailable: %@", error.localizedDescription)
+        }
+    }
+
+    private static func registerPostQueue() {
+        BGTaskScheduler.shared.register(forTaskWithIdentifier: postTaskID, using: .main) { task in
+            var completed = false
+            func finish(_ success: Bool) {
+                guard !completed else { return }
+                completed = true
+                task.expirationHandler = nil
+                if !success { schedulePosts() }
+                task.setTaskCompleted(success: success)
+            }
+            task.expirationHandler = { DispatchQueue.main.async { finish(false) } }
+            PostBackgroundKt.awaitPostDelivery { done, error in
+                DispatchQueue.main.async { finish(error == nil && done?.boolValue == true) }
+            }
+        }
+        PostBackgroundKt.configurePostDelivery { schedulePosts() }
+    }
+
     private let appIconPreferenceKey = "flow_app_icon"
 
     override init() {
@@ -26,6 +57,7 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         _ = KoinInitKt.doInitKoin { _ in }
+        Self.registerPostQueue()
         let center = UNUserNotificationCenter.current()
         center.delegate = self
         center.requestAuthorization(options: [.alert, .badge, .sound]) { granted, _ in
