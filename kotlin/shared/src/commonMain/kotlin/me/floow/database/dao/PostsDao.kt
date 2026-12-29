@@ -16,8 +16,8 @@ interface PostsDao {
     @Query("SELECT * FROM posts WHERE userId = :userId ORDER BY createdAt DESC")
     suspend fun getPosts(userId: String): List<PostEntity>
 
-    @Query("SELECT * FROM posts ORDER BY createdAt DESC")
-    suspend fun getAllPosts(): List<PostEntity>
+    @Query("SELECT * FROM posts WHERE authorId = :authorId AND postId > :afterPostId ORDER BY postId, updatedAt DESC LIMIT :limit")
+    suspend fun getRescueBatch(authorId: String, afterPostId: String, limit: Int): List<PostEntity>
 
     @Query("SELECT * FROM posts WHERE userId = :userId AND postId = :postId LIMIT 1")
     suspend fun getPost(userId: String, postId: String): PostEntity?

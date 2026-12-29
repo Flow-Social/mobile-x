@@ -11,10 +11,10 @@ import io.ktor.client.request.*
 import io.ktor.client.statement.*
 import io.ktor.http.*
 import io.ktor.serialization.kotlinx.json.*
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import me.floow.api.config.AppBuildConfig
 import me.floow.auth.models.GoogleOAuthInfo
 import me.floow.domain.auth.GoogleOAuth
 import me.floow.domain.auth.models.GoogleOAuthResult
@@ -60,7 +60,7 @@ class GoogleOAuthImpl(
 
     override suspend fun startSignIn() {
         val verifier = generateCodeVerifier()
-        prefs.edit().putString("code_verifier", verifier).commit()
+        check(prefs.edit().putString("code_verifier", verifier).commit()) { "Unable to save PKCE verifier" }
 
         val md = MessageDigest.getInstance("SHA-256")
         val codeChallenge = Base64.getUrlEncoder().withoutPadding()
@@ -88,9 +88,7 @@ class GoogleOAuthImpl(
     }
 
     override suspend fun handleGoogleOAuthCode(code: String): GoogleOAuthResult {
-        val savedVerifier = prefs.getString("code_verifier", null)
-        val hasSavedVerifier = savedVerifier != null
-        val verifier = savedVerifier ?: generateCodeVerifier()
+        val verifier = prefs.getString("code_verifier", null) ?: return GoogleOAuthResult.Failure
 
         return try {
             val response: HttpResponse = httpClient.post(TOKEN_URL) {
@@ -117,14 +115,10 @@ class GoogleOAuthImpl(
                 android.util.Log.e("GoogleOAuthImpl", "Google OAuth exchange failed: ${response.status}")
                 GoogleOAuthResult.Failure
             }
-        } catch (e: Throwable) {
-            android.util.Log.e("GoogleOAuthImpl", "Google OAuth exception: ${e.message}", e)
-            runCatching {
-                httpClient.post("${AppBuildConfig.BASE_URL}/debug/log") {
-                    contentType(ContentType.Application.Json)
-                    setBody("""{"event":"google_oauth_exception","hasSavedVerifier":$hasSavedVerifier,"error":"${e.message}"}""")
-                }
-            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            android.util.Log.w("GoogleOAuthImpl", "Google OAuth exchange failed")
             GoogleOAuthResult.Failure
         }
     }

@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.layout.layout
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Schedule
@@ -111,7 +110,7 @@ fun ChatBubble(
 	onReplyClick: (ChatMessage) -> Unit,
 	isHighlighted: Boolean = false,
 	showAuthorHeaderForInMessages: Boolean = false,
-	showUnreadDot: Boolean = false,
+	isReadByPeer: Boolean = false,
 	showMessageStatus: Boolean = true,
 	showReplyPreview: Boolean = true,
 	showTail: Boolean = true,
@@ -145,7 +144,9 @@ fun ChatBubble(
 	}
 
 	val backgroundColor by animateColorAsState(
-		targetValue = if (isHighlighted) MaterialTheme.colorScheme.tertiaryContainer else defaultBubbleColor,
+		targetValue = if (isHighlighted) androidx.compose.ui.graphics.lerp(
+            defaultBubbleColor, if (isOut) Color.White else MaterialTheme.colorScheme.primary, 0.14f
+        ) else defaultBubbleColor,
 		animationSpec = tween(durationMillis = 500),
 		label = "BubbleHighlight"
 	)
@@ -180,12 +181,7 @@ fun ChatBubble(
                 enabled = quote.isAvailable,
 				modifier = flightDecorations
 					.widthIn(max = 263.dp)
-					.layout { measurable, constraints ->
-						val placeable = measurable.measure(constraints)
-						layout(placeable.width, maxOf(0, placeable.height - 4.dp.roundToPx())) {
-							placeable.placeRelative(0, 0)
-						}
-					}
+					.padding(bottom = 3.dp)
 			)
 		}
 
@@ -269,7 +265,7 @@ fun ChatBubble(
 			ChatMessageTimestamp(
 				message = chatMessage,
 				isOutgoing = isOut,
-				showUnreadDot = showUnreadDot,
+				isReadByPeer = isReadByPeer,
 				showMessageStatus = showMessageStatus,
 				onRetryClick = onRetrySendClick?.let { handler -> { handler(chatMessage) } },
 				modifier = flightDecorations.chatMessageTimestampPadding(isOut),

@@ -2,6 +2,7 @@ package me.floow.app.navigation
 
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -24,6 +25,9 @@ import me.floow.domain.models.CommentId
 import me.floow.domain.models.Post
 import me.floow.shared.chats.model.ChatOpenMode
 import me.floow.shared.chats.ui.ChatPlaybackTarget
+import me.floow.shared.chats.ui.ForwardDestinationScreen
+import me.floow.shared.chats.ui.prepareCommentForward
+import me.floow.shared.chats.model.ChatListItemVisualType
 import me.floow.shared.chats.ui.SharedDirectChatRoute
 import me.floow.shared.chats.ui.SharedRepliesRoute
 import me.floow.shared.chats.uilogic.direct.DirectChatInitialRequest
@@ -33,6 +37,7 @@ import me.floow.shared.main.ui.ProfileScreen
 import me.floow.shared.profile.ui.settings.CommonThemePreference
 import me.floow.shared.profile.ui.settings.PlatformThemeBridge
 import me.floow.shared.profile.ui.settings.SettingsScreen
+import me.floow.shared.profile.uilogic.ProfileHeaderSeed
 import me.floow.shared.profile.uilogic.ProfileRepository
 import me.floow.shared.profile.uilogic.ProfileStateHolder
 import me.floow.uikit.components.media.transfer.PostMediaTransferStore
@@ -47,6 +52,9 @@ internal fun SubscreenContent(
     isTopScreen: Boolean,
     onClose: () -> Unit,
     pushOverlay: (FlowSubscreen) -> Unit,
+    onOpenChatProfile: (FlowSubscreen.Profile, ProfileHeaderFlight?) -> Unit,
+    profileHeaderFlight: ProfileHeaderFlight?,
+    replaceOverlay: (FlowSubscreen) -> Unit,
     postCacheById: MutableMap<String, Post>,
     overlayState: FlowOverlayState,
     defaultProfileStateHolder: ProfileStateHolder,
@@ -74,41 +82,73 @@ internal fun SubscreenContent(
                 },
                 onShowMessage = {},
                 modifier = Modifier.fillMaxSize(),
+                isVisible = isTopScreen,
             )
         }
 
         is FlowSubscreen.DirectChat -> {
             val directChatStateHolder = koinInject<DirectChatStateHolder>()
             val isSaved = subscreen.isSavedMessages || subscreen.conversationId == 100L || subscreen.peerUserId == "saved" || subscreen.peerUserId == "self"
-            SharedDirectChatRoute(
-                onCopyText = copyText,
-                stateHolder = directChatStateHolder,
-                showVideoSurface = isTopScreen,
-                onOpenPlaybackMessage = onOpenPlaybackMessage,
-                initialRequest = DirectChatInitialRequest(
-                    conversationId = subscreen.conversationId.takeIf { it > 0L },
-                    anchorMessageId = subscreen.anchorMessageId,
-                    openMode = if (subscreen.anchorMessageId != null) ChatOpenMode.FROM_MESSAGE_LINK else ChatOpenMode.FROM_LAST_SEEN,
-                    peerUserId = subscreen.peerUserId,
-                    peerDisplayName = subscreen.peerDisplayName.ifBlank { if (isSaved) "Избранное" else "Чат" },
-                    peerAvatarUrl = subscreen.peerAvatarUrl,
-                    isSavedMessages = isSaved,
-                    allowCreateFromPeerUserId = subscreen.conversationId <= 0L && subscreen.peerUserId.isNotBlank() && !isSaved,
-                ),
-                onBackClick = handleBack,
-                onShowMessage = {},
-                onHeaderClick = {
-                    if (subscreen.peerUserId.isNotBlank()) {
-                        val seed = me.floow.shared.profile.uilogic.ProfileHeaderSeed(
-                            userId = subscreen.peerUserId,
-                            displayName = subscreen.peerDisplayName.takeIf { it.isNotBlank() },
-                            username = null,
-                            avatarUrl = subscreen.peerAvatarUrl,
+            val headerEndpoint = remember { if (isSaved) null else ProfileHeaderEndpoint() }
+            ProfileHeaderScope(headerEndpoint) {
+                SharedDirectChatRoute(
+                    onForwardAuthorClick = { pushOverlay(FlowSubscreen.Profile(userId = it)) },
+                    onCopyText = copyText,
+                    onChooseForwardDestination = { pushOverlay(FlowSubscreen.ForwardDestination(it)) },
+                    initialForwardDraft = subscreen.forwardDraft,
+                    stateHolder = directChatStateHolder,
+                    showVideoSurface = isTopScreen,
+                    onOpenPlaybackMessage = onOpenPlaybackMessage,
+                    initialRequest = DirectChatInitialRequest(
+                        conversationId = subscreen.conversationId.takeIf { it > 0L },
+                        anchorMessageId = subscreen.anchorMessageId,
+                        openMode = if (subscreen.anchorMessageId != null) ChatOpenMode.FROM_MESSAGE_LINK else ChatOpenMode.FROM_LAST_SEEN,
+                        peerUserId = subscreen.peerUserId,
+                        peerDisplayName = subscreen.peerDisplayName.ifBlank { if (isSaved) "Избранное" else "Чат" },
+                        peerAvatarUrl = subscreen.peerAvatarUrl,
+                        isSavedMessages = isSaved,
+                        allowCreateFromPeerUserId = subscreen.conversationId <= 0L && subscreen.peerUserId.isNotBlank() && !isSaved,
+                    ),
+                    onBackClick = handleBack,
+                    onShowMessage = {},
+                    onHeaderClick = { header, isOnline, lastSeenAtMillis ->
+                        val peerUserId = header.peerUserId.ifBlank { subscreen.peerUserId }
+                        if (isTopScreen && peerUserId.isNotBlank()) {
+                            val seed = ProfileHeaderSeed(
+                                userId = peerUserId,
+                                displayName = header.title.takeIf { it.isNotBlank() },
+                                username = null,
+                                avatarUrl = header.avatarUrl,
+                                avatarThumb = header.avatarThumb,
+                                isOnline = isOnline,
+                                lastSeenAtMillis = lastSeenAtMillis,
+                            )
+                            onOpenChatProfile(
+                                FlowSubscreen.Profile(userId = peerUserId, headerSeed = seed),
+                                headerEndpoint?.startFlight(),
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        is FlowSubscreen.ForwardDestination -> {
+            ForwardDestinationScreen(
+                onBack = handleBack,
+                onChoose = { target, conversationId ->
+                    replaceOverlay(
+                        FlowSubscreen.DirectChat(
+                            conversationId = conversationId,
+                            peerUserId = target.peerUserId.orEmpty(),
+                            peerDisplayName = target.title,
+                            peerAvatarUrl = target.avatarUrl,
+                            isSavedMessages = target.visualType == ChatListItemVisualType.SavedMessages,
+                            forwardDraft = subscreen.draft,
                         )
-                        pushOverlay(FlowSubscreen.Profile(userId = subscreen.peerUserId, headerSeed = seed))
-                    }
+                    )
                 },
-                modifier = Modifier.fillMaxSize(),
             )
         }
 
@@ -117,40 +157,46 @@ internal fun SubscreenContent(
             subscreen.headerSeed?.let { seed ->
                 profileRepository.putHeaderSeed(seed)
             }
-            val profileStateHolder = koinInject<ProfileStateHolder> {
-                parametersOf(subscreen.userId.takeIf { it != "self" && it != "me" })
+            val profileStateHolder = if (subscreen.userId == "self" || subscreen.userId == "me") {
+                defaultProfileStateHolder
+            } else {
+                koinInject<ProfileStateHolder> { parametersOf(subscreen.userId) }.also { holder ->
+                    DisposableEffect(holder) { onDispose(holder::dispose) }
+                }
             }
-            ProfileScreen(
-                stateHolder = profileStateHolder,
-                controlsStatusBar = isTopScreen,
-                onBackClick = handleBack,
-                onOpenPost = { postModel ->
-                    overlayState.show(FlowOverlay.ViewPost(postModel))
-                },
-                onEditPost = { postItem ->
-                    overlayState.show(FlowOverlay.EditPost(postItem))
-                },
-                onProfileEditClick = { data ->
-                    overlayState.show(FlowOverlay.EditProfile(data))
-                },
-                onMessageButtonClick = { target ->
-                    pushOverlay(
-                        FlowSubscreen.DirectChat(
-                            conversationId = 0L,
-                            peerUserId = target.userId,
-                            peerDisplayName = target.displayName,
-                            peerAvatarUrl = target.avatarUrl,
+            ProfileHeaderScope(profileHeaderFlight?.target) {
+                ProfileScreen(
+                    stateHolder = profileStateHolder,
+                    controlsStatusBar = isTopScreen,
+                    onBackClick = handleBack,
+                    onOpenPost = { postModel ->
+                        overlayState.show(FlowOverlay.ViewPost(postModel))
+                    },
+                    onEditPost = { postItem ->
+                        overlayState.show(FlowOverlay.EditPost(postItem))
+                    },
+                    onProfileEditClick = { data ->
+                        overlayState.show(FlowOverlay.EditProfile(data))
+                    },
+                    onMessageButtonClick = { target ->
+                        pushOverlay(
+                            FlowSubscreen.DirectChat(
+                                conversationId = 0L,
+                                peerUserId = target.userId,
+                                peerDisplayName = target.displayName,
+                                peerAvatarUrl = target.avatarUrl,
+                            )
                         )
-                    )
-                },
-                onSettingsClick = {
-                    pushOverlay(FlowSubscreen.Settings)
-                },
-                onBumpClick = { slug ->
-                    overlayState.show(FlowOverlay.ProfileBump(slug))
-                },
-                modifier = Modifier.fillMaxSize(),
-            )
+                    },
+                    onSettingsClick = {
+                        pushOverlay(FlowSubscreen.Settings)
+                    },
+                    onBumpClick = { slug ->
+                        overlayState.show(FlowOverlay.ProfileBump(slug))
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
 
         is FlowSubscreen.Comments -> {
@@ -220,10 +266,11 @@ internal fun SubscreenContent(
                 }
             }
 
-            val forwarding = remember(subscreen.postId) { mutableStateOf(emptyList<Long>()) }
             SharedCommentsRoute(
                 onCopyText = copyText,
-                onForward = { forwarding.value = it },
+                onForward = { ids ->
+                    prepareCommentForward(ids)?.let { pushOverlay(FlowSubscreen.ForwardDestination(it)) }
+                },
                 initialData = initialCommentsData.copy(
                     fallbackTargetCommentId = subscreen.fallbackCommentId?.toLongOrNull()?.let(::CommentId),
                 ),
@@ -235,13 +282,10 @@ internal fun SubscreenContent(
                 mediaTransferStore = mediaTransferStore,
                 commentsTitle = "Комментарии",
                 commentsPhotoSubtitle = "Фото",
+                onPresentFullscreenViewer = onPresentFullscreenViewer,
                 modifier = Modifier.fillMaxSize(),
+                isVisible = isTopScreen,
             )
-            if (forwarding.value.isNotEmpty()) {
-                me.floow.shared.chats.ui.ForwardMessagesSheet(forwarding.value, true,
-                    onClose = { forwarding.value = emptyList() },
-                    onSent = { forwarding.value = emptyList() })
-            }
         }
 
         is FlowSubscreen.PostDetail -> {
@@ -270,6 +314,7 @@ internal fun SubscreenContent(
 
         is FlowSubscreen.SearchUsers -> {
             val searchUsersStateHolder = koinInject<SearchUsersStateHolder>()
+            DisposableEffect(searchUsersStateHolder) { onDispose(searchUsersStateHolder::dispose) }
             SharedSearchUsersRoute(
                 onBackClick = handleBack,
                 onUserPick = { userId ->

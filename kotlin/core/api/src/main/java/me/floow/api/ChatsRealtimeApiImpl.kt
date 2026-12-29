@@ -36,6 +36,8 @@ import me.floow.domain.api.ChatsRealtimeApi
 import me.floow.domain.api.models.ChatsRealtimeEvent
 import me.floow.domain.api.models.PushAckRequest
 import me.floow.domain.auth.AuthenticationManager
+import me.floow.domain.auth.models.AuthState
+import me.floow.domain.auth.models.AuthenticationResult
 import me.floow.domain.lifecycle.AppLifecycleBridge
 import me.floow.domain.network.NetworkMonitor
 import me.floow.domain.utils.Logger
@@ -64,7 +66,12 @@ class ChatsRealtimeApiImpl(
 ) : ChatsRealtimeApi {
 	private val httpClient = httpClientProvider.getClientWithoutHttpCache()
 	private val wsUrl = buildChatsRealtimeWsUrl(config.apiUrl)
-	private val sessionRef = MutableStateFlow<WebSocketSession?>(null)
+	private data class AccountSocket(val token: String, val socket: WebSocketSession)
+	private val sessionRef = MutableStateFlow<AccountSocket?>(null)
+
+	private fun signedToken(): String? =
+		((authenticationManager.authenticationStateFlow.value as? AuthState.HasResult)?.authenticationResult as? AuthenticationResult.Success)
+			?.takeUnless { it.isRegistration }?.token
 
 	override fun subscribeConversation(
 		conversationId: Long,
@@ -77,6 +84,28 @@ class ChatsRealtimeApiImpl(
 			afterSeq = afterSeq,
 			replayLimit = replayLimit,
 			logScope = "ChatsRealtimeApiImpl.subscribeConversation"
+		)
+	}
+
+	override fun subscribeConversationWithCheckpoint(
+		accountId: String,
+		conversationId: Long,
+		afterSeq: Long,
+		replayLimit: Int,
+		afterEventSeq: Long,
+		onCheckpoint: suspend (Long) -> Unit,
+		onReset: suspend (Long) -> Boolean,
+	): Flow<ChatsRealtimeEvent> {
+		if (conversationId <= 0L || accountId.isBlank()) return flow { }
+		return subscribeInternal(
+			conversationId = conversationId,
+			afterSeq = afterSeq,
+			replayLimit = replayLimit,
+			logScope = "ChatsRealtimeApiImpl.subscribeConversation",
+			accountId = accountId,
+			afterEventSeq = afterEventSeq,
+			onCheckpoint = onCheckpoint,
+			onReset = onReset,
 		)
 	}
 
@@ -96,17 +125,27 @@ class ChatsRealtimeApiImpl(
 		conversationId: Long?,
 		afterSeq: Long,
 		replayLimit: Int,
-		logScope: String
+		logScope: String,
+		accountId: String? = null,
+		afterEventSeq: Long = 0L,
+		onCheckpoint: (suspend (Long) -> Unit)? = null,
+		onReset: (suspend (Long) -> Boolean)? = null,
 	): Flow<ChatsRealtimeEvent> = flow {
+		val expectedToken = signedToken() ?: return@flow
+		fun isCurrentAccount(): Boolean = signedToken() == expectedToken &&
+			(accountId == null || authenticationManager.getSelfUserIdOrNull() == accountId)
 		val sanitizedReplayLimit = replayLimit.coerceIn(1, MAX_REALTIME_REPLAY_LIMIT)
 		var messageCursor = afterSeq.coerceAtLeast(0L)
-		var appliedEventSeq = 0L
+		var checkpoint = afterEventSeq.coerceAtLeast(0L)
+		var appliedEventSeq = checkpoint
+		var activeConnection: WebSocketSession? = null
 		collectTimelineSocket(
 			networkMonitor, logger, logScope,
 			connect = connect@{
-				val token = authenticationManager.getAuthTokenOrNull() ?: return@connect null
+				if (!isCurrentAccount()) return@connect null
+				if (accountId != null) appliedEventSeq = checkpoint
 				httpClient.webSocketSession {
-					addAuthTokenHeader(token)
+					addAuthTokenHeader(expectedToken)
 					url {
 						protocol = wsUrl.protocol
 						host = wsUrl.host
@@ -115,6 +154,7 @@ class ChatsRealtimeApiImpl(
 						conversationId?.let {
 							parameters.append("conversation_id", it.toString())
 							parameters.append("after_event_seq", appliedEventSeq.toString())
+							if (accountId != null) parameters.append("durable_checkpoint", "1")
 						}
 						if (messageCursor > 0L) parameters.append("after_seq", messageCursor.toString())
 						if (sanitizedReplayLimit != DEFAULT_REALTIME_REPLAY_LIMIT) {
@@ -123,13 +163,37 @@ class ChatsRealtimeApiImpl(
 					}
 				}
 			},
-			onOpen = { sessionRef.value = it },
-			onClose = { sessionRef.compareAndSet(it, null) },
+			onOpen = {
+				activeConnection = it
+				if (isCurrentAccount()) sessionRef.value = AccountSocket(expectedToken, it)
+			},
+			onClose = {
+				activeConnection = null
+				sessionRef.compareAndSet(AccountSocket(expectedToken, it), null)
+			},
 		) consume@{ raw ->
 			val root = runCatching { JsonSerializer.parseToJsonElement(raw).jsonObject }
 				.getOrNull() ?: return@consume false
+			if (!isCurrentAccount()) {
+				activeConnection?.close(CloseReason(CloseReason.Codes.NORMAL, "Account changed"))
+				return@consume false
+			}
 			val eventSeq = root.longOrNullFlexible("event_seq") ?: 0L
+			if (root.booleanOrNullFlexible("timeline_reset") == true && onReset != null) {
+				if (!onReset(eventSeq)) {
+					activeConnection?.close(CloseReason(CloseReason.Codes.INTERNAL_ERROR, "Snapshot not ready"))
+					return@consume false
+				}
+				checkpoint = eventSeq
+				appliedEventSeq = eventSeq
+				parseRealtimeEvent(root)?.let { emit(it) }
+				return@consume true
+			}
 			if (root.stringOrNull("type") == "timeline_checkpoint") {
+				if (eventSeq > checkpoint) {
+					onCheckpoint?.invoke(eventSeq)
+					checkpoint = eventSeq
+				}
 				appliedEventSeq = maxOf(appliedEventSeq, eventSeq)
 				return@consume true
 			}
@@ -148,14 +212,16 @@ class ChatsRealtimeApiImpl(
 		}
 	}
 	override fun sendPushAck(request: PushAckRequest): Boolean {
-		val session = sessionRef.value ?: return false
+		val connection = sessionRef.value ?: return false
+		if (signedToken() != connection.token) return false
+		val session = connection.socket
 		val payload = mapOf(
 			"type" to "push_ack",
 			"notification_id" to request.notificationId,
 			"conversation_id" to request.conversationId.toString(),
 			"message_id" to request.messageId.toString(),
 			"received_at_ms" to request.receivedAtMs.toString()
-		)
+		) + request.deviceId?.takeIf { it.isNotBlank() }?.let { mapOf("device_id" to it) }.orEmpty()
 		val json = runCatching { JsonSerializer.encodeToString(payload) }.getOrNull() ?: return false
 		return runCatching { session.outgoing.trySend(Frame.Text(json)).isSuccess }.getOrDefault(false)
 	}
@@ -173,6 +239,7 @@ private fun parseRealtimeEvent(root: JsonObject): ChatsRealtimeEvent? {
 		?: 0
 	val firstUnreadId = root.longOrNullFlexible("first_unread_id")
 	val maxMessageId = root.longOrNullFlexible("max_message_id") ?: 0L
+	val readStateVersion = root.longOrNullFlexible("read_state_version") ?: 0L
 		val peerLastReadMessageId = root.longOrNullFlexible("peer_last_read_message_id")
 
 	return when (type) {
@@ -186,6 +253,7 @@ private fun parseRealtimeEvent(root: JsonObject): ChatsRealtimeEvent? {
 				unreadCount = unreadCount,
 				firstUnreadId = firstUnreadId,
 				maxMessageId = maxMessageId,
+				readStateVersion = readStateVersion,
 				peerLastReadMessageId = peerLastReadMessageId
 			)
 		}
@@ -203,6 +271,8 @@ private fun parseRealtimeEvent(root: JsonObject): ChatsRealtimeEvent? {
 				unreadCount = unreadCount,
 				firstUnreadId = firstUnreadId,
 				maxMessageId = maxMessageId,
+				readStateVersion = readStateVersion,
+				isMuted = root.booleanOrNullFlexible("is_muted") ?: false,
 				isReplay = isReplay
 			)
 		}
@@ -218,7 +288,8 @@ private fun parseRealtimeEvent(root: JsonObject): ChatsRealtimeEvent? {
 				lastReadMessageId = lastReadMessageId,
 				unreadCount = unreadCount,
 				firstUnreadId = firstUnreadId,
-				maxMessageId = maxMessageId
+				maxMessageId = maxMessageId,
+				readStateVersion = readStateVersion
 			)
 		}
 
@@ -234,7 +305,8 @@ private fun parseRealtimeEvent(root: JsonObject): ChatsRealtimeEvent? {
 				lastReadMessageId = lastReadMessageId,
 				unreadCount = unreadCount,
 				firstUnreadId = firstUnreadId,
-				maxMessageId = maxMessageId
+				maxMessageId = maxMessageId,
+				readStateVersion = readStateVersion
 			)
 		}
 
@@ -249,7 +321,8 @@ private fun parseRealtimeEvent(root: JsonObject): ChatsRealtimeEvent? {
 				lastReadMessageId = lastReadMessageId,
 				unreadCount = unreadCount,
 				firstUnreadId = firstUnreadId,
-				maxMessageId = maxMessageId
+				maxMessageId = maxMessageId,
+				readStateVersion = readStateVersion
 			)
 		}
 
@@ -270,7 +343,8 @@ private fun parseRealtimeEvent(root: JsonObject): ChatsRealtimeEvent? {
 				lastReadMessageId = lastReadMessageId,
 				unreadCount = unreadCount,
 				firstUnreadId = firstUnreadId,
-				maxMessageId = maxMessageId
+				maxMessageId = maxMessageId,
+				readStateVersion = readStateVersion
 			)
 		}
 
@@ -287,7 +361,8 @@ private fun parseRealtimeEvent(root: JsonObject): ChatsRealtimeEvent? {
 				lastReadMessageId = lastReadMessageId,
 				unreadCount = unreadCount,
 				firstUnreadId = firstUnreadId,
-				maxMessageId = maxMessageId
+				maxMessageId = maxMessageId,
+				readStateVersion = readStateVersion
 			)
 		}
 
@@ -308,7 +383,8 @@ private fun parseRealtimeEvent(root: JsonObject): ChatsRealtimeEvent? {
 				lastReadMessageId = lastReadMessageId,
 				unreadCount = unreadCount,
 				firstUnreadId = firstUnreadId,
-				maxMessageId = maxMessageId
+				maxMessageId = maxMessageId,
+				readStateVersion = readStateVersion
 			)
 		}
 

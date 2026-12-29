@@ -1,9 +1,17 @@
 package me.floow.shared.chats.ui
 
-import androidx.compose.foundation.layout.Row
+import flow.shared.generated.resources.Res
+import flow.shared.generated.resources.share_nodes
+import me.floow.uikit.chat.common.chatActionIcon
+import me.floow.uikit.chat.model.ChatContextMenuAction
+import flow.shared.generated.resources.chats_icon
+import org.jetbrains.compose.resources.painterResource
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import me.floow.assetboard.coreuikit.AssetIconsFilledArrowDownward
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -57,7 +65,7 @@ internal class DirectChatImageViewerHost(
 		return FullscreenImageViewerModel(
 			images = images,
 			title = title,
-			subtitleProvider = { page -> "${page + 1} из ${images.size}" },
+			subtitleProvider = { "" },
 			openingPainter = activeOpeningPainter,
 			originForPage = { page -> viewerOriginKeys.getOrNull(page)?.let(liveOrigins::get) },
 			aspectRatioForPage = { page -> viewerOriginKeys.getOrNull(page)?.let(liveOrigins::get)?.aspectRatio },
@@ -192,13 +200,11 @@ internal fun DirectChatOverlays(
 	pendingDeleteMessageId: Long?,
 	messagesById: Map<Long, ChatMessageItemModel>,
 	onDismissPendingDelete: () -> Unit,
-	isDeleteSelectionConfirmationVisible: Boolean,
-	selectedMessageIds: Set<Long>,
-	onDismissDeleteSelection: () -> Unit,
-	onClearSelectionUi: () -> Unit,
 	imageViewerHost: DirectChatImageViewerHost,
     onForwardImage: (Long) -> Unit,
     onDeleteImage: (Long) -> Unit,
+    onReplyImage: (Long) -> Unit,
+    onJumpToImage: (Long) -> Unit,
 ) {
 	if (isAttachmentPickerVisible) {
 		ChatAttachmentPickerModal(
@@ -211,120 +217,112 @@ internal fun DirectChatOverlays(
 	val pendingMsg = pendingDeleteMessageId?.let(messagesById::get)
 	val pendingGroupId = (pendingMsg?.content as? ChatMessageContent.Image)?.groupId?.takeIf(String::isNotBlank)
 
-	if (pendingDeleteMessageId != null) {
-		if (pendingGroupId != null) {
-			AlertDialog(
-				onDismissRequest = onDismissPendingDelete,
-				title = { Text("Удалить медиа") },
-				text = { Text("Удалить только эту фотографию или весь альбом?") },
-				confirmButton = {
-					Button(
-						onClick = {
-							onDismissPendingDelete()
-							stateHolder.deleteAlbum(pendingGroupId)
-						}
-					) {
-						Text("Весь альбом")
-					}
-				},
-				dismissButton = {
-					Row {
-						TextButton(
-							onClick = {
-								val id = pendingDeleteMessageId
-								onDismissPendingDelete()
-								stateHolder.deleteMessages(listOf(id))
-							}
-						) {
-							Text("Только эту")
-						}
-						TextButton(onClick = onDismissPendingDelete) {
-							Text(strings.deleteMessageCancel)
-						}
-					}
-				}
-			)
-		} else {
-			AlertDialog(
-				onDismissRequest = onDismissPendingDelete,
-				title = { Text(strings.deleteMessageTitle) },
-				text = { Text(strings.deleteMessageText) },
-				confirmButton = {
-					Button(
-						onClick = {
-							val id = pendingDeleteMessageId
-							onDismissPendingDelete()
-							stateHolder.deleteMessages(listOf(id))
-						}
-					) {
-						Text(strings.deleteMessageConfirm)
-					}
-				},
-				dismissButton = {
-					TextButton(onClick = onDismissPendingDelete) {
-						Text(strings.deleteMessageCancel)
-					}
-				}
-			)
-		}
-	}
-
-	if (isDeleteSelectionConfirmationVisible) {
+	if (pendingDeleteMessageId != null && pendingGroupId != null) {
 		AlertDialog(
-			onDismissRequest = onDismissDeleteSelection,
-			title = { Text(strings.deleteSelectedMessagesTitle) },
-			text = { Text(strings.deleteSelectedMessagesText) },
+			onDismissRequest = onDismissPendingDelete,
+			title = { Text("Удалить медиа") },
+			text = { Text("Удалить только эту фотографию или весь альбом?") },
 			confirmButton = {
-				Button(
-					onClick = {
-						val idsToDelete = selectedMessageIds
-						onClearSelectionUi()
-						stateHolder.deleteMessages(idsToDelete)
-					}
-				) {
-					Text(strings.deleteMessageConfirm)
-				}
+				TextButton(onClick = {
+					onDismissPendingDelete()
+					stateHolder.deleteAlbum(pendingGroupId)
+				}) { Text("Весь альбом", color = MaterialTheme.colorScheme.error) }
 			},
 			dismissButton = {
-				TextButton(onClick = onDismissDeleteSelection) {
-					Text(strings.deleteMessageCancel)
-				}
-			}
+				TextButton(onClick = onDismissPendingDelete) { Text(strings.deleteMessageCancel) }
+				TextButton(onClick = {
+					onDismissPendingDelete()
+					stateHolder.deleteMessages(listOf(pendingDeleteMessageId))
+				}) { Text("Только эту", color = MaterialTheme.colorScheme.error) }
+			},
 		)
 	}
 
 	val currentViewerModel = imageViewerHost.modelOrNull()
 	if (currentViewerModel != null && imageViewerHost.isOpen) {
-        var menuId by remember { mutableStateOf<Long?>(null) }
-        val save = rememberSaveChatPhoto()
+		var menuPage by remember { mutableStateOf<Int?>(null) }
+		val localPhotoAction = rememberChatPhotoActions()
+		fun closeViewerForChatAction(action: () -> Unit) {
+			menuPage = null
+			imageViewerHost.requestClose()
+			action()
+		}
 		FullscreenImageViewer(
 			model = currentViewerModel,
 			state = imageViewerHost.viewerState,
 			onAction = { action ->
-                if (action == FullscreenImageViewerAction.MenuClick) {
-                    menuId = imageViewerHost.imageIds.getOrNull(imageViewerHost.viewerState.page)
-                } else imageViewerHost.hostedViewer.onAction(action)
-            },
-            modifier = Modifier.fillMaxSize(),
-        )
-        menuId?.let { id ->
-            val message = messagesById[id]
-            val image = message?.content as? ChatMessageContent.Image
-            val url = image?.remoteUrl?.takeIf { it.isNotBlank() } ?: image?.localPath
-            ChatActionMenu(id, "Фотография", { menuId = null },
-                download = url?.let { source -> { menuId = null
-                    save(source) } },
-                forward = if (message != null && !message.isDeleted && id > 0) ({
-                    menuId = null
-                    imageViewerHost.requestClose()
-                    onForwardImage(id)
-                }) else null,
-                delete = if (message?.isOutgoing == true && !message.isDeleted) ({
-                    menuId = null
-                    imageViewerHost.requestClose()
-                    onDeleteImage(id)
-                }) else null,
-            )
-        }
+				if (action == FullscreenImageViewerAction.MenuClick) {
+					menuPage = imageViewerHost.viewerState.page
+				} else imageViewerHost.hostedViewer.onAction(action)
+			},
+			thumbnailUrls = currentViewerModel.images.mapIndexed { index, full ->
+				val item = imageViewerHost.imageIds.getOrNull(index)?.let(messagesById::get)
+				(item?.content as? ChatMessageContent.Image)?.thumbnailUrl?.takeIf(String::isNotBlank) ?: full
+			},
+			trailingMenu = { page ->
+				val id = imageViewerHost.imageIds.getOrNull(page)
+				val message = id?.let(messagesById::get)
+				val image = message?.content as? ChatMessageContent.Image
+				val url = image?.viewerUrl() ?: currentViewerModel.images.getOrNull(page)
+				val serverId = id?.takeIf { it > 0L && message != null && !message.isDeleted }
+				ChatActionsPopup(
+					expanded = menuPage == page,
+					onDismiss = { menuPage = null },
+				) {
+					if (url != null) {
+                        PhotoFileActions(url, localPhotoAction, { menuPage = null }) {
+                            if (serverId != null) {
+								ChatMenuDivider()
+								ChatActionItem("Показать в чате", painterResource(Res.drawable.chats_icon)) {
+									closeViewerForChatAction { onJumpToImage(serverId) }
+								}
+								ChatActionItem("Ответить", painterResource(chatActionIcon(ChatContextMenuAction.Reply)), mirror = true) {
+									closeViewerForChatAction { onReplyImage(serverId) }
+								}
+								ChatActionItem("Переслать", painterResource(chatActionIcon(ChatContextMenuAction.Forward))) {
+									closeViewerForChatAction { onForwardImage(serverId) }
+								}
+							}
+                        }
+                    }
+                    if (id != null && message?.isOutgoing == true && !message.isDeleted) {
+                        if (url != null) ChatMenuDivider()
+						ChatActionItem("Удалить фото", painterResource(chatActionIcon(ChatContextMenuAction.Delete)), destructive = true) {
+							closeViewerForChatAction { onDeleteImage(id) }
+						}
+					}
+				}
+			},
+			modifier = Modifier.fillMaxSize(),
+		)
+	}
+}
+
+private fun ChatMessageContent.Image.viewerUrl(): String? =
+	remoteUrl?.takeIf(String::isNotBlank) ?: localPath?.takeIf(String::isNotBlank)
+
+
+@Composable
+internal fun ViewerPhotoMenu(url: String, expanded: Boolean, dismiss: () -> Unit) {
+    val action = rememberChatPhotoActions()
+    ChatActionsPopup(expanded, dismiss) {
+        PhotoFileActions(url, action, dismiss)
     }
+}
+
+@Composable
+private fun PhotoFileActions(
+    url: String,
+    action: (ChatPhotoAction, String) -> Unit,
+    dismiss: () -> Unit,
+    messageActions: @Composable () -> Unit = {},
+) {
+    fun runAction(value: ChatPhotoAction) {
+        dismiss()
+        action(value, url)
+    }
+    ChatActionItem("Сохранить в галерею", rememberVectorPainter(AssetIconsFilledArrowDownward)) { runAction(ChatPhotoAction.Save) }
+    ChatActionItem("Копировать фото", painterResource(chatActionIcon(ChatContextMenuAction.CopyText))) { runAction(ChatPhotoAction.Copy) }
+    ChatActionItem("Поделиться", painterResource(Res.drawable.share_nodes)) { runAction(ChatPhotoAction.Share) }
+    messageActions()
 }

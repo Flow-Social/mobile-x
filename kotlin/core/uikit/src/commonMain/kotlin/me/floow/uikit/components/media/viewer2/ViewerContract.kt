@@ -12,6 +12,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.painter.Painter
 
 @Stable
@@ -34,7 +35,8 @@ data class SharedImageOrigin(
     val contentRectInWindow: Rect? = null,
     val cornerRadiusPx: Float = 0f,
     val sourceScaleMode: SourceImageScaleMode = SourceImageScaleMode.Fit,
-    val rotationZ: Float = 0f
+    val rotationZ: Float = 0f,
+    val sourceShape: Shape? = null,
 )
 
 data class FullscreenImageViewerModel(
@@ -43,7 +45,9 @@ data class FullscreenImageViewerModel(
     val subtitleProvider: (Int) -> String,
     val openingPainter: Painter? = null,
     val originForPage: (page: Int) -> SharedImageOrigin? = { null },
-    val aspectRatioForPage: (Int) -> Float? = { null }
+    val aspectRatioForPage: (Int) -> Float? = { null },
+    val retainOpeningOriginOnClose: Boolean = true,
+    val keepPreviewUntilDecoded: Boolean = false,
 ) {
     fun resolveOriginForPage(page: Int): SharedImageOrigin? = originForPage(page)
 }

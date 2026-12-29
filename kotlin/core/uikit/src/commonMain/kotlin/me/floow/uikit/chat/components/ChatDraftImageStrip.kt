@@ -61,7 +61,6 @@ import me.floow.uikit.util.overlayHorizontalSwipeZone
 private const val ChatDraftCardRotation = -4.5f
 private val ChatDraftCardSize = 78.dp
 private val ChatDraftCardCornerRadius = 16.dp
-private val ChatDraftCardInnerCornerRadius = 14.dp
 private val ChatDraftCardImagePadding = 3.dp
 private val ChatDraftCardBorderWidth = 3.2.dp
 private val ChatDraftCardDashLength = 9.dp
@@ -176,7 +175,7 @@ fun ChatDraftImageStrip(
 								scaleY = if (isDraggingItem) ChatDraftDraggingCardScale else 1f
 								shadowElevation = if (isDraggingItem) ChatDraftDraggingCardShadow.toPx() else 4.dp.toPx()
 								shape = RoundedCornerShape(ChatDraftCardCornerRadius)
-								clip = false
+								clip = true
 								ambientShadowColor = ambientShadow
 								spotShadowColor = spotShadow
 							}
@@ -187,10 +186,10 @@ fun ChatDraftImageStrip(
 					) {
 						Box(
 							modifier = Modifier
-								.then(dragHandleModifier)
-								.padding(ChatDraftCardBorderWidth)
 								.fillMaxSize()
-								.clip(RoundedCornerShape(ChatDraftCardInnerCornerRadius))
+								.padding(ChatDraftCardBorderWidth)
+								.then(dragHandleModifier)
+								.clip(RoundedCornerShape(ChatDraftCardCornerRadius - ChatDraftCardBorderWidth))
 								.background(MaterialTheme.colorScheme.surfaceVariant),
 						) {
 							AsyncImage(
@@ -226,14 +225,14 @@ fun ChatDraftImageStrip(
 						.size(ChatDraftCardSize)
 						.graphicsLayer {
 							rotationZ = ChatDraftCardRotation
-							shadowElevation = 3.dp.toPx()
+							shadowElevation = 0f
 							shape = RoundedCornerShape(ChatDraftCardCornerRadius)
-							clip = false
+							clip = true
 							ambientShadowColor = ambientShadow
 							spotShadowColor = spotShadow
 						}
 						.background(
-							color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (isDark) 0.6f else 0.85f),
+							color = MaterialTheme.colorScheme.surfaceVariant,
 							shape = RoundedCornerShape(ChatDraftCardCornerRadius),
 						)
 						.dashedRoundedBorder(
@@ -277,7 +276,7 @@ private fun Modifier.dashedRoundedBorder(
 				intervals = floatArrayOf(dashLength.toPx(), gapLength.toPx()),
 			),
 		),
-		cornerRadius = androidx.compose.ui.geometry.CornerRadius(cornerRadius.toPx(), cornerRadius.toPx()),
+		cornerRadius = androidx.compose.ui.geometry.CornerRadius(cornerRadius.toPx() - half, cornerRadius.toPx() - half),
 	)
 }
 

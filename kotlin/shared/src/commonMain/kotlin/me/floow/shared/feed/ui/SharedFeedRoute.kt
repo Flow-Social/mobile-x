@@ -4,6 +4,8 @@ import me.floow.uikit.theme.FlowIconSize
 
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -47,6 +49,8 @@ fun SharedFeedRoute(
     onSharePost: (Post) -> Unit = {},
     onEditPost: (ProfilePostItem) -> Unit = {},
     manageLifecycle: Boolean = true,
+    isVisible: Boolean = true,
+    exposureEnabled: Boolean = isVisible,
     modifier: Modifier = Modifier,
 ) {
     val state by stateHolder.state.collectAsState()
@@ -73,31 +77,27 @@ fun SharedFeedRoute(
             }
         }
 
-        LaunchedEffect(stateHolder) {
-            stateHolder.uiEffects.collect { effect ->
-                when (effect) {
-                    is SharedFeedUiEffect.PlayUndoAnimation -> {
-                        undoAnimationFrom = if (effect.isLiked) SharedUndoAnimationFrom.RIGHT else SharedUndoAnimationFrom.LEFT
-                        undoAnimationSignal += 1L
-                    }
+    }
+
+    val snackbar = remember { SnackbarHostState() }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val lifecycleState by lifecycle.currentStateFlow.collectAsState()
+    LaunchedEffect(stateHolder, isVisible) {
+        if (isVisible) stateHolder.uiEffects.collect { effect ->
+            when (effect) {
+                is SharedFeedUiEffect.PlayUndoAnimation -> {
+                    undoAnimationFrom = if (effect.isLiked) SharedUndoAnimationFrom.RIGHT else SharedUndoAnimationFrom.LEFT
+                    undoAnimationSignal += 1L
                 }
-            }
-        }
-    } else {
-        LaunchedEffect(stateHolder) {
-            stateHolder.uiEffects.collect { effect ->
-                when (effect) {
-                    is SharedFeedUiEffect.PlayUndoAnimation -> {
-                        undoAnimationFrom = if (effect.isLiked) SharedUndoAnimationFrom.RIGHT else SharedUndoAnimationFrom.LEFT
-                        undoAnimationSignal += 1L
-                    }
-                }
+                SharedFeedUiEffect.SwipeRejected -> snackbar.showSnackbar("Действие больше недоступно. Лента обновлена.")
+                SharedFeedUiEffect.GestureSaveFailed -> snackbar.showSnackbar("Не удалось сохранить действие. Попробуйте ещё раз.")
             }
         }
     }
 
     Scaffold(
         modifier = modifier,
+        snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TitleTopBarWithActionButton(
                 titleText = stringResource(Res.string.feed_bottom_nav_label),
@@ -132,6 +132,8 @@ fun SharedFeedRoute(
             onEditPost = onEditPost,
             contentPadding = innerPadding,
             onRefreshClick = stateHolder::refreshFeed,
+            canRecordExposure = exposureEnabled && isVisible && lifecycleState.isAtLeast(Lifecycle.State.RESUMED),
+            onCardShown = stateHolder::onCardShown,
             modifier = Modifier,
         )
     }

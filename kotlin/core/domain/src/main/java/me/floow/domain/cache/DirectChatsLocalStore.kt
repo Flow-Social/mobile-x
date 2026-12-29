@@ -24,9 +24,7 @@ interface DirectChatsLocalStore {
 
 	suspend fun getConversationById(conversationId: Long): DirectChatConversation?
 
-	fun getCachedConversationSync(conversationId: Long): DirectChatConversation? = null
-
-	fun getCachedConversationByPeerIdSync(peerUserId: String): DirectChatConversation? = null
+	suspend fun getConversationByPeerId(peerUserId: String): DirectChatConversation? = null
 
 	suspend fun setConversationPinned(
 		conversationId: Long,
@@ -65,6 +63,18 @@ interface DirectChatsLocalStore {
 		items: List<DirectChatMessage>
 	)
 
+	// A page checkpoint advances only after its Room changes have committed.
+	suspend fun timelineCheckpoint(accountId: String, conversationId: Long): Long = 0L
+
+	suspend fun saveTimelineCheckpoint(accountId: String, conversationId: Long, seq: Long) = Unit
+
+	suspend fun replaceTimelineSnapshot(
+		accountId: String,
+		conversation: DirectChatConversation,
+		items: List<DirectChatMessage>,
+		seq: Long,
+	) = Unit
+
 	suspend fun upsertMessage(message: DirectChatMessage)
 
 	suspend fun enqueueOutgoingText(message: DirectChatMessage): DirectChatOutboxCommand?
@@ -82,6 +92,26 @@ interface DirectChatsLocalStore {
 		mediaPosition: Int = 0
 	): DirectChatOutboxCommand?
 
+	/** Atomically accept a complete staged image selection. */
+	suspend fun enqueueOutgoingImages(messages: List<DirectChatMessage>): Boolean = false
+
+	suspend fun recordPreparedOutgoingImage(
+		clientMessageId: String,
+		path: String,
+		sizeBytes: Long,
+		width: Int,
+		height: Int,
+		thumbnailUrl: String?,
+	): Boolean = false
+
+	suspend fun recordOutgoingMediaFailure(clientMessageId: String, error: String, nextAttemptAt: Long, terminal: Boolean) {}
+
+	suspend fun resetOutgoingMediaRetry(clientMessageId: String) {}
+
+	suspend fun cancelOutgoingMediaGroup(conversationId: Long, clientMessageId: String): List<String> = emptyList()
+
+    suspend fun getTerminalMediaCommandsWithFiles(limit: Int): List<String> = emptyList()
+    suspend fun markTerminalMediaFilesRemoved(clientMessageId: String) {}
 	suspend fun getActiveMediaCommands(): List<DirectChatOutboxCommand>
 
 	fun observeActiveMediaCommands(): Flow<List<DirectChatOutboxCommand>>
@@ -99,6 +129,10 @@ interface DirectChatsLocalStore {
 	fun observePendingOutboxMessages(conversationId: Long): Flow<List<DirectChatMessage>>
 
 	suspend fun getOutgoingCommand(clientMessageId: String): DirectChatOutboxCommand?
+
+	fun observeNextTextOutgoingAttempt(): Flow<Long?>
+
+	suspend fun pruneTerminalOutbox(now: Long) {}
 
 	suspend fun getDueOutgoingCommands(
 		now: Long,
@@ -122,6 +156,14 @@ interface DirectChatsLocalStore {
 		serverMessage: DirectChatMessage,
 		now: Long
 	): DirectChatMessage?
+
+	/** Applies a complete server album ACK or makes no changes. */
+	suspend fun markOutgoingAlbumSent(
+		conversationId: Long,
+		groupId: String,
+		messages: List<DirectChatMessage>,
+		now: Long,
+	): Boolean = false
 
 	suspend fun cancelOutgoing(
 		conversationId: Long,

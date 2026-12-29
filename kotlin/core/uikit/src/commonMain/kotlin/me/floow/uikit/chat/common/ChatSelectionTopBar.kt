@@ -13,7 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import me.floow.uikit.components.buttons.SolidOvalIconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
@@ -47,6 +47,53 @@ fun ChatSelectionTopBar(
 	dividerColor: androidx.compose.ui.graphics.Color? = null,
 	modifier: Modifier = Modifier,
 ) {
+	SelectionTopBar(
+		countLabel = selectedCountLabel,
+		closeContentDescription = closeContentDescription,
+		onCloseClick = onCloseClick,
+		dividerColor = dividerColor,
+		modifier = modifier,
+	) {
+        if (onForwardClick != null) {
+            SolidOvalIconButton(onClick = onForwardClick) {
+                Icon(painterResource(flow.core.uikit.generated.resources.Res.drawable.chat_menu_reply_outline),
+                    contentDescription = "Переслать", modifier = Modifier.size(FlowIconSize.TopBar))
+            }
+        }
+		SolidOvalIconButton(
+			onClick = onCopyClick,
+			enabled = canCopy,
+		) {
+			Icon(
+				painter = painterResource(Res.drawable.chat_selection_copy_icon),
+				contentDescription = copyContentDescription,
+				modifier = Modifier.size(FlowIconSize.TopBar),
+			)
+		}
+
+		SolidOvalIconButton(
+			onClick = onDeleteClick,
+			enabled = canDelete,
+		) {
+			Icon(
+				painter = painterResource(Res.drawable.chat_selection_delete_icon),
+				contentDescription = deleteContentDescription,
+				modifier = Modifier.size(FlowIconSize.TopBar),
+			)
+		}
+	}
+}
+
+/** Visual shell only: each host owns selection and supplies the actions it supports. */
+@Composable
+fun SelectionTopBar(
+	countLabel: String,
+	onCloseClick: () -> Unit,
+	modifier: Modifier = Modifier,
+	closeContentDescription: String = "Закрыть выбор",
+	dividerColor: androidx.compose.ui.graphics.Color? = null,
+	actions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit,
+) {
 	Column(
 		modifier = modifier
 			.fillMaxWidth()
@@ -58,51 +105,26 @@ fun ChatSelectionTopBar(
 				.height(TopAppBarDefaults.TopAppBarExpandedHeight)
 				.padding(horizontal = 12.dp),
 			verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
 		) {
-			IconButton(onClick = onCloseClick) {
+			SolidOvalIconButton(onClick = onCloseClick) {
 				Icon(
 					imageVector = me.floow.assetboard.coreuikit.AssetIconsFilledClose,
 					contentDescription = closeContentDescription,
-                        modifier = Modifier.size(FlowIconSize.Default),
+                        modifier = Modifier.size(FlowIconSize.TopBar),
 				)
 			}
 
 			Text(
-				text = selectedCountLabel,
+				text = countLabel,
 				style = MaterialTheme.typography.titleMedium.copy(
 					fontSize = 18.sp,
 					fontWeight = FontWeight.Medium,
 				),
-				modifier = Modifier.weight(1f),
+				modifier = Modifier.weight(1f).padding(start = 10.dp),
 			)
 
-            if (onForwardClick != null) {
-                IconButton(onClick = onForwardClick) {
-                    Icon(painterResource(flow.core.uikit.generated.resources.Res.drawable.chat_menu_reply_outline),
-                        contentDescription = "Переслать", modifier = Modifier.size(FlowIconSize.Default))
-                }
-            }
-			IconButton(
-				onClick = onCopyClick,
-				enabled = canCopy,
-			) {
-				Icon(
-					painter = painterResource(Res.drawable.chat_selection_copy_icon),
-					contentDescription = copyContentDescription,
-					modifier = Modifier.size(FlowIconSize.Default),
-				)
-			}
-
-			IconButton(
-				onClick = onDeleteClick,
-				enabled = canDelete,
-			) {
-				Icon(
-					painter = painterResource(Res.drawable.chat_selection_delete_icon),
-					contentDescription = deleteContentDescription,
-					modifier = Modifier.size(FlowIconSize.Default),
-				)
-			}
+			actions()
 		}
 
 		HorizontalDivider(color = dividerColor ?: MaterialTheme.colorScheme.outlineVariant)

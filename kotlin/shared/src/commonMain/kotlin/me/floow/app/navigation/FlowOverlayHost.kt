@@ -14,11 +14,10 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import me.floow.shared.profile.ui.addpost.CreatePostSheetRoute
 import me.floow.shared.profile.ui.addpost.EditPostSheetRoute
@@ -37,6 +36,9 @@ import me.floow.shared.chats.media.attachment.ChatAttachmentPickerSheet
 import org.koin.compose.koinInject
 import org.koin.core.parameter.parametersOf
 
+internal const val FlowSheetBackgroundScaleDelta = 0.09f
+internal val FlowSheetBackgroundShift = 30.dp
+
 private enum class ProfilePickerTarget {
     AVATAR,
     BACKGROUND,
@@ -52,13 +54,15 @@ sealed interface FlowOverlay {
 
 @Stable
 class FlowOverlayState {
-    private val _stack = mutableStateListOf<FlowOverlay>()
-    val current: FlowOverlay? get() = _stack.lastOrNull()
+    private data class Entry(val overlay: FlowOverlay, val owner: Any = Any())
+    private val _stack = mutableStateListOf<Entry>()
+    val current: FlowOverlay? get() = _stack.lastOrNull()?.overlay
+    internal val viewerOwner: Any? get() = _stack.lastOrNull()?.owner
     val isVisible: Boolean get() = _stack.isNotEmpty()
     var revealProgress by mutableFloatStateOf(0f)
 
     fun show(overlay: FlowOverlay) {
-        _stack.add(overlay)
+        _stack.add(Entry(overlay))
     }
 
     fun dismiss() {
@@ -89,11 +93,11 @@ fun FlowOverlayHost(
     onNavigateToComments: (postId: String) -> Unit = {},
     onPresentFullscreenViewer: ((HostedFullscreenImageViewer?) -> Unit)? = null,
     modifier: Modifier = Modifier,
+    mainContentMovesWithSheet: Boolean = false,
 ) {
     val currentOverlay = overlayState.current ?: return
     var createPostExpandRequest by remember { mutableStateOf<Int?>(null) }
     var isPostScrollAtTop by remember { mutableStateOf(true) }
-    val coroutineScope = rememberCoroutineScope()
 
     val entryId = remember(currentOverlay) {
         when (currentOverlay) {
@@ -131,6 +135,7 @@ fun FlowOverlayHost(
         expandedSheetHeightFraction = 1f,
         minSheetHeight = if (isCreatePost) 555.dp else 440.dp,
         scrimMaxAlpha = scrimMaxAlpha,
+        exposesBlackUnderlay = if (mainContentMovesWithSheet) ::mainContentClearsStatusBar else null,
         containerColor = if (isCreatePost) Color.Transparent else if (isBump) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.background,
         bottomPadding = if (isEdgeToEdge) 0.dp else null,
         respectStatusBar = true,
@@ -181,7 +186,7 @@ fun FlowOverlayHost(
                 FlowPostRoute(
                     postId = currentOverlay.model.postId,
                     presentation = PostPresentation.ProfileModal,
-                    cachedPost = currentOverlay.model.toPost(),
+                    initialModel = currentOverlay.model,
                     onBackClick = { overlayState.dismiss() },
                     onProfileClick = { authorId ->
                         overlayState.dismiss()
@@ -194,13 +199,9 @@ fun FlowOverlayHost(
                     onEditPost = { postItem ->
                         overlayState.show(FlowOverlay.EditPost(postItem))
                     },
-                    onDeletePost = {
-                        profileStateHolder?.let { holder ->
-                            coroutineScope.launch {
-                                holder.deletePost(currentOverlay.model.postId)
-                            }
-                        }
-                        overlayState.dismiss()
+                    onDeletePost = { overlayState.dismiss() },
+                    deletePostRequest = profileStateHolder?.let { holder ->
+                        { postId -> holder.deletePost(postId) }
                     },
                     onPresentFullscreenViewer = onPresentFullscreenViewer,
                     onPostCached = null,
@@ -259,17 +260,28 @@ fun FlowOverlayHost(
 
             is FlowOverlay.ProfileBump -> {
                 ProfileBumpSheetContent(
-                    profileQrData = "${me.floow.domain.deeplink.DeepLinkUrls.BASE_URL}/profile/${currentOverlay.slug}",
+                    profileQrData = me.floow.domain.deeplink.DeepLinkUrls.profileUrl(currentOverlay.slug),
                     onShareLinkClick = {
                         val url = me.floow.domain.deeplink.DeepLinkUrls.profileUrl(currentOverlay.slug)
                         me.floow.shared.platform.systemShareText(url)
                         overlayState.dismiss()
                     },
-                    onImpactDetected = {},
+                    onImpactDetected = null, // QR/share only until physical matching is wired end-to-end.
                     dragHandleModifier = dragHandleModifier,
                     modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
                 )
             }
         }
     }
+}
+
+internal fun mainContentClearsStatusBar(
+    viewportHeight: Dp,
+    statusBarHeight: Dp,
+    reveal: Float,
+): Boolean {
+    // The scaled tab page recedes into the root's black canvas.
+    val top = (viewportHeight * (FlowSheetBackgroundScaleDelta / 2f) + FlowSheetBackgroundShift) *
+        reveal.coerceIn(0f, 1f)
+    return statusBarHeight > 0.dp && top >= statusBarHeight / 2f
 }

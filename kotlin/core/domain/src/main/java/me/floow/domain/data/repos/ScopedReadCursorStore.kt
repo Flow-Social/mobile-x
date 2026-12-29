@@ -6,6 +6,16 @@ import kotlin.jvm.JvmInline
 value class ReadCursorStoreScope(val value: String)
 
 object ReadCursorScopes {
+	fun forAccount(owner: String?, scope: ReadCursorStoreScope): ReadCursorStoreScope? =
+		owner?.takeIf(String::isNotBlank)?.let { id ->
+			// Android's preference wrapper case-folds keys. Encode the account component
+			// to avoid both case folding and delimiter collisions between distinct IDs.
+			val key = id.encodeToByteArray().joinToString("") { byte ->
+				(byte.toInt() and 0xff).toString(16).padStart(2, '0')
+			}
+			ReadCursorStoreScope("account:$key:${scope.value}")
+		}
+
 	fun replies(channel: String): ReadCursorStoreScope {
 		val normalizedChannel = channel.trim().lowercase().ifEmpty { "replies" }
 		return ReadCursorStoreScope("replies:$normalizedChannel")

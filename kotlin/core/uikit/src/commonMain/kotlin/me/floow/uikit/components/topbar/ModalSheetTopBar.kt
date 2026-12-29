@@ -44,7 +44,7 @@ fun ModalSheetTopBar(
     ) {
         Box(
             modifier = Modifier
-                .size(24.dp)
+                .size(FlowIconSize.TopBar)
                 .clickable(onClick = onCloseClick),
             contentAlignment = Alignment.Center
         ) {
@@ -52,7 +52,7 @@ fun ModalSheetTopBar(
                 imageVector = me.floow.assetboard.coreuikit.AssetIconsFilledClose,
                 contentDescription = "Закрыть",
                 tint = MaterialTheme.colorScheme.onBackground,
-                modifier = Modifier.size(FlowIconSize.Default)
+                modifier = Modifier.size(FlowIconSize.TopBar)
             )
         }
 

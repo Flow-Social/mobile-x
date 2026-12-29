@@ -75,6 +75,7 @@ fun SharedCommentsRoute(
 	commentsPhotoSubtitle: String,
 	onPresentFullscreenViewer: ((HostedFullscreenImageViewer?) -> Unit)? = null,
 	modifier: Modifier = Modifier,
+	isVisible: Boolean = true,
 ) {
 	val state by component.state.collectAsState()
 	val isInitialTargetResolved by component.isInitialTargetResolved.collectAsState()
@@ -250,6 +251,8 @@ fun SharedCommentsRoute(
 		}
 	}
 
+	LaunchedEffect(component, isVisible) { component.setScreenVisible(isVisible) }
+
 	DisposableEffect(onPresentFullscreenViewer) {
 		onDispose { onPresentFullscreenViewer?.invoke(null) }
 	}
@@ -284,13 +287,14 @@ fun SharedCommentsRoute(
 
 	LaunchedEffect(
 		component,
+		isVisible,
 		isInitialTargetResolved,
 		(state as? ChatScreenUiState.HasData)?.messages,
 		(state as? ChatScreenUiState.HasData)?.canLoadNewer,
 		(state as? ChatScreenUiState.HasData)?.isLoadingMore,
 		state is ChatScreenUiState.Error
 	) {
-		component.onInitialTargetSearchStateChanged()
+		if (isVisible) component.onInitialTargetSearchStateChanged()
 	}
 
 	val hasInitialTarget = remember(
@@ -302,6 +306,7 @@ fun SharedCommentsRoute(
 
 	ChatScreenBody(
 		title = commentsTitle,
+		showHeaderAvatar = false,
 		subtitle = null,
 		avatarUrl = null,
 		isSavedMessages = false,
@@ -668,6 +673,7 @@ fun SharedCommentsContent(
 
 	ChatScreenBody(
 		title = commentsTitle,
+		showHeaderAvatar = false,
 		subtitle = null,
 		avatarUrl = null,
 		isSavedMessages = false,

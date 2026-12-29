@@ -4,6 +4,8 @@ import kotlinx.coroutines.flow.StateFlow
 import me.floow.shared.chats.model.ChatListItemModel
 
 interface ChatsListRepository {
+    suspend fun stopAccountWork() = Unit
+
 	fun observeChats(): StateFlow<List<ChatListItemModel>?>
 	fun observePagingState(): StateFlow<ChatsPagingState> = EmptyChatsPagingState
 	suspend fun refreshChats(): Result<List<ChatListItemModel>>

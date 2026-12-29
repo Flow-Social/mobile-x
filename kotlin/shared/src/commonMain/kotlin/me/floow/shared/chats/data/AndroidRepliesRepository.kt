@@ -37,7 +37,7 @@ class AndroidRepliesRepository(
 			val storedOpenAnchorSeq = notificationsReadCursorStore.getOpenAnchorSeq(REPLIES_CHANNEL)
 			return RepliesScreenData(
 				items = page.items
-					.sortedBy { it.createdAt }
+					.sortedWith(compareBy({ it.createdAt }, { it.seq }))
 				.map { notification ->
 					RepliesThreadItemModel(
 						messageId = notification.seq,
@@ -61,34 +61,44 @@ class AndroidRepliesRepository(
 				serverReadUpToSeq = page.lastReadSeq,
 				localReadUpToSeq = localReadSeq,
 				storedOpenAnchorSeq = storedOpenAnchorSeq,
+				canLoadOlder = page.nextCursor != null,
 			)
 		}
 
+	override suspend fun loadOlder(): Boolean = notificationsRealtimeRepository.loadOlderReplies()
+
+	override fun releaseOlder() = notificationsRealtimeRepository.releaseOlderReplies()
+
 	override suspend fun markReadUpTo(seq: Long): Result<Unit> = runCatching {
 		if (seq <= 0L) return@runCatching
-		notificationsReadCursorStore.setLocalLastReadSeq(REPLIES_CHANNEL, seq)
-		notificationsReadCursorStore.enqueueReadUpTo(REPLIES_CHANNEL, seq)
-		notificationsRealtimeRepository.applyLocalReadState(seq)
+		notificationsRealtimeRepository.withAccountWork {
+			notificationsReadCursorStore.setLocalLastReadSeq(REPLIES_CHANNEL, seq)
+			notificationsReadCursorStore.enqueueReadUpTo(REPLIES_CHANNEL, seq)
+			notificationsRealtimeRepository.applyLocalReadState(seq)
+		}
 	}
 
 	override suspend fun setOpenAnchorSeq(seq: Long): Result<Unit> = runCatching {
-		if (seq > 0L) {
+		if (seq > 0L) notificationsRealtimeRepository.withAccountWork {
 			notificationsReadCursorStore.setOpenAnchorSeq(REPLIES_CHANNEL, seq)
 		}
 	}
 
 	override suspend fun markAllRead(): Result<Unit> = runCatching {
-		when (notificationsRepository.markAllNotificationsRead(channel = REPLIES_CHANNEL)) {
-			is UpdateDataResponse.Success -> {
+		notificationsRealtimeRepository.withAccountWork {
+			val response = notificationsRepository.markAllNotificationsRead(channel = REPLIES_CHANNEL)
+			notificationsRealtimeRepository.ensureAccountCurrent()
+			when (response) {
+				is UpdateDataResponse.Success -> {
 					val maxSeq = notificationsRealtimeRepository.repliesState.value.page.maxSeq
 					if (maxSeq > 0L) {
 						notificationsReadCursorStore.setLocalLastReadSeq(REPLIES_CHANNEL, maxSeq)
 						notificationsRealtimeRepository.applyLocalReadState(maxSeq)
 					}
-				notificationsRealtimeRepository.refresh()
-				Unit
+					notificationsRealtimeRepository.refresh()
+				}
+				is UpdateDataResponse.Failure -> error("failed to mark replies as read")
 			}
-			is UpdateDataResponse.Failure -> error("failed to mark replies as read")
 		}
 	}
 

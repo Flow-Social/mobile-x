@@ -1,5 +1,8 @@
 package me.floow.shared.push
 
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import me.floow.domain.auth.AuthenticationManager
 import me.floow.domain.data.UpdateDataResponse
 import me.floow.domain.data.repos.PushTokensRepository
 import me.floow.domain.utils.Logger
@@ -13,15 +16,23 @@ interface PushTokenRegistrar {
         timezone: String? = null,
     ): Boolean
 
+    fun rememberDeviceToken(token: String) {}
+
     suspend fun revoke(token: String = ""): Boolean
 }
 
 class PushTokenRegistrarImpl(
     private val repository: PushTokensRepository,
     private val logger: Logger,
+    private val auth: AuthenticationManager,
+    private val persistedDeviceToken: () -> String? = { null },
 ) : PushTokenRegistrar {
+    private val lock = Mutex()
+    private val knownToken = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
 
-    private var lastRegisteredToken: String? = null
+    override fun rememberDeviceToken(token: String) {
+        if (token.isNotBlank()) knownToken.value = token
+    }
 
     override suspend fun register(
         token: String,
@@ -29,45 +40,19 @@ class PushTokenRegistrarImpl(
         appVersion: String,
         locale: String?,
         timezone: String?,
-    ): Boolean {
-        if (token.isBlank()) return false
-        logger.d("PushTokenRegistrar", "Registering push token for platform=$platform")
-        val result = repository.registerToken(
-            token = token,
-            appVersion = appVersion,
-            locale = locale,
-            timezone = timezone,
-            platform = platform,
-        )
-        return when (result) {
-            is UpdateDataResponse.Success -> {
-                lastRegisteredToken = token
-                logger.d("PushTokenRegistrar", "Successfully registered push token for platform=$platform")
-                true
-            }
-            is UpdateDataResponse.Failure -> {
-                logger.d("PushTokenRegistrar", "Failed to register push token for platform=$platform")
-                false
-            }
+    ): Boolean = lock.withLock {
+        if (token.isBlank() || !auth.isSignedIn()) return@withLock false
+        rememberDeviceToken(token)
+        val result = repository.registerToken(token, appVersion, locale, timezone, platform)
+        if (result !is UpdateDataResponse.Success) {
+            logger.d("PushTokenRegistrar", "Push registration failed for $platform")
         }
+        result is UpdateDataResponse.Success
     }
 
-    override suspend fun revoke(token: String): Boolean {
-        val targetToken = token.ifBlank { lastRegisteredToken.orEmpty() }
-        if (targetToken.isBlank()) return true
-        val result = repository.revokeToken(targetToken)
-        return when (result) {
-            is UpdateDataResponse.Success -> {
-                if (lastRegisteredToken == targetToken) {
-                    lastRegisteredToken = null
-                }
-                logger.d("PushTokenRegistrar", "Successfully revoked push token")
-                true
-            }
-            is UpdateDataResponse.Failure -> {
-                logger.d("PushTokenRegistrar", "Failed to revoke push token")
-                false
-            }
-        }
+    override suspend fun revoke(token: String): Boolean = lock.withLock {
+        val target = token.ifBlank { knownToken.value ?: persistedDeviceToken().orEmpty() }
+        if (target.isBlank()) return@withLock true
+        repository.revokeToken(target) is UpdateDataResponse.Success
     }
 }

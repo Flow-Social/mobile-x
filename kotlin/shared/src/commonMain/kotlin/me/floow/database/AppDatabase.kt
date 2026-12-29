@@ -22,6 +22,7 @@ import me.floow.database.dbo.DirectChatProgressEntity
 import me.floow.database.dbo.FeedStackSnapshotEntity
 import me.floow.database.dbo.FeedSyncCommandEntity
 import me.floow.database.dbo.PendingPostMutationEntity
+import me.floow.database.dbo.PendingPostStagingCleanupEntity
 import me.floow.database.dbo.PostEntity
 import me.floow.database.dbo.ProfileEntity
 import me.floow.database.dbo.RepliesInboxMetaEntity
@@ -41,9 +42,10 @@ import me.floow.database.dbo.RepliesInboxNotificationEntity
         DirectChatReadStateEntity::class,
         DirectChatProgressEntity::class,
         PendingPostMutationEntity::class,
+        PendingPostStagingCleanupEntity::class,
         PendingCommentEntity::class,
     ],
-    version = 40,
+    version = 47,
     exportSchema = true
 )
 @ConstructedBy(AppDatabaseConstructor::class)

@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import me.floow.domain.auth.AccountWork
 import me.floow.domain.auth.AuthenticationManager
 import me.floow.domain.data.GetDataResponse
 import me.floow.domain.data.repos.CommentsReadCursorStore
@@ -30,6 +31,7 @@ class CommonCommentsReadCursorStore(
     private val auth: AuthenticationManager,
     private val repository: CommentsRepository,
     network: NetworkMonitor?,
+    private val accountWork: AccountWork,
 ) : CommentsReadCursorStore {
     private val storage = createCommentsReadCursorStorage()
     private val lock = Mutex()
@@ -40,13 +42,15 @@ class CommonCommentsReadCursorStore(
             combine(
                 AppLifecycleBridge.isForeground,
                 network?.isOnline ?: flowOf(true),
-                auth.authenticationStateFlow,
-            ) { foreground, online, _ -> foreground && online }
-                .collectLatest { available ->
-                    if (!available) return@collectLatest
-                    while (true) {
-                        syncPending()
-                        delay(2_000)
+                accountWork.sessions,
+            ) { foreground, online, session -> if (foreground && online) session else null }
+                .collectLatest { session ->
+                    if (session == null) return@collectLatest
+                    accountWork.run(session) {
+                        while (true) {
+                            syncPending()
+                            delay(2_000)
+                        }
                     }
                 }
         }
@@ -100,7 +104,9 @@ class CommonCommentsReadCursorStore(
         for ((key, seq) in pending) {
             if (account() != user) return
             if (seq <= 0) continue
+            accountWork.ensureCurrent()
             val result = repository.markCommentsReadUpTo(key.removePrefix(prefix), seq)
+            accountWork.ensureCurrent()
             if (result is GetDataResponse.Success) {
                 lock.withLock {
                     // The server may clamp the watermark to the last surviving row.

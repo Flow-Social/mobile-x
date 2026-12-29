@@ -141,6 +141,8 @@ private class BadgeTestChatsRepository : ChatsRepository {
 
 	override suspend fun getConversation(conversationId: Long) = GetDataResponse.Error<DirectChatConversation>(GetDataError.Other)
 
+	override suspend fun setConversationMuted(conversationId: Long, isMuted: Boolean) =
+		GetDataResponse.Error<DirectChatConversation>(GetDataError.Other)
 	override suspend fun setConversationPinned(conversationId: Long, isPinned: Boolean) =
 		GetDataResponse.Error<DirectChatConversation>(GetDataError.Other)
 
@@ -166,7 +168,7 @@ private class BadgeTestChatsRepository : ChatsRepository {
 	override suspend fun retryOutgoingMessage(conversationId: Long, clientMessageId: String) = Unit
 
 	override suspend fun deleteMessage(conversationId: Long, messageId: Long) = UpdateDataResponse.Success()
-	override suspend fun deleteMessagesBatch(conversationId: Long, messageIds: List<Long>) = UpdateDataResponse.Success()
+	override suspend fun deleteMessagesBatch(conversationId: Long, messageIds: List<Long>) = GetDataResponse.Success(messageIds)
 
 	override suspend fun updateMessage(conversationId: Long, messageId: Long, text: String) =
 		GetDataResponse.Error<DirectChatMessage>(GetDataError.Other)

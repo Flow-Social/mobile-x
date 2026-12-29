@@ -4,6 +4,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import me.floow.domain.data.repos.PostsPage
 
 data class ProfileHeaderSeed(
     val userId: String,
@@ -11,6 +12,8 @@ data class ProfileHeaderSeed(
     val username: String?,
     val avatarUrl: String?,
     val avatarThumb: String? = null,
+    val isOnline: Boolean? = null,
+    val lastSeenAtMillis: Long? = null,
 )
 
 interface ProfileRepository {
@@ -22,7 +25,14 @@ interface ProfileRepository {
         userId: String?,
         offset: Int,
         limit: Int,
-    ): List<ProfilePost>
+    ): PostsPage<ProfilePost>
+
+    suspend fun getMorePosts(
+        userId: String?,
+        offset: Int,
+        limit: Int,
+        before: String?,
+    ): PostsPage<ProfilePost> = getMorePosts(userId, offset, limit)
 
     suspend fun deletePost(postId: String): Result<Unit>
 
@@ -53,6 +63,8 @@ data class ProfilePayload(
     val posts: List<ProfilePost>,
     val arePostsError: Boolean = false,
     val canLoadMorePosts: Boolean,
+    val nextPostsOffset: Int? = null,
+    val nextPostsCursor: String? = null,
 )
 
 data class ProfilePost(

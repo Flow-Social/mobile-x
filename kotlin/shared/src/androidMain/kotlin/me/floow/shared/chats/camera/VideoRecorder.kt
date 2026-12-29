@@ -34,6 +34,10 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.core.content.PermissionChecker
 import androidx.lifecycle.LifecycleOwner
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import me.floow.shared.profile.image.chatOutboxDirectory
+import me.floow.shared.chats.uilogic.direct.newVideoDraftId
 import me.floow.shared.chats.camera.VideoCirclePreset
 import me.floow.shared.chats.camera.VideoCircleSpec
 import me.floow.shared.chats.uilogic.direct.RecordedClip
@@ -57,6 +61,7 @@ class VideoRecorder(
     private val context: Context,
     private val lifecycleOwner: LifecycleOwner,
     override val spec: VideoCircleSpec = VideoCirclePreset.Standard,
+    private val draftScope: String,
 ) : VideoRecorderBridge {
     private val previewView = PreviewView(context)
     private var cameraProvider: ProcessCameraProvider? = null
@@ -73,6 +78,7 @@ class VideoRecorder(
     /** Guards the active recording session + camera-rebind operations. */
     private val sessionLock = Any()
     private var activeSession: RecorderSession? = null
+    private var releasing = false
     private var isCameraReady = false
     private var isStartingCamera = false
     private val pendingCameraReadyCallbacks = mutableListOf<(Boolean) -> Unit>()
@@ -222,6 +228,10 @@ class VideoRecorder(
         onComplete: (RecordedClip?) -> Unit,
     ) {
         synchronized(sessionLock) {
+            if (releasing) {
+                mainHandler.post { onComplete(null) }
+                return
+            }
             if (!isCameraReady) {
                 Log.d(TAG, "startRecording: camera not ready, attempting startCamera")
                 startCamera { ready ->
@@ -249,7 +259,14 @@ class VideoRecorder(
                 return
             }
 
-            val file = File(dir, "video_circle_${System.currentTimeMillis()}.mp4")
+            val clientId = newVideoDraftId(draftScope)
+            val draftDir = File(dir, chatOutboxDirectory(clientId))
+            if (!draftDir.mkdirs()) {
+                mainHandler.post { onComplete(null) }
+                return
+            }
+            // This is the durable outbox path before any encoding starts. Adoption needs no copy.
+            val file = File(draftDir, "circle.mp4")
             val session = RecorderSession(
                 id = UUID.randomUUID().toString(),
                 filePath = file.absolutePath,
@@ -277,14 +294,20 @@ class VideoRecorder(
                 }
                 .asPersistentRecording()
 
-            session.recording = pendingRecording.start(recorderExecutor) { event ->
-                when (event) {
-                    is VideoRecordEvent.Start -> onSessionActive(session.id)
-                    is VideoRecordEvent.Status -> dispatchAudioLevel(event, onAudioLevel)
-                    is VideoRecordEvent.Pause,
-                    is VideoRecordEvent.Resume -> Unit
-                    is VideoRecordEvent.Finalize -> onSessionFinalize(session.id, event)
+            try {
+                session.recording = pendingRecording.start(recorderExecutor) { event ->
+                    when (event) {
+                        is VideoRecordEvent.Start -> onSessionActive(session.id)
+                        is VideoRecordEvent.Status -> dispatchAudioLevel(event, onAudioLevel)
+                        is VideoRecordEvent.Pause,
+                        is VideoRecordEvent.Resume -> Unit
+                        is VideoRecordEvent.Finalize -> onSessionFinalize(session.id, event)
+                    }
                 }
+            } catch (error: Exception) {
+                activeSession = null
+                Log.e(TAG, "Could not start recording", error)
+                mainHandler.post { onComplete(null) }
             }
         }
     }
@@ -321,18 +344,19 @@ class VideoRecorder(
 
         val isBenignLimit = event.error == VideoRecordEvent.Finalize.ERROR_DURATION_LIMIT_REACHED ||
             event.error == VideoRecordEvent.Finalize.ERROR_FILE_SIZE_LIMIT_REACHED
-        val hasFatalError = event.hasError() && !isBenignLimit
-        if (hasFatalError) {
+        val clip = if (event.hasError() && !isBenignLimit) {
             Log.e(TAG, "recording fatal error: ${event.error}, cause: ${event.cause}")
-            File(sessionSnapshot.filePath).delete()
-            mainHandler.post { sessionSnapshot.onComplete(null) }
-            return
-        }
-
-        recorderExecutor.execute {
+            val file = File(sessionSnapshot.filePath)
+            // A transient metadata read can fail during low disk. Keep nonempty bytes.
+            recoverClip(file).also { if (it == null && file.length() == 0L) deleteTempFile(file.absolutePath) }
+        } else {
             val eventDurationMs = (event.recordingStats.recordedDurationNanos / 1_000_000L).coerceAtLeast(500L)
-            val clip = buildClip(sessionSnapshot.filePath, eventDurationMs)
-            mainHandler.post { sessionSnapshot.onComplete(clip) }
+            buildClip(sessionSnapshot.filePath, eventDurationMs)
+        }
+        mainHandler.post {
+            try { sessionSnapshot.onComplete(clip) } finally {
+                if (synchronized(sessionLock) { releasing }) releaseResources()
+            }
         }
     }
 
@@ -370,7 +394,10 @@ class VideoRecorder(
         val resolvedDuration = if (durationMs > 0L) durationMs else fallbackDurationMs
         val resolvedWidth = if (width > 0) width else 720
         val resolvedHeight = if (height > 0) height else 720
-        return RecordedClip(path = path, durationMs = resolvedDuration, width = resolvedWidth, height = resolvedHeight, thumbnailPath = thumbnailPath)
+        return RecordedClip(
+            path = path, durationMs = resolvedDuration, width = resolvedWidth, height = resolvedHeight,
+            thumbnailPath = thumbnailPath, draftClientMessageId = file.parentFile?.name?.removePrefix("chat_"),
+        )
     }
 
     private fun writeThumbnail(videoPath: String, retriever: MediaMetadataRetriever, frameTimeUs: Long): String? {
@@ -426,22 +453,60 @@ class VideoRecorder(
         }
         sessionSnapshot ?: return
         runCatching { sessionSnapshot.recording?.close() }
-        File(sessionSnapshot.filePath).delete()
+        deleteTempFile(sessionSnapshot.filePath)
         mainHandler.post { sessionSnapshot.onComplete(null) }
     }
 
-    fun cleanupTempFiles() {
-        outputDirectory?.listFiles()?.forEach { it.delete() }
+    override suspend fun recoverDraft(isUnowned: suspend (String) -> Boolean): RecordedClip? = withContext(Dispatchers.IO) {
+        val candidates = outputDirectory?.listFiles().orEmpty()
+            .filter { it.isDirectory && it.name.startsWith("chat_$draftScope") }
+            .sortedByDescending(File::lastModified)
+        for (dir in candidates) {
+            if (isUnowned(dir.name.removePrefix("chat_"))) {
+                recoverClip(File(dir, "circle.mp4"))?.let { return@withContext it }
+            }
+        }
+        null
     }
 
+    private fun recoverClip(file: File): RecordedClip? = runCatching {
+        if (!file.isFile || file.length() <= 0L) return null
+        MediaMetadataRetriever().use { metadata ->
+            metadata.setDataSource(file.absolutePath)
+            val duration = metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: return null
+            val width = metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: return null
+            val height = metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: return null
+            if (duration < 800L || width <= 0 || height <= 0) return null
+            RecordedClip(
+                file.absolutePath, duration, width, height,
+                File(file.parentFile, "circle_thumb.jpg").takeIf(File::isFile)?.absolutePath,
+                file.parentFile?.name?.removePrefix("chat_"),
+            )
+        }
+    }.getOrNull()
+
     override fun deleteTempFile(path: String) {
-        File(path).delete()
+        val file = File(path)
+        val parent = file.parentFile ?: return
+        if (parent.parentFile == outputDirectory && parent.name.startsWith("chat_$draftScope") && file.name == "circle.mp4") {
+            parent.deleteRecursively()
+        }
     }
 
     fun release() {
-        cancelRecording()
+        val hasSession = synchronized(sessionLock) {
+            if (releasing) return
+            releasing = true
+            activeSession != null
+        }
+        // Leaving the screen is not a discard gesture. Allow native finalization to keep
+        // a playable draft and do not remove its only copy while closing the camera.
+        if (hasSession) stopRecording() else releaseResources()
+    }
+
+    private fun releaseResources() {
         synchronized(sessionLock) {
-            cameraProvider?.unbindAll()
+            cameraProvider?.unbind(*listOfNotNull(previewUseCase, videoCapture).toTypedArray())
             cameraProvider = null
             camera = null
             previewUseCase = null

@@ -19,6 +19,7 @@ data class ChatMessageItem(
 	val replyToMessageId: Long?,
 	val replyToMessageText: String?,
 	val forwardedFrom: String? = null,
+	val forwardedUserId: String? = null,
 	val isPinned: Boolean,
 	val pinnedAt: Long?,
 	val pinnedByUserId: String?,
@@ -52,6 +53,7 @@ data class ChatConversationItem(
 	val peerLastReadMessageId: Long?,
 	val createdAt: Long,
 	val updatedAt: Long,
+	val isMuted: Boolean = false,
 	val isPinned: Boolean = false,
 	val pinnedAt: Long? = null,
 	val firstUnreadId: Long? = null,
@@ -244,4 +246,11 @@ sealed interface ChatsDeleteConversationResponse {
 	data object Success : ChatsDeleteConversationResponse
 	data object NotFound : ChatsDeleteConversationResponse
 	data object Error : ChatsDeleteConversationResponse
+}
+
+
+sealed interface ChatsForwardBatchResponse {
+	data class Success(val messages: List<ChatMessageItem>, val isPartial: Boolean = false) : ChatsForwardBatchResponse
+	data object Unsupported : ChatsForwardBatchResponse
+	data object Error : ChatsForwardBatchResponse
 }

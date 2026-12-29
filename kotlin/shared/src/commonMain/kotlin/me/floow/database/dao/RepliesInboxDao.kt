@@ -28,6 +28,12 @@ interface RepliesInboxDao {
 	)
 	suspend fun getReplies(): List<RepliesInboxNotificationEntity>
 
+	@Query("SELECT MIN(created_at) FROM replies_inbox_notifications")
+	suspend fun oldestCreatedAt(): Long?
+
+	@Query("SELECT EXISTS(SELECT 1 FROM replies_inbox_notifications WHERE seq IN (:ids) AND created_at >= :verifiedFloor)")
+	suspend fun intersectsVerifiedRange(ids: List<Long>, verifiedFloor: Long): Boolean
+
 	@Insert(onConflict = OnConflictStrategy.REPLACE)
 	suspend fun upsertReplies(items: List<RepliesInboxNotificationEntity>)
 
@@ -81,12 +87,12 @@ interface RepliesInboxDao {
 		WHERE seq NOT IN (
 			SELECT seq
 			FROM replies_inbox_notifications
-			ORDER BY seq DESC
+			ORDER BY created_at DESC, seq DESC
 			LIMIT :limit
 		)
 		"""
 	)
-	suspend fun trimToLatest(limit: Int)
+	suspend fun trimToLatest(limit: Int): Int
 
 	@Query(
 		"""

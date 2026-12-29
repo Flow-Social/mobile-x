@@ -2,17 +2,21 @@ package me.floow.shared.chats.data
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import me.floow.domain.auth.AuthenticationManager
+import me.floow.domain.auth.AccountWork
+import me.floow.domain.auth.models.AuthState
+import me.floow.domain.auth.models.AuthenticationResult
 import me.floow.domain.data.GetDataResponse
 import me.floow.domain.data.UpdateDataResponse
 import me.floow.domain.data.repos.ChatsRepository
@@ -40,15 +44,9 @@ class AndroidChatsListRepository(
 	private val authenticationManager: AuthenticationManager,
 	private val sessionCache: me.floow.shared.chats.uilogic.session.SharedChatSessionCache? = null,
 	private val activityStore: ConversationActivityStore = ConversationActivityStore(),
-	private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+	private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
 ) : ChatsListRepository {
-	private val conversationsFlow: StateFlow<List<DirectChatConversation>?> =
-		chatsRepository.observeConversations()
-			.stateIn(
-				scope = scope,
-				started = SharingStarted.Eagerly,
-				initialValue = null,
-			)
+	private val accountWork = AccountWork(authenticationManager)
 
 	private val chats = MutableStateFlow<List<ChatListItemModel>?>(null)
 	private val pagingState = MutableStateFlow(ChatsPagingState())
@@ -59,58 +57,128 @@ class AndroidChatsListRepository(
 	private var latestTypingActivities: Map<Long, ConversationActivityState> = emptyMap()
 	private var latestLocalActivities: Map<Long, ConversationActivityState> = emptyMap()
 	private var activeTypingConversationIds: Set<Long> = emptySet()
-	private var typingSubscriptionJob: Job? = null
 	private val typingClearJobs = mutableMapOf<Long, Job>()
 	private var nextCursor: String? = null
 	private var hasMore = false
 	private var visiblePresencePeerIds: List<String> = emptyList()
 
+	private data class RowInputs(
+		val conversation: DirectChatConversation,
+		val selfUserId: String?,
+		val online: Boolean,
+		val localRead: me.floow.domain.models.DirectChatReadState?,
+		val activity: ConversationActivityState,
+	)
+	private var lastSortedSource: List<DirectChatConversation>? = null
+	private var lastSortedSelf: String? = null
+	private var sortedConversations: List<DirectChatConversation> = emptyList()
+	private val projectedRows = mutableMapOf<Long, Pair<RowInputs, ChatListItemModel>>()
+
+
 	init {
-		conversationsFlow.value?.let { initialConversations ->
-			latestConversations = initialConversations
-			syncPresenceTargets(initialConversations)
-			syncTypingSubscriptions(initialConversations)
-			publishChats()
-		}
 		scope.launch {
-			conversationsFlow.collectLatest { conversations ->
-				conversations ?: return@collectLatest
-				latestConversations = conversations
-				syncPresenceTargets(conversations)
-				syncTypingSubscriptions(conversations)
-				publishChats()
-			}
-		}
-		scope.launch {
-			notificationsRealtimeRepository.repliesState.collectLatest { realtimeState ->
-				latestRepliesPreview = realtimeState.page.toRepliesItem()
-				publishChats()
-			}
-		}
-		scope.launch {
-			presenceRepository.presences.collectLatest { presences ->
-				latestPresence = presences
-				publishChats()
-			}
-		}
-		scope.launch {
-			chatsRepository.observeLocalReadStates().collectLatest { readStates ->
-				latestLocalReadStates = readStates
-				publishChats()
-			}
-		}
-		scope.launch {
-			activityStore.localActivities.collectLatest { activities ->
-				latestLocalActivities = activities
-				publishChats()
+			accountWork.sessions.collectLatest { session ->
+				resetProjection()
+				if (session == null) return@collectLatest
+				accountWork.run {
+					if (session != accountWork.currentSession()) return@run
+					coroutineScope {
+						launch {
+							chatsRepository.observeConversations().collectLatest { conversations ->
+								latestConversations = conversations
+								syncPresenceTargets(conversations)
+								syncTypingSubscriptions(conversations)
+								publishChats()
+							}
+						}
+						launch {
+							notificationsRealtimeRepository.repliesState.collectLatest { realtimeState ->
+								latestRepliesPreview = realtimeState.page.toRepliesItem()
+								publishChats()
+							}
+						}
+						launch {
+							presenceRepository.presences.collectLatest { presences ->
+								latestPresence = presences
+								publishChats()
+							}
+						}
+						launch {
+							chatsRepository.observeLocalReadStates().collectLatest { readStates ->
+								latestLocalReadStates = readStates
+								publishChats()
+							}
+						}
+						launch {
+							activityStore.localActivities.collectLatest { activities ->
+								latestLocalActivities = activities
+								publishChats()
+							}
+						}
+						launch {
+							chatsRepository.subscribeAllConversations(afterSeq = 0L).collect { event ->
+								when (event) {
+									is DirectChatRealtimeEvent.Typing -> if (event.conversationId in activeTypingConversationIds) {
+										applyTypingEvent(event, this)
+									}
+									is DirectChatRealtimeEvent.MessageCreated -> if (!event.isReplay && latestConversations.none { it.id == event.conversationId }) {
+										chatsRepository.getConversations(limit = 50, cursor = null)
+									}
+									else -> Unit
+								}
+							}
+						}
+					}
+				}
 			}
 		}
 	}
 
+	private fun resetProjection() {
+		typingClearJobs.values.forEach { it.cancel() }
+		typingClearJobs.clear()
+		latestConversations = emptyList()
+		lastSortedSource = null
+		lastSortedSelf = null
+		sortedConversations = emptyList()
+		projectedRows.clear()
+		latestRepliesPreview = emptyRepliesItem()
+		latestPresence = emptyMap()
+		latestLocalReadStates = emptyMap()
+		latestTypingActivities = emptyMap()
+		latestLocalActivities = emptyMap()
+		activeTypingConversationIds = emptySet()
+		visiblePresencePeerIds = emptyList()
+		nextCursor = null
+		hasMore = false
+		pagingState.value = ChatsPagingState()
+		presenceRepository.clearTargets(PRESENCE_OWNER)
+		presenceRepository.clearTargets(VISIBLE_PRESENCE_OWNER)
+		chats.value = null
+	}
+
+	override suspend fun stopAccountWork() {
+		withContext(scope.coroutineContext.minusKey(Job)) {
+			accountWork.stop()
+			resetProjection()
+		}
+	}
+
+	private suspend fun <T> accountResult(block: suspend () -> T): Result<T> =
+		withContext(scope.coroutineContext.minusKey(Job)) {
+			try {
+				Result.success(accountWork.run(block))
+			} catch (cancelled: CancellationException) {
+				throw cancelled
+			} catch (failure: Exception) {
+				Result.failure(failure)
+			}
+		}
+
 	override fun observeChats(): StateFlow<List<ChatListItemModel>?> = chats
 	override fun observePagingState(): StateFlow<ChatsPagingState> = pagingState
 
-	override suspend fun refreshChats(): Result<List<ChatListItemModel>> = runCatching {
+	override suspend fun refreshChats(): Result<List<ChatListItemModel>> = accountResult {
 		ensureSavedMessagesConversation()
 		notificationsRealtimeRepository.start()
 		notificationsRealtimeRepository.refresh()
@@ -135,7 +203,7 @@ class AndroidChatsListRepository(
 		}
 	}
 
-	override suspend fun ensureSavedMessagesConversation(): Result<Unit> = runCatching {
+	override suspend fun ensureSavedMessagesConversation(): Result<Unit> = accountResult {
 		when (val res = chatsRepository.getOrCreateSavedMessagesConversation()) {
 			is GetDataResponse.Success -> {
 				val savedConv = res.data
@@ -148,9 +216,9 @@ class AndroidChatsListRepository(
 		}
 	}
 
-	override suspend fun loadMoreChats(): Result<List<ChatListItemModel>> = runCatching {
-		if (pagingState.value.isLoadingMore || !hasMore) return@runCatching chats.value.orEmpty()
-		val cursor = nextCursor?.trim()?.takeIf(String::isNotEmpty) ?: return@runCatching chats.value.orEmpty()
+	override suspend fun loadMoreChats(): Result<List<ChatListItemModel>> = accountResult {
+		if (pagingState.value.isLoadingMore || !hasMore) return@accountResult chats.value.orEmpty()
+		val cursor = nextCursor?.trim()?.takeIf(String::isNotEmpty) ?: return@accountResult chats.value.orEmpty()
 		pagingState.value = pagingState.value.copy(
 			isLoadingMore = true,
 			loadMoreError = false,
@@ -191,7 +259,7 @@ class AndroidChatsListRepository(
 		}
 	}
 
-	override suspend fun setConversationPinned(conversationId: Long, isPinned: Boolean): Result<Unit> = runCatching {
+	override suspend fun setConversationPinned(conversationId: Long, isPinned: Boolean): Result<Unit> = accountResult {
 		when (chatsRepository.setConversationPinned(conversationId, isPinned)) {
 			is GetDataResponse.Success -> {
 				latestConversations = latestConversations.map { conversation ->
@@ -210,7 +278,7 @@ class AndroidChatsListRepository(
 		}
 	}
 
-	override suspend fun deleteConversation(conversationId: Long, forEveryone: Boolean): Result<Unit> = runCatching {
+	override suspend fun deleteConversation(conversationId: Long, forEveryone: Boolean): Result<Unit> = accountResult {
 		when (chatsRepository.deleteConversation(conversationId, forEveryone)) {
 			is UpdateDataResponse.Success -> {
 				sessionCache?.forgetThread(conversationId)
@@ -234,12 +302,18 @@ class AndroidChatsListRepository(
 	}
 
 	override fun setVisiblePresencePeerIds(userIds: List<String>) {
-		visiblePresencePeerIds = userIds.map(String::trim).filter(String::isNotEmpty).distinct()
-		presenceRepository.setTargets(
-			owner = VISIBLE_PRESENCE_OWNER,
-			userIds = visiblePresencePeerIds,
-			priority = true,
-		)
+		scope.launch {
+			val result = (authenticationManager.authenticationStateFlow.value as? AuthState.HasResult)?.authenticationResult as? AuthenticationResult.Success
+			if (result == null || result.isRegistration) return@launch
+			accountWork.run {
+				visiblePresencePeerIds = userIds.map(String::trim).filter(String::isNotEmpty).distinct()
+				presenceRepository.setTargets(
+					owner = VISIBLE_PRESENCE_OWNER,
+					userIds = visiblePresencePeerIds,
+					priority = true,
+				)
+			}
+		}
 	}
 
 	private fun syncTypingSubscriptions(conversations: List<DirectChatConversation>) {
@@ -254,28 +328,9 @@ class AndroidChatsListRepository(
 			typingClearJobs.remove(conversationId)?.cancel()
 			latestTypingActivities = latestTypingActivities - conversationId
 		}
-		if (typingSubscriptionJob != null) return
-		typingSubscriptionJob = scope.launch {
-			chatsRepository.subscribeAllConversations(afterSeq = 0L).collect { event ->
-				when (event) {
-					is DirectChatRealtimeEvent.Typing -> {
-						if (event.conversationId in activeTypingConversationIds) {
-							applyTypingEvent(event)
-						}
-					}
-					is DirectChatRealtimeEvent.MessageCreated,
-					is DirectChatRealtimeEvent.MessageUpdated,
-						is DirectChatRealtimeEvent.MessageDeleted -> {
-						chatsRepository.getConversations(limit = 50, cursor = null)
-					}
-						is DirectChatRealtimeEvent.ReadUpToUpdated -> Unit
-					else -> Unit
-				}
-			}
-		}
 	}
 
-	private fun applyTypingEvent(event: DirectChatRealtimeEvent.Typing) {
+	private fun applyTypingEvent(event: DirectChatRealtimeEvent.Typing, accountScope: CoroutineScope) {
 		val selfUserId = authenticationManager.getSelfUserIdOrNull()
 		if (event.actorUserId.isBlank() || event.actorUserId == selfUserId) return
 		val conversation = latestConversations.firstOrNull { it.id == event.conversationId } ?: return
@@ -296,39 +351,67 @@ class AndroidChatsListRepository(
 		}
 		latestTypingActivities = latestTypingActivities + (event.conversationId to activity)
 		publishChats()
-		typingClearJobs[event.conversationId] = scope.launch {
+		typingClearJobs[event.conversationId] = accountScope.launch {
 			delay(ttlMs)
 			latestTypingActivities = latestTypingActivities - event.conversationId
 			publishChats()
 		}
 	}
 
+
 	private fun publishChats() {
 		val selfUserId = authenticationManager.getSelfUserIdOrNull()
-		val list = buildList {
-			add(latestRepliesPreview)
-			addAll(
-				latestConversations
-					.sortedWith(
-						compareByDescending<DirectChatConversation> { it.isSavedMessages || (selfUserId != null && it.peer.id == selfUserId) }
-							.thenByDescending { it.isPinned }
-							.thenByDescending { it.pinnedAt ?: 0L }
-							.thenByDescending { it.lastMessage?.createdAt ?: it.updatedAt }
-					)
-					.map { conversation ->
-						conversation.toChatListItem(
-							selfUserId = selfUserId,
-							isOnline = latestPresence[conversation.peer.id]?.isOnline == true,
-							localReadState = latestLocalReadStates[conversation.id],
-							activityState = resolveConversationActivity(conversation),
-						)
-					}
-			)
-		}.distinctBy { it.id }
-		chats.value = list
+		val structureChanged = lastSortedSource != latestConversations || lastSortedSelf != selfUserId
+		if (structureChanged) {
+			lastSortedSource = latestConversations
+			lastSortedSelf = selfUserId
+			val rowIds = hashSetOf(latestRepliesPreview.id)
+			sortedConversations = latestConversations.sortedWith(
+				compareByDescending<DirectChatConversation> { it.isSavedMessages || (selfUserId != null && it.peer.id == selfUserId) }
+					.thenByDescending { it.isPinned }
+					.thenByDescending { it.pinnedAt ?: 0L }
+					.thenByDescending { it.lastMessage?.createdAt ?: it.updatedAt }
+			).filter { rowIds.add(it.listRowId(selfUserId)) }
+			projectedRows.keys.retainAll(sortedConversations.mapTo(mutableSetOf()) { it.id })
+		}
+		val previous = chats.value.orEmpty()
+		val rebuild = structureChanged || previous.isEmpty()
+		var updated: ArrayList<ChatListItemModel>? = if (rebuild) {
+			ArrayList<ChatListItemModel>(sortedConversations.size + 1).apply { add(latestRepliesPreview) }
+		} else if (latestRepliesPreview != previous[0]) {
+			ArrayList(previous).apply { set(0, latestRepliesPreview) }
+		} else {
+			null
+		}
+
+		// A transient update still checks inputs (draft fallbacks are not a separate
+		// observable), but only changed rows allocate inputs and projections.
+		sortedConversations.forEachIndexed { index, conversation ->
+			val online = latestPresence[conversation.peer.id]?.isOnline == true
+			val localRead = latestLocalReadStates[conversation.id]
+			val activity = resolveConversationActivity(conversation, selfUserId)
+			val cached = projectedRows[conversation.id]
+			val input = cached?.first
+			val row = if (cached != null && input != null && input.conversation == conversation && input.selfUserId == selfUserId &&
+				input.online == online && input.localRead == localRead && input.activity == activity
+			) {
+				cached.second
+			} else {
+				conversation.toChatListItem(selfUserId, online, localRead, activity).also {
+					projectedRows[conversation.id] = RowInputs(conversation, selfUserId, online, localRead, activity) to it
+				}
+			}
+			if (rebuild) {
+				checkNotNull(updated).add(row)
+			} else if (row !== previous[index + 1]) {
+				val snapshot = updated ?: ArrayList(previous).also { updated = it }
+				snapshot[index + 1] = row
+			}
+		}
+		updated?.let { chats.value = it }
 	}
 
-	private fun resolveConversationActivity(conversation: DirectChatConversation): ConversationActivityState {
+	private fun resolveConversationActivity(conversation: DirectChatConversation, selfUserId: String?): ConversationActivityState {
 		latestTypingActivities[conversation.id]?.let { return it }
 		latestLocalActivities[conversation.id]?.let { return it }
 		if (!conversation.isSavedMessages) {
@@ -345,7 +428,6 @@ class AndroidChatsListRepository(
 			}
 		}
 		val latestMessage = conversation.lastMessage ?: return ConversationActivityState.None
-		val selfUserId = authenticationManager.getSelfUserIdOrNull()
 		val isOutgoing = latestMessage.sender.id.takeIf(String::isNotBlank) == selfUserId && !conversation.isSavedMessages
 		return if (isOutgoing && (latestMessage.deliveryStatus == MessageDeliveryStatus.SENDING || latestMessage.id <= 0L)) {
 			ConversationActivityState.Sending(startedAtMillis = latestMessage.createdAt)
@@ -478,14 +560,14 @@ private fun DirectChatConversation.toChatListItem(
 	}
 	val resolvedUnreadCount = localReadState?.unreadCount?.coerceAtLeast(0) ?: this.unreadCount.coerceAtLeast(0)
 	return ChatListItemModel(
-		id = if (isActuallySaved) "saved" else (peer.id.takeIf(String::isNotBlank) ?: "conv_$id"),
+		id = listRowId(selfUserId),
 		peerUserId = peer.id,
 		conversationId = id,
 		title = if (isActuallySaved) "Избранное" else title,
 		previewText = previewText,
 		timeLabel = formatTimeLabel(latestMessage?.createdAt ?: updatedAt),
 		unreadCount = resolvedUnreadCount,
-		isMuted = false,
+		isMuted = isMuted,
 		isPinned = isPinned,
 		isOnline = !isActuallySaved && isOnline,
 		avatarUrl = if (isActuallySaved) null else peer.avatarUrl,
@@ -497,6 +579,10 @@ private fun DirectChatConversation.toChatListItem(
 		activityState = activityState,
 	)
 }
+
+private fun DirectChatConversation.listRowId(selfUserId: String?): String =
+	if (isSavedMessages || (selfUserId != null && peer.id == selfUserId)) "saved"
+	else peer.id.takeIf(String::isNotBlank) ?: "conv_$id"
 
 private fun DirectChatConversation.resolveTitle(): String {
 	return if (isSavedMessages) {

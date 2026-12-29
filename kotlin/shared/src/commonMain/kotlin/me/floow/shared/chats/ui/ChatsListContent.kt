@@ -1,5 +1,8 @@
 package me.floow.shared.chats.ui
 
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import me.floow.uikit.theme.FlowIconSize
 
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -25,8 +28,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.PushPin
-import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.Schedule
 import me.floow.uikit.components.loading.FlowInlineLoadingIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -54,6 +55,8 @@ import me.floow.shared.chats.model.ChatDeliveryStatus
 import me.floow.shared.chats.model.ChatListItemModel
 import me.floow.shared.chats.model.ChatListItemVisualType
 import me.floow.shared.chats.model.ConversationActivityState
+import me.floow.uikit.chat.components.MessageDeliveryStatusIcon
+import me.floow.uikit.chat.model.ChatMessageDeliveryStatus
 import me.floow.uikit.components.avatar.NetworkAvatar
 import me.floow.uikit.theme.LocalTypography
 
@@ -63,8 +66,6 @@ fun ChatsListContent(
 	outgoingPrefix: String,
 	repliesInboxAvatar: Painter,
 	mutedIcon: Painter,
-	sentIcon: Painter,
-	readIcon: Painter,
 	onChatClick: (ChatListItemModel) -> Unit,
 	onChatLongClick: (ChatListItemModel) -> Unit = {},
 	onLoadMore: () -> Unit = {},
@@ -73,6 +74,10 @@ fun ChatsListContent(
 	loadMoreError: Boolean = false,
 	onVisiblePeerIdsChanged: (List<String>) -> Unit = {},
 	modifier: Modifier = Modifier,
+	selectedConversationIds: Set<String> = emptySet(),
+	isConversationSelectionMode: Boolean = false,
+	enableLongPress: Boolean = true,
+	showPagingIndicator: Boolean = true,
 ) {
 	val listState = rememberLazyListState()
 	LaunchedEffect(listState, items) {
@@ -102,10 +107,10 @@ fun ChatsListContent(
 				outgoingPrefix = outgoingPrefix,
 				repliesInboxAvatar = repliesInboxAvatar,
 				mutedIcon = mutedIcon,
-				sentIcon = sentIcon,
-				readIcon = readIcon,
 				onClick = onChatClick,
-				onLongClick = onChatLongClick,
+				onLongClick = onChatLongClick.takeIf { enableLongPress && chat.canSelectConversation() },
+				selected = chat.id in selectedConversationIds,
+				inSelectionMode = isConversationSelectionMode,
 				modifier = Modifier
 					.fillMaxWidth()
 					.animateItem(),
@@ -125,7 +130,7 @@ fun ChatsListContent(
 					contentAlignment = Alignment.Center,
 				) {
 					when {
-						isLoadingMore -> {
+						isLoadingMore && showPagingIndicator -> {
 							FlowInlineLoadingIndicator()
 						}
 						loadMoreError -> {
@@ -147,10 +152,10 @@ private fun ChatListItem(
 	outgoingPrefix: String,
 	repliesInboxAvatar: Painter,
 	mutedIcon: Painter,
-	sentIcon: Painter,
-	readIcon: Painter,
 	onClick: (ChatListItemModel) -> Unit,
-	onLongClick: (ChatListItemModel) -> Unit,
+	onLongClick: ((ChatListItemModel) -> Unit)?,
+	selected: Boolean,
+	inSelectionMode: Boolean,
 	modifier: Modifier = Modifier,
 ) {
 	val activityPreview = when (val activity = chat.activityState) {
@@ -164,11 +169,20 @@ private fun ChatListItem(
 		ConversationActivityState.None -> null
 	}
 	val showUnreadBadge = chat.unreadCount > 0
-	val showDeliveryStatusIcon = !showUnreadBadge && activityPreview == null && chat.deliveryStatus != null
+	val deliveryStatus = chat.deliveryStatus.takeIf {
+		chat.isOutgoingPreview && !showUnreadBadge && activityPreview == null
+	}
 
 	Row(
 		modifier = modifier
-			.combinedClickable(onClick = { onClick(chat) }, onLongClick = { onLongClick(chat) })
+			.then(if (selected) Modifier.background(MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)) else Modifier)
+			.then(if (inSelectionMode && onLongClick != null) Modifier.semantics { this.selected = selected } else Modifier)
+			.combinedClickable(
+				enabled = !inSelectionMode || onLongClick != null,
+				onClick = { onClick(chat) },
+				onLongClickLabel = "Выбрать чат",
+				onLongClick = onLongClick?.let { callback -> { callback(chat) } },
+			)
 			.padding(horizontal = 14.dp, vertical = 8.dp)
 			.height(62.dp),
 		verticalAlignment = Alignment.CenterVertically,
@@ -180,6 +194,7 @@ private fun ChatListItem(
 			visualType = chat.visualType,
 			isOnline = chat.isOnline,
 			repliesInboxAvatar = repliesInboxAvatar,
+			selected = selected,
 		)
 
 		Spacer(Modifier.width(12.dp))
@@ -210,29 +225,16 @@ private fun ChatListItem(
 					)
 				}
 
-				if (showDeliveryStatusIcon) {
+				if (deliveryStatus != null) {
 					Spacer(Modifier.width(4.dp))
-					when (chat.deliveryStatus) {
-						ChatDeliveryStatus.Sending -> Icon(
-							imageVector = me.floow.assetboard.shared.AssetIconsOutlinedSchedule,
-							contentDescription = null,
-							tint = MaterialTheme.colorScheme.onSurfaceVariant,
-							modifier = Modifier.size(FlowIconSize.Delivery),
-						)
-						ChatDeliveryStatus.Failed -> Icon(
-							imageVector = me.floow.assetboard.shared.AssetIconsOutlinedErrorOutline,
-							contentDescription = null,
-							tint = MaterialTheme.colorScheme.error,
-							modifier = Modifier.size(FlowIconSize.Delivery),
-						)
-						ChatDeliveryStatus.Sent,
-						ChatDeliveryStatus.Read -> Icon(
-							painter = if (chat.deliveryStatus == ChatDeliveryStatus.Read) readIcon else sentIcon,
-							contentDescription = null,
-							tint = if (chat.deliveryStatus == ChatDeliveryStatus.Read) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(FlowIconSize.Delivery),
-						)
-					}
+					MessageDeliveryStatusIcon(
+						status = when (deliveryStatus) {
+							ChatDeliveryStatus.Sending -> ChatMessageDeliveryStatus.SENDING
+							ChatDeliveryStatus.Failed -> ChatMessageDeliveryStatus.FAILED
+							ChatDeliveryStatus.Sent, ChatDeliveryStatus.Read -> ChatMessageDeliveryStatus.SENT
+						},
+						isRead = deliveryStatus == ChatDeliveryStatus.Read,
+					)
 				}
 
 				if (chat.isPinned) {
@@ -245,7 +247,7 @@ private fun ChatListItem(
 					)
 				}
 
-				if (showDeliveryStatusIcon || chat.isPinned) {
+				if (deliveryStatus != null || chat.isPinned) {
 					Spacer(Modifier.width(4.dp))
 				}
 
@@ -341,6 +343,7 @@ private fun AvatarBox(
 	visualType: ChatListItemVisualType,
 	isOnline: Boolean,
 	repliesInboxAvatar: Painter,
+	selected: Boolean = false,
 ) {
 	Box {
 		when (visualType) {
@@ -383,7 +386,24 @@ private fun AvatarBox(
 			}
 		}
 
-		if (isOnline && visualType == ChatListItemVisualType.Regular) {
+		if (selected) {
+			Box(
+				modifier = Modifier.align(Alignment.BottomEnd)
+                    .offset(x = 1.dp, y = 1.dp)
+                    .size(22.dp)
+                    .background(MaterialTheme.colorScheme.surface, CircleShape)
+                    .padding(2.dp)
+                    .background(MaterialTheme.colorScheme.primary, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    me.floow.assetboard.shared.AssetIconsFilledCheck,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.size(FlowIconSize.Selection),
+                )
+			}
+		} else if (isOnline && visualType == ChatListItemVisualType.Regular) {
 			Box(
 				Modifier
 					.clip(CircleShape)

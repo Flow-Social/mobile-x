@@ -6,6 +6,11 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import kotlinx.coroutines.flow.Flow
 import me.floow.database.dbo.PendingPostMutationEntity
+import me.floow.database.dbo.PendingPostStagingCleanupEntity
+
+// A marker overlapping a live mutation at logout is not evidence that the staging
+// belongs to the marker. Never let wiping the live row make that marker eligible.
+private const val QUARANTINED_STAGING_CLEANUP = Long.MAX_VALUE
 
 @Dao
 interface PendingPostMutationDao {
@@ -59,8 +64,59 @@ interface PendingPostMutationDao {
 	@Query("DELETE FROM pending_post_mutations WHERE commandId = :commandId")
 	suspend fun delete(commandId: String)
 
-	@Query("DELETE FROM pending_post_mutations WHERE localPostId = :localPostId AND remotePostId IS NULL")
-	suspend fun deleteByLocalPostId(localPostId: String)
+	@Query("""
+		INSERT OR IGNORE INTO pending_post_staging_cleanup (commandId, ownerId, nextAttemptAt)
+		SELECT commandId, :ownerId, :now FROM pending_post_mutations WHERE commandId = :commandId
+	""")
+	suspend fun enqueueTerminalPostCleanup(commandId: String, ownerId: String, now: Long)
+
+	@Query("""
+		SELECT * FROM pending_post_staging_cleanup
+		WHERE ownerId = :ownerId AND nextAttemptAt < $QUARANTINED_STAGING_CLEANUP AND nextAttemptAt <= :now
+		  AND NOT EXISTS (SELECT 1 FROM pending_post_mutations
+		                  WHERE commandId = pending_post_staging_cleanup.commandId)
+		ORDER BY nextAttemptAt, commandId LIMIT :limit
+	""")
+	suspend fun getDuePostCleanup(ownerId: String, now: Long, limit: Int): List<PendingPostStagingCleanupEntity>
+
+	@Query("""
+		SELECT MIN(nextAttemptAt) FROM pending_post_staging_cleanup
+		WHERE ownerId = :ownerId AND nextAttemptAt < $QUARANTINED_STAGING_CLEANUP
+		  AND NOT EXISTS (SELECT 1 FROM pending_post_mutations
+		                  WHERE commandId = pending_post_staging_cleanup.commandId)
+	""")
+	suspend fun getNextPostCleanupAt(ownerId: String): Long?
+
+	@Query("UPDATE pending_post_staging_cleanup SET nextAttemptAt = :nextAttemptAt WHERE commandId = :commandId AND ownerId = :ownerId")
+	suspend fun deferPostCleanup(commandId: String, ownerId: String, nextAttemptAt: Long)
+
+	@Query("DELETE FROM pending_post_staging_cleanup WHERE commandId = :commandId AND ownerId = :ownerId")
+	suspend fun confirmPostCleanup(commandId: String, ownerId: String)
+
+	@Query("""
+		SELECT EXISTS (
+		    SELECT 1 FROM pending_post_staging_cleanup
+		    WHERE ownerId = :ownerId AND nextAttemptAt < $QUARANTINED_STAGING_CLEANUP
+		      AND NOT EXISTS (SELECT 1 FROM pending_post_mutations
+		                      WHERE commandId = pending_post_staging_cleanup.commandId)
+		)
+	""")
+	fun observeHasPendingPostCleanup(ownerId: String): Flow<Boolean>
+
+	@Query("""
+		SELECT * FROM pending_post_staging_cleanup
+		WHERE ownerId = :ownerId AND nextAttemptAt < $QUARANTINED_STAGING_CLEANUP
+		  AND NOT EXISTS (SELECT 1 FROM pending_post_mutations
+		                  WHERE commandId = pending_post_staging_cleanup.commandId)
+	""")
+	suspend fun getTerminalPostCleanupForLogout(ownerId: String): List<PendingPostStagingCleanupEntity>
+
+	@Query("""
+		UPDATE pending_post_staging_cleanup SET nextAttemptAt = $QUARANTINED_STAGING_CLEANUP
+		WHERE EXISTS (SELECT 1 FROM pending_post_mutations
+		              WHERE commandId = pending_post_staging_cleanup.commandId)
+	""")
+	suspend fun quarantinePostCleanupWithLiveMutation()
 
 	@Query(
 		"""
@@ -82,7 +138,4 @@ interface PendingPostMutationDao {
 		"""
 	)
 	suspend fun retryByLocalPostId(localPostId: String, nextRetryAt: Long, updatedAt: Long): Int
-
-	@Query("DELETE FROM pending_post_mutations WHERE state = 'FAILED' AND updatedAt < :cutoffMs")
-	suspend fun cleanupExpiredFailed(cutoffMs: Long)
 }

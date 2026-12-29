@@ -40,6 +40,8 @@ import androidx.compose.ui.unit.dp
 import flow.shared.generated.resources.Res
 import flow.shared.generated.resources.bookmark_icon
 import kotlinx.coroutines.launch
+import me.floow.app.navigation.ProfileHeaderPart
+import me.floow.app.navigation.profileHeaderTransitionModifier
 import me.floow.shared.chats.model.ChatThreadHeaderModel
 import me.floow.shared.chats.model.withSavedMessagesSemantics
 import me.floow.shared.chats.uilogic.direct.DirectChatScreenState
@@ -84,8 +86,13 @@ internal fun SharedDirectChatScreen(
 	contextMenuActions: List<ChatContextMenuAction>,
 	resolveContextMenuActions: (Long) -> List<ChatContextMenuAction>,
 	onBackClick: () -> Unit,
-	onHeaderClick: (() -> Unit)?,
+	onHeaderClick: ((ChatThreadHeaderModel, Boolean?, Long?) -> Unit)?,
 	onMoreClick: (() -> Unit)? = null,
+	trailingMenu: (@Composable () -> Unit)? = null,
+	composerAccessory: (@Composable () -> Unit)? = null,
+	searchHeader: (@Composable () -> Unit)? = null,
+	searchBottomBar: (@Composable () -> Unit)? = null,
+	searchResults: (@Composable () -> Unit)? = null,
 	onForwardSelectionClick: (() -> Unit)? = null,
 	onInputChange: (String) -> Unit,
 	onSendClick: () -> String?,
@@ -108,6 +115,7 @@ internal fun SharedDirectChatScreen(
 	onMessageClick: (Long) -> Unit,
 	onMessageLongClick: (Long) -> Unit,
 	onReplyPreviewClick: (Long) -> Unit,
+	forwardAuthorAction: (Long) -> (() -> Unit)? = { null },
 	onContextMenuOpen: (Long, Rect?, Rect?, me.floow.uikit.chat.common.ElevatedMessageData?) -> Unit,
 	contextMenuAnchorRect: Rect?,
 	contextMenuHighlightRect: Rect?,
@@ -203,6 +211,9 @@ internal fun SharedDirectChatScreen(
 		persistenceKey = (uiState as? ChatScreenUiState.HasData)?.timelineSessionToken,
 	)
 	val actualImeHeightPx = rememberChatInputLayoutState(controller = inputController)
+	LaunchedEffect(searchHeader != null) {
+		if (searchHeader != null) inputController.closeInput()
+	}
 	val isVoiceRecording by remember(voiceRecordingState) {
 		derivedStateOf(structuralEqualityPolicy()) { voiceRecordingState().isRecording }
 	}
@@ -351,7 +362,9 @@ internal fun SharedDirectChatScreen(
 	if (isDeleteSelectionConfirmationVisible) {
 		SharedDeleteConfirmationDialog(
 			title = strings.deleteSelectedMessagesTitle,
-			text = strings.deleteSelectedMessagesText,
+			text = if (selectionState.deletableCount < selectionState.selectedCount)
+                "Удалить только свои сообщения (${selectionState.deletableCount} из ${selectionState.selectedCount})? Входящие останутся."
+            else "Удалить выбранные сообщения (${selectionState.deletableCount})? Это действие нельзя отменить.",
 			confirmText = strings.deleteMessageConfirm,
 			cancelText = strings.deleteMessageCancel,
 			onConfirm = {
@@ -373,7 +386,18 @@ internal fun SharedDirectChatScreen(
 		avatarSource = header.avatarSource,
 		isSavedMessages = header.isSavedMessages,
 		onBackClick = onBackClick,
-		onHeaderClick = onHeaderClick,
+		onHeaderClick = onHeaderClick?.let { click ->
+			{
+				when (state) {
+					is DirectChatScreenState.HasData -> click(header, state.peerIsOnline, state.peerLastSeenAtMillis)
+					is DirectChatScreenState.NoMessages -> click(header, state.peerIsOnline, state.peerLastSeenAtMillis)
+					else -> click(header, null, null)
+				}
+			}
+		},
+		headerAvatarModifier = profileHeaderTransitionModifier(ProfileHeaderPart.Avatar),
+		headerNameModifier = profileHeaderTransitionModifier(ProfileHeaderPart.Name),
+		headerStatusModifier = profileHeaderTransitionModifier(ProfileHeaderPart.Status),
 		isSelectionMode = selectionState.isSelectionMode,
 		selectedCount = selectionState.selectedCount,
 		canCopySelection = selectionState.canCopy,
@@ -385,7 +409,7 @@ internal fun SharedDirectChatScreen(
 		closeContentDescription = strings.selectionClose,
 		copyContentDescription = strings.selectionCopy,
 		deleteContentDescription = strings.selectionDelete,
-		showInputBar = true,
+		showInputBar = searchHeader == null,
 		inputController = inputController,
 		actualImeHeightPx = actualImeHeightPx,
         onTextSendSource = { textSource.value = it },
@@ -398,7 +422,7 @@ internal fun SharedDirectChatScreen(
                 sendTransitions.start("cmid_$clientId", source)
             }
         },
-		sendButtonActive = sendButtonActive,
+		sendButtonActive = sendButtonActive || composerAccessory != null,
 		isEditMode = hasDataState?.messageToEditId != null,
 		showEmojiButton = config.showEmojiButton,
 		showRecordButton = true,
@@ -438,6 +462,11 @@ internal fun SharedDirectChatScreen(
 		},
 		onComposerReplyClose = if (hasDataState?.messageToEditId != null) onCancelEditClick else onClearReplyClick,
 		onTrailingClick = onMoreClick,
+		trailingMenu = trailingMenu,
+		composerAccessory = composerAccessory,
+		alternateHeader = searchHeader,
+		alternateBottomBar = searchBottomBar,
+		timelineOverlay = searchResults?.let { results -> { results() } },
 		onForwardSelectionClick = onForwardSelectionClick,
 		headerAvatarPainter = savedMessagesAvatarPainter,
 		dividerColor = config.dividerColor,
@@ -498,6 +527,7 @@ internal fun SharedDirectChatScreen(
 						onAvatarClick = {},
 						onReply = { beginReply(it.id) },
 						onReplyClick = { onReplyPreviewClick(resolveReplyTargetId(it)) },
+						forwardAuthorAction = forwardAuthorAction,
 						onRetrySendClick = null,
 						onImageRetry = onImageRetry,
 						onImageCancel = onImageCancel,
@@ -639,7 +669,7 @@ internal fun SharedDirectChatContent(
 	contextMenuActions: List<ChatContextMenuAction> = emptyList(),
 	resolveContextMenuActions: (Long) -> List<ChatContextMenuAction> = { emptyList() },
 	onBackClick: () -> Unit = {},
-	onHeaderClick: (() -> Unit)? = null,
+	onHeaderClick: ((ChatThreadHeaderModel, Boolean?, Long?) -> Unit)? = null,
 	onInputChange: (String) -> Unit = {},
 	onSendClick: () -> String? = { null },
 	sendTransitions: ChatSendTransitions = remember { ChatSendTransitions() },
@@ -661,6 +691,7 @@ internal fun SharedDirectChatContent(
 	onMessageClick: (Long) -> Unit = {},
 	onMessageLongClick: (Long) -> Unit = {},
 	onReplyPreviewClick: (Long) -> Unit = {},
+	forwardAuthorAction: (Long) -> (() -> Unit)? = { null },
 	onContextMenuOpen: (Long, Rect?, Rect?, me.floow.uikit.chat.common.ElevatedMessageData?) -> Unit = { _, _, _, _ -> },
 	contextMenuAnchorRect: Rect? = null,
 	contextMenuHighlightRect: Rect? = null,
@@ -774,6 +805,7 @@ internal fun SharedDirectChatContent(
 		onMessageClick = onMessageClick,
 		onMessageLongClick = onMessageLongClick,
 		onReplyPreviewClick = onReplyPreviewClick,
+		forwardAuthorAction = forwardAuthorAction,
 		onContextMenuOpen = onContextMenuOpen,
 		contextMenuAnchorRect = contextMenuAnchorRect,
 		contextMenuHighlightRect = contextMenuHighlightRect,

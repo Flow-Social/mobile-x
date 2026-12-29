@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -30,10 +29,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import flow.core.uikit.generated.resources.Res
-import flow.core.uikit.generated.resources.dropdown_icon
 import flow.core.uikit.generated.resources.nav_back_icon
 import me.floow.uikit.components.avatar.NetworkAvatar
 import me.floow.uikit.components.media.FlowImageSource
+import me.floow.uikit.components.topbar.topBarContentInsets
 import org.jetbrains.compose.resources.painterResource
 
 @Composable
@@ -41,6 +40,7 @@ fun ChatHeaderBar(
 	title: String,
 	subtitle: String?,
 	avatarSource: FlowImageSource,
+	showAvatar: Boolean = true,
 	isSavedMessages: Boolean,
 	onBackClick: () -> Unit,
 	onHeaderClick: (() -> Unit)? = null,
@@ -48,6 +48,10 @@ fun ChatHeaderBar(
 	avatarPainter: Painter? = null,
 	dividerColor: Color? = null,
 	modifier: Modifier = Modifier,
+	trailingMenu: (@Composable () -> Unit)? = null,
+	avatarModifier: Modifier = Modifier,
+	nameModifier: Modifier = Modifier,
+	statusModifier: Modifier = Modifier,
 ) {
 	Column(
 		modifier = modifier
@@ -58,29 +62,29 @@ fun ChatHeaderBar(
 			modifier = Modifier
 				.fillMaxWidth()
 				.height(64.dp)
-				.padding(horizontal = 16.dp),
+				.topBarContentInsets(start = 6.dp),
 			verticalAlignment = Alignment.CenterVertically,
 		) {
 			Box(
 				modifier = Modifier
-					.size(24.dp)
+					.size(FlowIconSize.Control).clip(CircleShape)
 					.clickable(onClick = onBackClick),
 				contentAlignment = Alignment.Center,
 			) {
 				Icon(
 					painter = painterResource(Res.drawable.nav_back_icon),
 					contentDescription = null,
-					modifier = Modifier.size(FlowIconSize.Default),
+					modifier = Modifier.size(FlowIconSize.TopBar),
 				)
 			}
-			Spacer(Modifier.width(16.dp))
+			Spacer(Modifier.width(6.dp))
 			Row(
 				modifier = Modifier
 					.weight(1f)
 					.then(if (onHeaderClick != null) Modifier.clickable(onClick = onHeaderClick) else Modifier),
 				verticalAlignment = Alignment.CenterVertically,
 			) {
-				if (!isSavedMessages || avatarPainter != null) {
+				if (showAvatar && (!isSavedMessages || avatarPainter != null)) {
 					if (avatarPainter != null) {
 						if (isSavedMessages) {
 							Box(
@@ -110,6 +114,7 @@ fun ChatHeaderBar(
 						NetworkAvatar(
 							name = title,
 							imageSource = avatarSource,
+							modifier = avatarModifier,
 							size = 42.dp,
 							shape = CircleShape,
 						)
@@ -119,6 +124,7 @@ fun ChatHeaderBar(
 				Column(modifier = Modifier.weight(1f)) {
 					Text(
 						text = title,
+						modifier = nameModifier,
 						style = MaterialTheme.typography.titleMedium.copy(
 							fontWeight = FontWeight.Medium,
 							fontSize = 18.sp,
@@ -127,7 +133,7 @@ fun ChatHeaderBar(
 						overflow = TextOverflow.Ellipsis,
 					)
 					subtitle?.takeIf(String::isNotBlank)?.let {
-						Row(verticalAlignment = Alignment.CenterVertically) {
+						Row(modifier = statusModifier, verticalAlignment = Alignment.CenterVertically) {
 							Text(
 								text = it,
 								style = MaterialTheme.typography.bodyMedium.copy(
@@ -147,16 +153,15 @@ fun ChatHeaderBar(
 				}
 			}
 			if (onTrailingClick != null) {
-				Box(
-					modifier = Modifier
-						.size(44.dp)
-						.clickable(onClick = onTrailingClick),
-					contentAlignment = Alignment.Center,
-				) {
-					Icon(
-						imageVector = me.floow.assetboard.coreuikit.AssetIconsFilledMoreVert,
-						contentDescription = "Меню чата",
-					)
+				Box {
+					me.floow.uikit.components.buttons.SolidOvalIconButton(onClick = onTrailingClick) {
+						Icon(
+							imageVector = me.floow.assetboard.coreuikit.AssetIconsFilledMoreVert,
+							contentDescription = "Меню чата",
+							modifier = Modifier.size(FlowIconSize.TopBar),
+						)
+					}
+					trailingMenu?.invoke()
 				}
 			}
 		}

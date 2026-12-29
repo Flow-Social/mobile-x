@@ -20,5 +20,6 @@ data class FeedSyncCommandEntity(
 	val isLiked: Boolean?,
 	val createdAt: Long,
 	val attempts: Int = 0,
-	val nextAttemptAt: Long
+	val nextAttemptAt: Long,
+	val clientActionId: String? = null
 )

@@ -41,7 +41,8 @@ data class ChatSelectionState(
 	val selectedCount: Int = 0,
 	val canCopy: Boolean = false,
 	val canDelete: Boolean = false,
-	val copyText: String = ""
+	val copyText: String = "",
+	val deletableCount: Int = 0,
 ) {
 	val isSelectionMode: Boolean
 		get() = selectedCount > 0

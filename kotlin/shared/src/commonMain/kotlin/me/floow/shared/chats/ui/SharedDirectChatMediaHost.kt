@@ -18,12 +18,8 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import me.floow.shared.chats.media.ChatMediaDraftStore
 import me.floow.shared.chats.media.ChatMediaPermissionType
 import me.floow.shared.chats.media.PlatformCameraPreview
@@ -37,10 +33,9 @@ import me.floow.shared.chats.uilogic.direct.RecordedClip
 import me.floow.shared.chats.uilogic.direct.RecordedVoiceClip
 import me.floow.shared.chats.uilogic.direct.VideoRecorderBridge
 import me.floow.shared.chats.uilogic.direct.VideoRecordingStateHolder
-import me.floow.shared.media.pipeline.MediaPreparationResult
-import me.floow.shared.media.pipeline.MediaUploadPolicy
-import me.floow.shared.media.pipeline.createLocalMediaPreparer
 import me.floow.shared.media.voice.VoicePlayer
+import me.floow.shared.media.ui.NativeVideoCirclePlayer
+import me.floow.shared.media.ui.rememberNativeVideoCirclePlayback
 import me.floow.uikit.chat.components.ChatMediaSendAnchor
 import me.floow.uikit.chat.components.ChatMediaSendSource
 import me.floow.uikit.chat.components.ChatSendTransitions
@@ -51,6 +46,7 @@ import me.floow.uikit.chat.components.videocircle.storeCachedThumbnail
 import me.floow.uikit.chat.model.ChatDraftImage
 import me.floow.uikit.chat.model.ChatRecordButtonMode
 import me.floow.uikit.chat.model.VideoRecordingMode
+import me.floow.uikit.chat.model.VideoCirclePlaybackUiState
 import me.floow.uikit.chat.model.VideoRecordingState
 import me.floow.uikit.chat.model.VoiceDraftUiState
 import me.floow.uikit.chat.model.VoiceRecordingInputState
@@ -85,87 +81,61 @@ internal class DirectChatMediaHost(
 		sendTransitions.start(key, ChatMediaSendSource(bounds))
 	}
 
-	fun sendLocalVoice(clip: RecordedVoiceClip, fromDraft: Boolean = false) {
-		val key = stateHolder.addLocalVoice(clip)
-		startMediaFlight(key, if (fromDraft) ChatMediaSendAnchor.VoiceDraft else ChatMediaSendAnchor.SendControl)
-	}
+    private var stagingVoiceDraft = false
+
+    fun sendLocalVoice(clip: RecordedVoiceClip, fromDraft: Boolean = false) {
+        if (stagingVoiceDraft) return
+        currentDraftClip = clip
+        internalVoiceDraft = VoiceDraftUiState(
+            localAudioPath = clip.filePath,
+            durationMs = clip.durationMs,
+            waveform = clip.waveform,
+            isPlaying = false,
+            currentPositionMs = 0L,
+        )
+        ChatMediaDraftStore.updateVoice(chatDraftKey, internalVoiceDraft, clip)
+        stagingVoiceDraft = true
+        val key = stateHolder.addLocalVoice(clip) { persisted ->
+            stagingVoiceDraft = false
+            if (persisted && currentDraftClip == clip) {
+                currentDraftClip = null
+                internalVoiceDraft = null
+                // The durable outbox has a copy; do not cancel the native recording.
+                ChatMediaDraftStore.updateVoice(chatDraftKey, null, null)
+            }
+        }
+        startMediaFlight(key, if (fromDraft) ChatMediaSendAnchor.VoiceDraft else ChatMediaSendAnchor.SendControl)
+    }
+
+	private var stagingImageDrafts = false
 
 	fun sendLocalImageDrafts() {
 		val currentDrafts = localImageDrafts
-		if (currentDrafts.isEmpty()) return
+		if (stagingImageDrafts || currentDrafts.isEmpty() || stateHolder.activeConversationIdOrNull() == null) return
 
-		localImageDrafts = emptyList()
-		ChatMediaDraftStore.clear(chatDraftKey)
-		val caption = stateHolder.state.value.inputValue().trim().takeIf(String::isNotEmpty)
-		if (caption != null) {
-			stateHolder.updateInput("")
-		}
-
-		// 1. Immediately create optimistic messages with local draft URIs -> 0ms delay!
+		val originalInput = stateHolder.state.value.inputValue()
+		val caption = originalInput.trim().takeIf(String::isNotEmpty)
 		val initialDrafts = currentDrafts.mapIndexed { index, draft ->
-			DirectChatStateHolder.LocalImageDraft(
-				localPath = draft.uri,
-				caption = if (index == 0) caption else null,
-				width = 0,
-				height = 0,
-			)
+			DirectChatStateHolder.LocalImageDraft(localPath = draft.uri, caption = if (index == 0) caption else null)
 		}
 		val groupId = if (initialDrafts.size > 1) {
-			"album_${currentChatEpochMillis()}_${(1000..9999).random()}_n${initialDrafts.size}"
+			"album_${currentChatEpochMillis()}_${kotlin.random.Random.nextLong().toULong()}_n${initialDrafts.size}"
 		} else null
-		val replyId = (stateHolder.state.value as? DirectChatScreenState.HasData)?.replyDraft?.messageId
-		val clientMessageIds = stateHolder.addLocalImages(
-			items = initialDrafts,
-			groupId = groupId,
-			replyToMessageId = replyId,
-			enqueueOutbox = false,
-		)
-		clientMessageIds.firstOrNull()?.let { firstId ->
-			val key = if (groupId != null && clientMessageIds.size > 1) "album_${groupId}_0" else "cmid_$firstId"
-			startMediaFlight(key, ChatMediaSendAnchor.ImageDraft)
-		}
+		val clientIds = stateHolder.addLocalImages(items = initialDrafts, groupId = groupId, enqueueOutbox = false)
+		val firstId = clientIds.firstOrNull() ?: return
+		startMediaFlight(if (groupId == null) "cmid_$firstId" else "album_${groupId}_0", ChatMediaSendAnchor.ImageDraft)
 
-		// 2. Prepare media in parallel in background and enqueue to outbox as each finishes
-		scope.launch(Dispatchers.Default) {
-			val preparer = createLocalMediaPreparer()
-			currentDrafts.mapIndexed { index, draft ->
-				val clientMessageId = clientMessageIds.getOrNull(index) ?: return@mapIndexed null
-				async {
-					val prepared = runCatching {
-						preparer.prepareMedia(draft.uri, MediaUploadPolicy.CHAT_IMAGE)
-					}.getOrNull()
-					val preparedFile = (prepared as? MediaPreparationResult.Success)?.media
-					if (preparedFile == null) {
-						withContext(Dispatchers.Main) { stateHolder.markLocalImageFailed(clientMessageId) }
-						return@async
-					}
-					val finalPath = preparedFile.filePath.removePrefix("file://")
-					val finalWidth = preparedFile.width
-					val finalHeight = preparedFile.height
-					val microThumb = preparedFile.microThumbnail
-					withContext(Dispatchers.Main) {
-						stateHolder.updateLocalImageSource(
-							clientMessageId = clientMessageId,
-							localPath = finalPath,
-							width = finalWidth,
-							height = finalHeight,
-							thumbnailUrl = microThumb,
-						)
-					}
-
-					stateHolder.enqueuePreparedImageOutbox(
-						clientMessageId = clientMessageId,
-						filePath = finalPath,
-						width = finalWidth,
-						height = finalHeight,
-						caption = if (index == 0) caption else null,
-						groupId = groupId,
-						position = index,
-						replyToMessageId = replyId,
-						thumbnailUrl = microThumb,
-					)
+		stagingImageDrafts = true
+		scope.launch {
+			try {
+				if (stateHolder.persistLocalImages(clientIds)) {
+					localImageDrafts = localImageDrafts.filterNot { it in currentDrafts }
+					ChatMediaDraftStore.updateImages(chatDraftKey, localImageDrafts)
+					if (stateHolder.state.value.inputValue() == originalInput) stateHolder.updateInput("")
 				}
-			}.filterNotNull().awaitAll()
+			} finally {
+				stagingImageDrafts = false
+			}
 		}
 	}
 
@@ -302,7 +272,9 @@ internal class DirectChatMediaHost(
 	}
 
 	fun onRecordSendClick(effectiveMode: ChatRecordButtonMode) {
-		if (effectiveMode == ChatRecordButtonMode.Voice) {
+		if (internalRecordingStateHolder.state.value.isActive) {
+			internalRecordingStateHolder.sendRecordedVideo()
+		} else if (effectiveMode == ChatRecordButtonMode.Voice) {
 			val clip = platformVoiceRecorder?.stopRecording()
 			internalVoiceRecordingState = VoiceRecordingInputState()
 			if (clip != null) {
@@ -314,11 +286,12 @@ internal class DirectChatMediaHost(
 	}
 
 	fun clearVoiceDraft() {
+        if (stagingVoiceDraft) return
 		draftPlayer.stop()
 		currentDraftClip?.let { runCatching { platformVoiceRecorder?.cancelRecording() } }
 		currentDraftClip = null
 		internalVoiceDraft = null
-		ChatMediaDraftStore.clear(chatDraftKey)
+		ChatMediaDraftStore.updateVoice(chatDraftKey, null, null)
 	}
 
 	fun toggleVoiceDraftPlayPause(draft: VoiceDraftUiState) {
@@ -346,6 +319,7 @@ internal class DirectChatMediaHost(
 		bottomInset: Int,
 		controlBounds: Rect?,
 		onStopClick: () -> Unit,
+		showVideoSurface: Boolean,
 		overlayModifier: Modifier,
 	) {
 		if (recordingState.mode != VideoRecordingMode.Idle) {
@@ -357,6 +331,35 @@ internal class DirectChatMediaHost(
 				onStopClick = onStopClick,
 				onSourceMeasured = { bounds -> internalRecordingStateHolder.updateFlightSource(bounds) },
 				onSwitchCameraClick = { platformVideoRecorder?.switchCamera() },
+				onDismissFailed = internalRecordingStateHolder::onDismissFailed,
+				onTogglePreviewPlayback = internalRecordingStateHolder::togglePreviewPlayback,
+                videoPreview = {
+                    recordingState.previewPath?.let { path ->
+                        val preview = rememberNativeVideoCirclePlayback(
+                            onPlaybackEnded = { internalRecordingStateHolder.stopPreviewPlayback() },
+                            onPlaybackPaused = { internalRecordingStateHolder.stopPreviewPlayback() },
+                        )
+                        val key = "recorded-video-draft"
+                        val playing = recordingState.isPreviewPlaying && showVideoSurface
+                        LaunchedEffect(preview, path, playing) {
+                            if (playing) {
+                                if (preview.progress() >= 0.99f) preview.seekToProgress(0f)
+                                preview.play(key, -1, path, 1f)
+                            } else preview.pause()
+                        }
+                        NativeVideoCirclePlayer(
+                            playback = preview,
+                            messageKey = key,
+                            videoUrl = path,
+                            playbackUiState = if (playing) VideoCirclePlaybackUiState.ActivePlaying else VideoCirclePlaybackUiState.ActivePaused,
+                            showVideoSurface = showVideoSurface,
+                            showPlaybackControls = false,
+                            progress = preview::progress,
+                            onSeek = preview::seekToProgress,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                },
 				cameraPreview = {
 					PlatformCameraPreview(
 						recorder = platformVideoRecorder,
@@ -371,6 +374,9 @@ internal class DirectChatMediaHost(
 @Composable
 internal fun rememberDirectChatMediaHost(
 	chatDraftKey: String,
+	videoDraftScope: String?,
+	draftIsUnowned: suspend (String) -> Boolean,
+	onVideoSaveFailed: () -> Unit,
 	stateHolder: DirectChatStateHolder,
 	scope: CoroutineScope,
 	playbackSession: ChatPlaybackSession,
@@ -379,9 +385,14 @@ internal fun rememberDirectChatMediaHost(
 	externalImageDrafts: List<ChatDraftImage>,
 	externalVoiceDraft: VoiceDraftUiState?,
 ): DirectChatMediaHost {
-	val platformVideoRecorder = rememberPlatformVideoRecorder()
+	val platformVideoRecorder = rememberPlatformVideoRecorder(draftScope = videoDraftScope)
 	val platformVoiceRecorder = rememberPlatformVoiceRecorder()
-	val internalRecordingStateHolder = remember(scope) { VideoRecordingStateHolder(scope) }
+	val internalRecordingStateHolder = remember(scope, videoDraftScope) {
+        VideoRecordingStateHolder(scope).apply { restoringDraft = videoDraftScope != null }
+    }
+    val currentDraftIsUnowned by androidx.compose.runtime.rememberUpdatedState(draftIsUnowned)
+    val currentOnVideoSaveFailed by androidx.compose.runtime.rememberUpdatedState(onVideoSaveFailed)
+
 	val sendTransitions = remember(stateHolder) { ChatSendTransitions() }
 	val mediaSendAnchors = remember(stateHolder) { mutableMapOf<ChatMediaSendAnchor, Rect>() }
 	val initialMediaDraft = remember(chatDraftKey) { ChatMediaDraftStore.getDraft(chatDraftKey) }
@@ -405,6 +416,22 @@ internal fun rememberDirectChatMediaHost(
 		)
 	}
 
+    LaunchedEffect(platformVideoRecorder, internalRecordingStateHolder) {
+        try {
+            val clip = platformVideoRecorder?.recoverDraft { currentDraftIsUnowned(it) }
+            if (clip != null) {
+                internalRecordingStateHolder.restorePreview(clip)
+                host.internalRecordButtonMode = ChatRecordButtonMode.Video
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // The owned recording remains on disk; reopening can retry lookup.
+        } finally {
+            internalRecordingStateHolder.restoringDraft = false
+        }
+    }
+
 	val effectiveImages = if (externalImageDrafts.isNotEmpty()) externalImageDrafts else host.localImageDrafts
 	val effectiveVoice = externalVoiceDraft ?: host.internalVoiceDraft
 
@@ -421,7 +448,7 @@ internal fun rememberDirectChatMediaHost(
 	}
 
 	DisposableEffect(internalRecordingStateHolder, stateHolder, platformVideoRecorder, host) {
-		var pendingFlightClientMessageId: String? = null
+		var pendingPreview: ImageBitmap? = null
 
 		fun startVideoFlight(
 			uiKey: String,
@@ -434,36 +461,25 @@ internal fun rememberDirectChatMediaHost(
 			host.activeVideoFlight = VideoCircleFlight(uiKey, sourceBounds, clip.thumbnailPath, preview)
 		}
 
-		internalRecordingStateHolder.onInstantFlightTrigger = { placeholderClip, sourceBounds ->
-			val preview = platformVideoRecorder?.capturePreviewBitmap()
-			if (preview != null) storeCachedThumbnail(placeholderClip.path, preview)
-			val uiKey = stateHolder.addLocalVideoCircle(placeholderClip, enqueueOutbox = false)
-			pendingFlightClientMessageId = uiKey.takeIf(String::isNotBlank)?.removePrefix("cmid_")
-			startVideoFlight(uiKey, placeholderClip, sourceBounds, preview)
-		}
-		internalRecordingStateHolder.onVideoFinalized = { finalClip ->
-			val clientMessageId = pendingFlightClientMessageId
-			if (clientMessageId != null) {
-				stateHolder.updateLocalVideoCircleClip(clientMessageId, finalClip)
-			}
-			pendingFlightClientMessageId = null
-		}
-		internalRecordingStateHolder.onVideoFinalizeFailed = {
-			val clientMessageId = pendingFlightClientMessageId
-			if (clientMessageId != null) {
-				stateHolder.markLocalVideoCircleFailed(clientMessageId)
-			}
-			pendingFlightClientMessageId = null
+		internalRecordingStateHolder.onFinalizeStarted = {
+			pendingPreview = platformVideoRecorder?.capturePreviewBitmap()
 		}
 		internalRecordingStateHolder.onVideoReadyForLocalInsertion = { clip, sourceBounds ->
-			val uiKey = stateHolder.addLocalVideoCircle(clip)
-			startVideoFlight(uiKey, clip, sourceBounds)
+			val preview = pendingPreview
+			pendingPreview = null
+			val uiKey = stateHolder.persistLocalVideoCircle(clip)
+			if (uiKey != null) {
+				if (preview != null) storeCachedThumbnail(clip.path, preview)
+				startVideoFlight(uiKey, clip, sourceBounds, preview)
+				true
+			} else {
+				currentOnVideoSaveFailed()
+				false
+			}
 		}
 
 		onDispose {
-			internalRecordingStateHolder.onInstantFlightTrigger = null
-			internalRecordingStateHolder.onVideoFinalized = null
-			internalRecordingStateHolder.onVideoFinalizeFailed = null
+			internalRecordingStateHolder.onFinalizeStarted = null
 			internalRecordingStateHolder.onVideoReadyForLocalInsertion = null
 		}
 	}

@@ -18,12 +18,14 @@ import java.io.File
 @Composable
 actual fun rememberPlatformVideoRecorder(
     spec: VideoCircleSpec,
+    draftScope: String?,
 ): VideoRecorderBridge? {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val recorder = remember(spec) {
-        VideoRecorder(context, lifecycleOwner, spec).also {
-            it.init(File(context.cacheDir, "video_circles"))
+    if (draftScope == null) return null
+    val recorder = remember(spec, draftScope, lifecycleOwner) {
+        VideoRecorder(context, lifecycleOwner, spec, draftScope).also {
+            it.init(File(context.filesDir, "pending_posts"))
         }
     }
     DisposableEffect(recorder) {

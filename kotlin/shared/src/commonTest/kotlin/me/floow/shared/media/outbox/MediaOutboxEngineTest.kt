@@ -1,6 +1,15 @@
 package me.floow.shared.media.outbox
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.test.runCurrent
+import kotlin.test.assertFalse
+import me.floow.domain.models.DirectChatOutboxCommand
+import me.floow.domain.models.DirectChatOutboxState
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -22,11 +31,65 @@ class MediaOutboxEngineTest {
         val scope = TestScope(dispatcher)
         val api = FakeUploadsApi()
         val engine = MediaOutboxEngine(FakeMediaOutboxStore(), api, scope = scope, dispatcher = dispatcher)
-        engine.cancel("prepared-late")
+        assertTrue(engine.cancel("prepared-late", 42L))
         engine.enqueue("prepared-late", 42L, "/tmp/photo.jpg", "image/jpeg", sizeBytes = 1000L)
         testScheduler.advanceUntilIdle()
         assertEquals(0, api.uploadCallCount)
         assertTrue(engine.tasks.value["prepared-late"]?.status != MediaOutboxStatus.Sent)
+    }
+
+    @Test
+    fun queuedAndUploadingCancellationSurviveEngineRestartAndFailuresDoNotLie() = runTest {
+        for (album in listOf(false, true)) {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val lifetime = CoroutineScope(SupervisorJob() + dispatcher)
+            val group = "album_test_n2"
+            val ids = if (album) listOf("photo-a", "photo-b") else listOf("video")
+            val store = FakeMediaOutboxStore().apply {
+                activeCommands = ids.mapIndexed { index, id ->
+                    DirectChatOutboxCommand(
+                        clientMessageId = id, conversationId = 42, text = "",
+                        contentType = if (album) "image" else "video_circle", replyToMessageId = null,
+                        state = DirectChatOutboxState.QUEUED, attemptCount = 0, nextAttemptAt = 0,
+                        lastError = null, createdAt = 0, updatedAt = 0, localFilePath = "/staged/$id.mp4",
+                        mediaSizeBytes = 512, mediaMimeType = if (album) "image/jpeg" else "video/mp4",
+                        groupId = group.takeIf { album }, mediaPosition = index,
+                    )
+                }
+            }
+            val originalUploads = FakeUploadsApi().apply { simulateDelay = true }
+            val engine = MediaOutboxEngine(store, originalUploads, MediaOutboxVideoCircleTest.FakeChatsApi(), lifetime, dispatcher)
+
+            if (album) runCurrent() // Other iteration cancels queued work before restore starts.
+            store.failCancellation = true
+            val failed = runCatching { engine.cancel(ids.first(), 42) }
+            assertTrue(failed.isFailure)
+            assertEquals(ids, store.activeCommands.map { it.clientMessageId })
+            assertTrue(store.cleanedFiles.isEmpty())
+
+            store.failCancellation = false
+            val transaction = CompletableDeferred<Unit>()
+            store.beforeCancelCommit = { transaction.await() }
+            val response = async { engine.cancel(ids.first(), 42) }
+            runCurrent()
+            assertFalse(response.isCompleted)
+            assertTrue(store.cancelledCommands.isEmpty())
+            transaction.complete(Unit)
+            runCurrent()
+            assertTrue(response.await())
+            assertEquals(ids, store.cancelledCommands)
+            assertEquals(ids.toSet(), store.cleanedFiles.toSet())
+            assertTrue(store.activeCommands.isEmpty())
+            lifetime.cancel()
+
+            val restartedLifetime = CoroutineScope(SupervisorJob() + dispatcher)
+            val restartedUploads = FakeUploadsApi()
+            val restarted = MediaOutboxEngine(store, restartedUploads, MediaOutboxVideoCircleTest.FakeChatsApi(), restartedLifetime, dispatcher)
+            testScheduler.advanceUntilIdle()
+            assertTrue(restarted.tasks.value.isEmpty())
+            assertEquals(0, restartedUploads.uploadCallCount)
+            restartedLifetime.cancel()
+        }
     }
 
     private class FakeUploadsApi(
@@ -93,8 +156,24 @@ class MediaOutboxEngineTest {
         val updatedStages = mutableListOf<Pair<String, DirectChatUploadStage>>()
         val updatedStatuses = mutableListOf<Triple<Long, String, MessageDeliveryStatus>>()
         val cancelledCommands = mutableListOf<String>()
-        var activeCommands = emptyList<me.floow.domain.models.DirectChatOutboxCommand>()
+        var activeCommands = emptyList<DirectChatOutboxCommand>()
+        var beforeCancelCommit: suspend () -> Unit = {}
+        var failCancellation = false
+        val cleanedFiles = mutableListOf<String>()
+        override suspend fun removeTerminalFiles(clientMessageIds: Collection<String>) { cleanedFiles.addAll(clientMessageIds) }
         override suspend fun getActiveMediaCommands() = activeCommands
+        override suspend fun markOutgoingSent(clientMessageId: String, serverMessage: me.floow.domain.models.DirectChatMessage, now: Long): me.floow.domain.models.DirectChatMessage {
+            updatedStages.add(clientMessageId to DirectChatUploadStage.SENT)
+            updatedStatuses.add(Triple(serverMessage.conversationId, clientMessageId, MessageDeliveryStatus.SENT))
+            return serverMessage
+        }
+
+        override suspend fun recordOutgoingMediaFailure(clientMessageId: String, error: String, nextAttemptAt: Long, terminal: Boolean) {
+            if (terminal) {
+                updatedStages.add(clientMessageId to DirectChatUploadStage.FAILED)
+                updatedStatuses.add(Triple(-1L, clientMessageId, MessageDeliveryStatus.FAILED))
+            }
+        }
 
         override suspend fun updateOutboxMediaStage(
             clientMessageId: String,
@@ -114,8 +193,16 @@ class MediaOutboxEngineTest {
             updatedStatuses.add(Triple(conversationId, clientMessageId, deliveryStatus))
         }
 
-        override suspend fun cancelOutgoing(conversationId: Long, clientMessageId: String) {
-            cancelledCommands.add(clientMessageId)
+        override suspend fun cancelOutgoing(conversationId: Long, clientMessageId: String): List<String> {
+            beforeCancelCommit()
+            if (failCancellation) error("synthetic failed Room commit")
+            val target = activeCommands.firstOrNull { it.clientMessageId == clientMessageId }
+            val group = target?.groupId
+            val ids = if (group == null) listOf(clientMessageId) else activeCommands
+                .filter { it.conversationId == conversationId && it.groupId == group }.map { it.clientMessageId }
+            cancelledCommands.addAll(ids)
+            activeCommands = activeCommands.filterNot { it.clientMessageId in ids }
+            return ids
         }
     }
 
@@ -145,7 +232,7 @@ class MediaOutboxEngineTest {
                 uploadStage = DirectChatUploadStage.UPLOADED,
             ))
         }
-        val engine = MediaOutboxEngine(store, api, scope = scope, dispatcher = dispatcher)
+        val engine = MediaOutboxEngine(store, api, MediaOutboxVideoCircleTest.FakeChatsApi(), scope = scope, dispatcher = dispatcher)
         testScheduler.advanceUntilIdle()
         assertEquals(0, api.uploadCallCount)
         assertEquals(MediaOutboxStatus.Sent, engine.tasks.value["restored"]?.status)
@@ -157,7 +244,7 @@ class MediaOutboxEngineTest {
         val scope = TestScope(dispatcher)
         val api = FakeUploadsApi().apply { simulateDelay = true }
         val store = FakeMediaOutboxStore()
-        val engine = MediaOutboxEngine(store, api, scope = scope, dispatcher = dispatcher)
+        val engine = MediaOutboxEngine(store, api, MediaOutboxVideoCircleTest.FakeChatsApi(), scope = scope, dispatcher = dispatcher)
         engine.enqueue("cancel-active", 42L, "/tmp/photo.jpg", "image/jpeg", sizeBytes = 1000L)
         testScheduler.runCurrent()
         assertEquals(1, api.uploadCallCount)
@@ -177,6 +264,7 @@ class MediaOutboxEngineTest {
         val engine = MediaOutboxEngine(
             localStore = localStore,
             uploadsApi = uploadsApi,
+            chatsApi = MediaOutboxVideoCircleTest.FakeChatsApi(),
             scope = testScope,
             dispatcher = testDispatcher,
         )
@@ -211,6 +299,7 @@ class MediaOutboxEngineTest {
         val engine = MediaOutboxEngine(
             localStore = localStore,
             uploadsApi = uploadsApi,
+            chatsApi = MediaOutboxVideoCircleTest.FakeChatsApi(),
             scope = testScope,
             dispatcher = testDispatcher,
             maxRetries = 2,
@@ -256,6 +345,7 @@ class MediaOutboxEngineTest {
         val engine = MediaOutboxEngine(
             localStore = localStore,
             uploadsApi = uploadsApi,
+            chatsApi = MediaOutboxVideoCircleTest.FakeChatsApi(),
             scope = testScope,
             dispatcher = testDispatcher,
         )
@@ -287,6 +377,7 @@ class MediaOutboxEngineTest {
         val engine = MediaOutboxEngine(
             localStore = localStore,
             uploadsApi = uploadsApi,
+            chatsApi = MediaOutboxVideoCircleTest.FakeChatsApi(),
             scope = testScope,
             dispatcher = testDispatcher,
         )

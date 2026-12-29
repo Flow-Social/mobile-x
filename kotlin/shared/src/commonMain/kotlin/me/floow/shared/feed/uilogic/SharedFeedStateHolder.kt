@@ -1,6 +1,8 @@
 package me.floow.shared.feed.uilogic
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -18,10 +20,12 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import me.floow.domain.auth.AccountWork
 import me.floow.domain.auth.AuthenticationManager
 import me.floow.domain.cache.FeedStackSnapshot
 import me.floow.domain.cache.FeedStackSnapshotItem
 import me.floow.domain.cache.FeedStackSnapshotLocalStore
+import me.floow.domain.cache.FeedStackUndo
 import me.floow.domain.cache.FeedSyncCommandType
 import me.floow.domain.cache.FeedSyncLocalStore
 import me.floow.domain.cache.PostsCacheKeys
@@ -47,6 +51,8 @@ import me.floow.domain.utils.logLoadTiming
 import me.floow.domain.values.ProfileName
 import me.floow.domain.values.ProfileUsername
 import me.floow.domain.values.util.RawValueObjectCreate
+import kotlin.uuid.ExperimentalUuidApi
+import kotlin.uuid.Uuid
 
 private data class FeedHolderVmState(
     val isLoading: Boolean = false,
@@ -65,6 +71,7 @@ private data class FeedHolderVmState(
 private data class LastUndoSwipe(
     val item: SharedFeedItem,
     val isLiked: Boolean,
+    val clientActionId: String,
 )
 
 class SharedFeedStateHolder(
@@ -79,13 +86,16 @@ class SharedFeedStateHolder(
     private val authenticationManager: AuthenticationManager,
     private val feedSyncLocalStore: FeedSyncLocalStore,
     private val networkMonitor: NetworkMonitor? = null,
-    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    private val accountWork: AccountWork,
+    scope: CoroutineScope = CoroutineScope(Dispatchers.Main.immediate),
 ) : SharedFeedOwner {
     private companion object {
+        private const val MAX_SHOWN_SYNC_AGE_MS = 14L * 24 * 60 * 60 * 1000
         private const val TARGET_STACK_SIZE = 4
         private const val SEEN_POST_IDS_LIMIT = 1_200
         private const val EXCLUDED_POST_IDS_LIMIT = 400
-        private const val LOAD_MAX_ATTEMPTS_PER_CYCLE = 8
+        private const val LOAD_MAX_ATTEMPTS_PER_CYCLE = 4
+        private const val MAX_CONSECUTIVE_EMPTY_BATCHES = 2
         private const val SYNC_BACKOFF_BASE_MS = 2_000L
         private const val SYNC_BACKOFF_MAX_MS = 5 * 60 * 1000L
         private const val FEED_STACK_CACHE_TTL_MS = 60_000L
@@ -97,13 +107,19 @@ class SharedFeedStateHolder(
         )
     }
 
+    private val ownerJob = SupervisorJob(scope.coroutineContext[Job])
+    private val ownerScope = CoroutineScope(scope.coroutineContext + ownerJob)
+
     private val vmState = MutableStateFlow(FeedHolderVmState())
     private val mutableUiEffects = MutableSharedFlow<SharedFeedUiEffect>(extraBufferCapacity = 8)
     private val loadMutex = Mutex()
-    private val feedStackPersistMutex = Mutex()
+    private val feedStateMutex = Mutex()
     private val excludedPostIds = LinkedHashSet<String>()
     private val seenPostIds = LinkedHashSet<String>()
+    private val shownImpressions = LinkedHashSet<String>()
+    private val writingImpressions = HashSet<String>()
 
+    private var activeSession: AccountWork.Session? = null
     private var activeUserId: String? = null
     private var activeSyncQueueKey: String? = null
     private var syncJob: Job? = null
@@ -111,12 +127,14 @@ class SharedFeedStateHolder(
     private var noMoreFlagResetJob: Job? = null
     private var noMorePollingJob: Job? = null
     private var backgroundStackFillJob: Job? = null
+    private var visibilityJob: Job? = null
+    private var feedLoadJob: Job? = null
     private var isFeedScreenActive: Boolean = false
-    private var isLoadingData: Boolean = false
     private var noProgressCycles: Int = 0
     private var noMoreCooldownUntilMs: Long = 0L
     private var nextEntryId: Long = 0L
     private var feedStackCacheVersion: Long = 0L
+    private var restoredFeedStack = false
 
     override val uiEffects: SharedFlow<SharedFeedUiEffect> = mutableUiEffects.asSharedFlow()
 
@@ -140,28 +158,31 @@ class SharedFeedStateHolder(
                 )
             }
         }
-        .stateIn(scope, SharingStarted.Eagerly, SharedFeedScreenState.Loading)
+        .stateIn(ownerScope, SharingStarted.Eagerly, SharedFeedScreenState.Loading)
+
+    val canUndo: StateFlow<Boolean> = vmState
+        .map { it.lastUndoSwipe != null }
+        .stateIn(ownerScope, SharingStarted.Eagerly, false)
 
     init {
-        ensureActiveUserState(forceRestore = true)
-        triggerSync()
-        networkMonitor?.let { monitor ->
-            scope.launch {
-                monitor.isOnline
-                    .filter { it }
-                    .collect {
-                        val current = vmState.value
-                        if (isFeedScreenActive && (current.isError || current.items.size < TARGET_STACK_SIZE)) {
-                            loadData()
-                        }
-                    }
-            }
+        updateAccount(accountWork.currentSession())
+        ownerScope.launch {
+            accountWork.sessions.collect { updateAccount(it) }
         }
     }
 
     override fun onFeedScreenVisible() {
         if (isFeedScreenActive) return
         isFeedScreenActive = true
+        visibilityJob = networkMonitor?.let { monitor ->
+            ownerScope.launch {
+                monitor.isOnline.filter { it }.collect {
+                    triggerSync()
+                    val state = vmState.value
+                    if (state.isError || state.items.size < TARGET_STACK_SIZE) loadData()
+                }
+            }
+        }
         val current = vmState.value
         if (current.isNoMorePosts || current.noMoreForNow || inNoMoreCooldown()) {
             resetNoProgressState()
@@ -175,38 +196,44 @@ class SharedFeedStateHolder(
     override fun onFeedScreenHidden() {
         isFeedScreenActive = false
         stopNoMorePolling()
+        visibilityJob?.cancel()
+        visibilityJob = null
+        feedLoadJob?.cancel()
+        feedLoadJob = null
         backgroundStackFillJob?.cancel()
+        backgroundStackFillJob = null
+        vmState.update { it.copy(isLoading = false, isLoadingNext = false) }
+    }
+
+    fun dispose() {
+        onFeedScreenHidden()
+        ownerJob.cancel()
     }
 
     override fun refreshFeed() {
+        if (currentAccount() == null) return
         resetNoProgressState()
         stopNoMorePolling()
-        ensureActiveUserState()
         triggerSync()
-        scope.launch {
-            vmState.update { current ->
-                current.copy(
-                    isNoMorePosts = false,
-                    isError = false,
-                    noMoreForNow = false,
-                )
-            }
-            loadData()
-        }
+        vmState.update { it.copy(isNoMorePosts = false, isError = false, noMoreForNow = false) }
+        loadData()
     }
 
     private fun startNoMorePolling() {
         if (!isFeedScreenActive || noMorePollingJob?.isActive == true) return
-        noMorePollingJob = scope.launch {
+        noMorePollingJob = launchForAccount {
+            var delayMs = 30_000L
             while (isFeedScreenActive && vmState.value.isNoMorePosts && vmState.value.items.isEmpty()) {
-                delay(25_000L)
+                delay(delayMs)
+                delayMs = (delayMs * 2).coerceAtMost(300_000L)
                 if (!isFeedScreenActive || !vmState.value.isNoMorePosts) break
+                if (networkMonitor?.isOnline?.value == false) continue
                 val syncQueueKey = activeSyncQueueKey
-                val hasPending = syncQueueKey != null && feedSyncLocalStore.pendingCount(syncQueueKey) > 0
+                val hasPending = syncQueueKey != null && accountResult { feedSyncLocalStore.pendingCount(syncQueueKey) } > 0
                 if (hasPending) {
                     triggerSync()
                 }
-                val result = feedRepository.getNextPosts(TARGET_STACK_SIZE)
+                val result = accountResult { feedRepository.getNextPosts(TARGET_STACK_SIZE) }
                 if (result is GetDataResponse.Success) {
                     var anyAppended = false
                     for (feedPost in result.data) {
@@ -232,17 +259,6 @@ class SharedFeedStateHolder(
         noMorePollingJob = null
     }
 
-    private fun resolveCurrentUserId(): String {
-        return authenticationManager
-            .getSelfUserIdOrNull()
-            ?.takeIf { it.isNotBlank() }
-            ?: PostsCacheKeys.SELF_USER_ID
-    }
-
-    private fun syncQueueUserId(userId: String): String {
-        return PostsCacheKeys.feedSyncQueueUserId(userId)
-    }
-
     private fun rememberSeenPost(postId: String) {
         addPostIdWithLimit(seenPostIds, postId, SEEN_POST_IDS_LIMIT)
     }
@@ -259,41 +275,50 @@ class SharedFeedStateHolder(
         }
     }
 
-    private fun ensureActiveUserState(forceRestore: Boolean = false) {
-        val resolvedUserId = resolveCurrentUserId()
-        val userChanged = activeUserId != null && activeUserId != resolvedUserId
-        if (!forceRestore && !userChanged && activeUserId == resolvedUserId) return
+    private fun currentAccount(): AccountWork.Session? =
+        activeSession?.takeIf { activeUserId != null && it == accountWork.currentSession() }
 
+    private fun updateAccount(session: AccountWork.Session?) {
+        if (session != accountWork.currentSession() || activeSession == session) return
+        val userId = session?.let { authenticationManager.getSelfUserIdOrNull()?.takeIf(String::isNotBlank) }
+        if (session != accountWork.currentSession()) return
+        activeSession = session
+        activeUserId = userId
+        activeSyncQueueKey = userId?.let(PostsCacheKeys::feedSyncQueueUserId)
+        syncJob?.cancel()
+        syncJob = null
         syncRetryJob?.cancel()
-        if (userChanged) {
-            syncJob?.cancel()
-            syncJob = null
-        }
-        val previousFeedStackKey = activeUserId?.let(PostsCacheKeys::feedStackUserId)
-        activeUserId = resolvedUserId
-        activeSyncQueueKey = syncQueueUserId(resolvedUserId)
-
-        if (userChanged) {
-            scope.launch {
-                previousFeedStackKey?.let {
-                    feedStackSnapshotLocalStore.clearUser(it)
-                }
-            }
-        }
-
-        if (userChanged) {
-            feedRepository.clearSession()
-            excludedPostIds.clear()
-            seenPostIds.clear()
-            noProgressCycles = 0
-            noMoreCooldownUntilMs = 0L
-            nextEntryId = 0L
-            noMoreFlagResetJob?.cancel()
-            vmState.update { FeedHolderVmState() }
-        }
-
+        syncRetryJob = null
+        feedLoadJob?.cancel()
+        feedLoadJob = null
+        backgroundStackFillJob?.cancel()
+        backgroundStackFillJob = null
+        stopNoMorePolling()
+        noMoreFlagResetJob?.cancel()
+        excludedPostIds.clear()
+        seenPostIds.clear()
+        shownImpressions.clear()
+        writingImpressions.clear()
+        restoredFeedStack = false
+        noProgressCycles = 0
+        noMoreCooldownUntilMs = 0L
+        feedStackCacheVersion++
+        // Do not recycle entry IDs: a departing drag/dwell callback must not identify a new card.
+        vmState.value = FeedHolderVmState()
         triggerSync()
+        if (isFeedScreenActive) loadData()
     }
+
+    private fun launchForAccount(
+        start: CoroutineStart = CoroutineStart.DEFAULT,
+        block: suspend () -> Unit,
+    ): Job? {
+        val session = currentAccount() ?: return null
+        return ownerScope.launch(start = start) { accountWork.run(session, block) }
+    }
+
+    private suspend fun <T> accountResult(block: suspend () -> T): T =
+        block().also { accountWork.ensureCurrent() }
 
     private fun setLoadingNext(isLoadingNext: Boolean) {
         vmState.update { current ->
@@ -304,56 +329,154 @@ class SharedFeedStateHolder(
     private fun triggerSync() {
         val syncQueueKey = activeSyncQueueKey ?: return
         if (syncJob?.isActive == true) return
-        syncJob = scope.launch { processSyncQueue(syncQueueKey) }
+        syncJob = launchForAccount {
+            try {
+                processSyncQueue(syncQueueKey)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                accountWork.ensureCurrent()
+                logger.d("SharedFeedStateHolder", "Feed outbox unavailable: ${error.message}")
+                // A failed ACK leaves the same durable command for retry. Do not
+                // clear the pending indicator or spin against a failing Room.
+                val previous = syncJob
+                syncRetryJob?.cancel()
+                syncRetryJob = launchForAccount {
+                    delay(SYNC_BACKOFF_BASE_MS)
+                    previous?.join()
+                    accountWork.ensureCurrent()
+                    triggerSync()
+                }
+            }
+        }
     }
 
     private suspend fun processSyncQueue(syncQueueKey: String) {
         refreshSyncIndicator(syncQueueKey)
         while (activeSyncQueueKey == syncQueueKey) {
             val nowMs = currentTimeMillis()
-            val command = feedSyncLocalStore.peekNext(syncQueueKey, nowMs) ?: break
+            val command = accountResult { feedSyncLocalStore.peekNext(syncQueueKey, nowMs) } ?: break
             if (activeSyncQueueKey != syncQueueKey) return
             val result = when (command.type) {
                 FeedSyncCommandType.SWIPE -> feedRepository.recordSwipe(
                     postId = command.postId,
                     isLiked = command.isLiked == true,
+                    clientActionId = command.clientActionId,
                 )
-                FeedSyncCommandType.UNDO -> feedRepository.undoSwipe(command.postId)
+                FeedSyncCommandType.UNDO -> feedRepository.undoSwipe(command.postId, command.clientActionId)
+                FeedSyncCommandType.SHOWN -> command.clientActionId?.let { feedRepository.markShown(it, command.createdAt.takeIf { at -> at > 0L }) } ?: UpdateDataResponse.Failure(me.floow.domain.data.FailureError.SwipeRejected)
             }
 
+            accountWork.ensureCurrent()
             val rejected = result is UpdateDataResponse.Failure &&
                 result.failureError == me.floow.domain.data.FailureError.SwipeRejected
-            if (result is UpdateDataResponse.Success || rejected) {
-                feedSyncLocalStore.remove(command.id)
+            if (result is UpdateDataResponse.Success || rejected || (command.type == FeedSyncCommandType.SHOWN && command.createdAt > 0L &&
+                    nowMs - command.createdAt > MAX_SHOWN_SYNC_AGE_MS)) {
+                if (command.type == FeedSyncCommandType.SHOWN) {
+                    accountResult { feedSyncLocalStore.remove(command.id) }
+                } else {
+                    val ownerId = activeUserId ?: return
+                    feedStateMutex.withLock {
+                        accountWork.ensureCurrent()
+                        accountResult { feedSyncLocalStore.completeGesture(ownerId, command, rejected) }
+                        val actionId = command.clientActionId
+                        if (actionId != null && (rejected || command.type == FeedSyncCommandType.UNDO)) {
+                            val current = vmState.value
+                            val items = if (rejected) current.items.filterNot { it.restoredByActionId == actionId }
+                            else current.items.map { if (it.restoredByActionId == actionId) it.copy(restoredByActionId = null) else it }
+                            val undo = current.lastUndoSwipe?.takeUnless { rejected && it.clientActionId == actionId }
+                            if (items != current.items || undo != current.lastUndoSwipe) {
+                                vmState.value = current.copy(
+                                    items = items, lastUndoSwipe = undo,
+                                    recommendationReason = items.firstOrNull()?.recommendationReason,
+                                )
+                                persistCurrentFeedStack()
+                            }
+                        }
+                    }
+                    if (rejected) {
+                        mutableUiEffects.tryEmit(SharedFeedUiEffect.SwipeRejected)
+                        resetNoProgressState()
+                        loadData()
+                    }
+                }
             } else {
                 val nextAttempt = command.attempts + 1
-                feedSyncLocalStore.incrementAttempts(
-                    id = command.id,
-                    nextAttemptAt = currentTimeMillis() + computeRetryDelayMs(nextAttempt),
-                )
+                accountResult {
+                    feedSyncLocalStore.incrementAttempts(
+                        id = command.id,
+                        nextAttemptAt = currentTimeMillis() + computeRetryDelayMs(nextAttempt),
+                    )
+                }
             }
         }
         if (activeSyncQueueKey != syncQueueKey) return
         refreshSyncIndicator(syncQueueKey)
-        scheduleSyncRetryIfNeeded(syncQueueKey)
+        scheduleSyncRetryIfNeeded(syncQueueKey, syncJob)
     }
 
-    private suspend fun refreshSyncIndicator(syncQueueKey: String) {
-        val hasPending = feedSyncLocalStore.pendingCount(syncQueueKey) > 0
-        vmState.update { current ->
-            if (current.isRecordingSwipe == hasPending) current else current.copy(isRecordingSwipe = hasPending)
+    override fun onCardShown(entryId: Long) {
+        if (!isFeedScreenActive) return
+        val session = currentAccount() ?: return
+        val syncQueueKey = activeSyncQueueKey ?: return
+        val item = vmState.value.items.firstOrNull()?.takeIf { it.entryId == entryId } ?: return
+        val id = item.impressionId ?: return
+        if (id in shownImpressions || !writingImpressions.add(id)) return
+        val shownAt = currentTimeMillis()
+        launchForAccount(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                // This was already confirmed by the deck. A later hide, swipe or
+                // recomposition must neither erase that fact nor timestamp it again.
+                var retryDelayMs = SYNC_BACKOFF_BASE_MS
+                while (currentTimeMillis() - shownAt < MAX_SHOWN_SYNC_AGE_MS) {
+                    try {
+                        feedStateMutex.withLock {
+                            accountWork.ensureCurrent()
+                            accountResult { feedSyncLocalStore.enqueueShown(syncQueueKey, item.post.id, id, shownAt) }
+                            addPostIdWithLimit(shownImpressions, id, SEEN_POST_IDS_LIMIT)
+                            vmState.update { it.copy(isRecordingSwipe = true) }
+                        }
+                        triggerSync()
+                        return@launchForAccount
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        accountWork.ensureCurrent()
+                        if (retryDelayMs == SYNC_BACKOFF_BASE_MS) {
+                            logger.d("SharedFeedStateHolder", "Feed exposure was not saved; will retry: ${error.message}")
+                        }
+                        delay(retryDelayMs)
+                        retryDelayMs = (retryDelayMs * 2).coerceAtMost(SYNC_BACKOFF_MAX_MS)
+                    }
+                }
+            } finally {
+                if (currentAccount() == session) writingImpressions.remove(id)
+            }
         }
     }
 
-    private fun scheduleSyncRetryIfNeeded(syncQueueKey: String) {
+    private suspend fun refreshSyncIndicator(syncQueueKey: String) {
+        feedStateMutex.withLock {
+            accountWork.ensureCurrent()
+            val hasPending = accountResult { feedSyncLocalStore.pendingCount(syncQueueKey) } > 0
+            vmState.update { current ->
+                if (current.isRecordingSwipe == hasPending) current else current.copy(isRecordingSwipe = hasPending)
+            }
+        }
+    }
+
+    private fun scheduleSyncRetryIfNeeded(syncQueueKey: String, previousSync: Job?) {
         syncRetryJob?.cancel()
-        syncRetryJob = scope.launch {
-            val pending = feedSyncLocalStore.pendingCount(syncQueueKey)
-            if (pending <= 0) return@launch
-            val nextAttemptAt = feedSyncLocalStore.nextAttemptAt(syncQueueKey) ?: return@launch
+        syncRetryJob = launchForAccount {
+            previousSync?.join()
+            accountWork.ensureCurrent()
+            val pending = accountResult { feedSyncLocalStore.pendingCount(syncQueueKey) }
+            if (pending <= 0) return@launchForAccount
+            val nextAttemptAt = accountResult { feedSyncLocalStore.nextAttemptAt(syncQueueKey) } ?: return@launchForAccount
             val delayMs = (nextAttemptAt - currentTimeMillis()).coerceAtLeast(0L)
             if (delayMs > 0) delay(delayMs)
-            triggerSync()
+            accountWork.ensureCurrent()
+            if (activeSyncQueueKey == syncQueueKey) triggerSync()
         }
     }
 
@@ -367,64 +490,65 @@ class SharedFeedStateHolder(
         return activeUserId?.let(PostsCacheKeys::feedStackUserId)
     }
 
-    private suspend fun restoreCachedFeedStackIfNeeded(): Boolean {
-        if (vmState.value.items.isNotEmpty()) return false
-        val cacheUserId = currentFeedStackCacheUserId() ?: return false
-        val cachedSnapshotItems = feedStackSnapshotLocalStore.getSnapshot(cacheUserId)?.items.orEmpty()
-        if (cachedSnapshotItems.isNotEmpty()) {
-            val restoredItems = cachedSnapshotItems.mapIndexed { index, item ->
-                item.toSharedFeedItem(index.toLong())
-            }
-            restoredItems.forEach { rememberSeenPost(it.post.id) }
-            nextEntryId = restoredItems.size.toLong()
-            resetNoProgressState()
-            vmState.update { current ->
-                current.copy(
-                    items = restoredItems,
-                    recommendationReason = restoredItems.firstOrNull()?.recommendationReason,
-                    isLoading = false,
-                    isError = false,
-                    isNoMorePosts = false,
-                    isLoadingNext = false,
-                )
-            }
-            val lastUpdatedAt = feedStackSnapshotLocalStore.getLastUpdatedAt(cacheUserId) ?: 0L
-            val isStale = lastUpdatedAt <= 0L || currentTimeMillis() - lastUpdatedAt > FEED_STACK_CACHE_TTL_MS
-            return isStale
+    private suspend fun restoreCachedFeedStackIfNeeded(): Boolean = feedStateMutex.withLock {
+        if (restoredFeedStack || vmState.value.items.isNotEmpty()) return@withLock false
+        val cacheUserId = currentFeedStackCacheUserId() ?: return@withLock false
+        accountWork.ensureCurrent()
+        val snapshot = accountResult { feedStackSnapshotLocalStore.getSnapshot(cacheUserId) }
+        val updatedAt = if (snapshot == null) null else accountResult { feedStackSnapshotLocalStore.getLastUpdatedAt(cacheUserId) }
+        activeSyncQueueKey?.let { queue ->
+            accountResult { feedSyncLocalStore.pendingSwipePostIds(queue, EXCLUDED_POST_IDS_LIMIT) }
+                .asReversed().forEach(::rememberExcludedPost)
         }
-        return false
+        restoredFeedStack = true
+        if (snapshot == null) return@withLock false
+        val restoredItems = snapshot.items.map { it.toSharedFeedItem(nextEntryId++) }
+        val undo = snapshot.lastUndo?.let {
+            LastUndoSwipe(it.item.toSharedFeedItem(nextEntryId++), it.isLiked, it.clientActionId)
+        }
+        undo?.let { rememberExcludedPost(it.item.post.id) }
+        restoredItems.forEach { rememberSeenPost(it.post.id) }
+        resetNoProgressState()
+        vmState.update { current ->
+            current.copy(
+                items = restoredItems,
+                lastUndoSwipe = undo,
+                recommendationReason = restoredItems.firstOrNull()?.recommendationReason,
+                isLoading = false,
+                isError = false,
+                isNoMorePosts = false,
+                isLoadingNext = false,
+            )
+        }
+        return@withLock updatedAt == null || updatedAt <= 0L || currentTimeMillis() - updatedAt > FEED_STACK_CACHE_TTL_MS
     }
 
+    /** Cache-only updates share the same writer order as atomic gestures. */
     private fun persistCurrentFeedStack() {
         val cacheUserId = currentFeedStackCacheUserId() ?: return
-        val capturedItems = vmState.value.items
-        val capturedSnapshot = capturedItems.toFeedStackSnapshot()
+        val capturedSnapshot = vmState.value.toFeedStackSnapshot()
         val capturedVersion = ++feedStackCacheVersion
-        scope.launch {
-            feedStackPersistMutex.withLock {
-                if (!isCurrentFeedStackCacheWrite(capturedVersion, capturedSnapshot)) return@withLock
-                if (capturedSnapshot.items.isEmpty()) {
-                    feedStackSnapshotLocalStore.clearUser(cacheUserId)
-                } else {
-                    val updatedAt = currentTimeMillis()
-                    feedStackSnapshotLocalStore.replaceSnapshot(
-                        userId = cacheUserId,
-                        snapshot = capturedSnapshot,
-                        updatedAt = updatedAt,
-                    )
+        launchForAccount {
+            feedStateMutex.withLock {
+                accountWork.ensureCurrent()
+                if (capturedVersion != feedStackCacheVersion) return@launchForAccount
+                try {
+                    accountResult {
+                        if (capturedSnapshot.items.isEmpty() && capturedSnapshot.lastUndo == null) {
+                            feedStackSnapshotLocalStore.clearUser(cacheUserId)
+                        } else {
+                            feedStackSnapshotLocalStore.replaceSnapshot(cacheUserId, capturedSnapshot, currentTimeMillis())
+                        }
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    accountWork.ensureCurrent()
+                    logger.d("SharedFeedStateHolder", "Feed cache was not saved: ${error.message}")
                 }
             }
         }
     }
-
-    private fun isCurrentFeedStackCacheWrite(
-        capturedVersion: Long,
-        capturedSnapshot: FeedStackSnapshot,
-    ): Boolean {
-        return capturedVersion == feedStackCacheVersion &&
-            capturedSnapshot == currentFeedStackSnapshot()
-    }
-
 
     private fun inNoMoreCooldown(nowMs: Long = currentTimeMillis()): Boolean {
         return nowMs < noMoreCooldownUntilMs
@@ -459,49 +583,28 @@ class SharedFeedStateHolder(
 
     private fun scheduleNoMoreFlagReset(delayMs: Long) {
         noMoreFlagResetJob?.cancel()
-        noMoreFlagResetJob = scope.launch {
+        noMoreFlagResetJob = launchForAccount {
             if (delayMs > 0) delay(delayMs)
+            accountWork.ensureCurrent()
             syncNoMoreForNowFlag()
         }
     }
 
-    private fun enqueueSwipeSync(postId: String, isLiked: Boolean) {
-        ensureActiveUserState()
-        val syncQueueKey = activeSyncQueueKey ?: return
-        scope.launch {
-            feedSyncLocalStore.enqueueSwipe(syncQueueKey, postId, isLiked)
-            refreshSyncIndicator(syncQueueKey)
-            triggerSync()
-        }
-    }
-
-    private fun enqueueUndoSync(postId: String) {
-        ensureActiveUserState()
-        val syncQueueKey = activeSyncQueueKey ?: return
-        scope.launch {
-            feedSyncLocalStore.enqueueUndo(syncQueueKey, postId)
-            refreshSyncIndicator(syncQueueKey)
-            triggerSync()
-        }
-    }
-
     override fun loadData() {
-        if (!isFeedScreenActive) return
-        ensureActiveUserState()
+        if (!isFeedScreenActive || currentAccount() == null) return
         syncNoMoreForNowFlag()
-        if (isLoadingData || vmState.value.isLoading) return
+        if (feedLoadJob?.isActive == true || vmState.value.isLoading) return
         if (inNoMoreCooldown()) return
-        isLoadingData = true
 
-        scope.launch {
+        feedLoadJob = launchForAccount {
             try {
                 val wasStale = restoreCachedFeedStackIfNeeded()
                 val currentSize = vmState.value.items.size
                 if (currentSize > 0) {
                     if (wasStale || currentSize < TARGET_STACK_SIZE) {
-                        scope.launch { softRevalidateStack(refreshStaleTail = wasStale) }
+                        softRevalidateStack(refreshStaleTail = wasStale)
                     }
-                    return@launch
+                    return@launchForAccount
                 }
 
                 vmState.update {
@@ -514,19 +617,19 @@ class SharedFeedStateHolder(
                 }
 
                 val startedAt = currentTimeMillis()
-                scope.launch {
-                    runCatching { categoryCatalogRepository.refresh(force = false) }
-                        .onFailure { error ->
-                            logger.d(
-                                "SharedFeedStateHolder.loadData",
-                                "Background categories refresh failed: ${error.message}",
-                            )
-                        }
+                launchForAccount {
+                    try {
+                        categoryCatalogRepository.refresh(force = false)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        logger.d("SharedFeedStateHolder.loadData", "Background categories refresh failed: ${error.message}")
+                    }
                 }
                 loadBatch(TARGET_STACK_SIZE)
                 if (vmState.value.items.isNotEmpty()) {
                     vmState.update { it.copy(isLoading = false, isLoadingNext = false) }
-                    return@launch
+                    return@launchForAccount
                 }
 
                 logger.logLoadTiming(
@@ -536,13 +639,12 @@ class SharedFeedStateHolder(
                     extras = "items=${vmState.value.items.size}",
                 )
                 vmState.update { it.copy(isLoading = false, isLoadingNext = false) }
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
+                accountWork.ensureCurrent()
                 logger.d("SharedFeedStateHolder.loadData", "Feed load failed: ${error.message}")
                 vmState.update { it.copy(isLoading = false, isLoadingNext = false, isError = it.items.isEmpty()) }
-            } finally {
-                isLoadingData = false
             }
         }
     }
@@ -567,13 +669,14 @@ class SharedFeedStateHolder(
         refreshStaleTail: Boolean = false,
     ) {
         backgroundStackFillJob?.cancel()
-        backgroundStackFillJob = scope.launch {
+        backgroundStackFillJob = launchForAccount {
             if (refreshStaleTail && vmState.value.items.isNotEmpty()) {
                 val needed = (TARGET_STACK_SIZE - 1).coerceAtLeast(1)
-                when (val result = feedRepository.getNextPosts(needed)) {
+                when (val result = accountResult { feedRepository.getNextPosts(needed) }) {
                     is GetDataResponse.Success -> {
                         val freshPosts = result.data
-                        loadMutex.withLock {
+                        feedStateMutex.withLock {
+                            accountWork.ensureCurrent()
                             val currentItems = vmState.value.items
                             val activeItem = currentItems.firstOrNull()
                             if (activeItem != null && freshPosts.isNotEmpty()) {
@@ -589,6 +692,7 @@ class SharedFeedStateHolder(
                                             entryId = nextEntryId++,
                                             post = feedPost.post,
                                             recommendationReason = mapReason(feedPost.reason),
+                                            impressionId = feedPost.impressionId,
                                         )
                                     )
                                     if (newTail.size >= TARGET_STACK_SIZE - 1) break
@@ -631,6 +735,7 @@ class SharedFeedStateHolder(
     private suspend fun loadBatch(requested: Int) {
         if (requested <= 0) return
         loadMutex.withLock {
+            accountWork.ensureCurrent()
             when {
                 !isFeedScreenActive -> {
                     setLoadingNext(false)
@@ -646,10 +751,11 @@ class SharedFeedStateHolder(
 
             setLoadingNext(true)
             var attempts = 0
+            var noProgress = 0
             while (attempts < LOAD_MAX_ATTEMPTS_PER_CYCLE && vmState.value.items.size < TARGET_STACK_SIZE) {
                 attempts++
                 val toFetch = (TARGET_STACK_SIZE - vmState.value.items.size).coerceAtLeast(1)
-                when (val result = feedRepository.getNextPosts(toFetch)) {
+                when (val result = accountResult { feedRepository.getNextPosts(toFetch) }) {
                     is GetDataResponse.Success -> {
                         var anyAppended = false
                         for (feedPost in result.data) {
@@ -662,6 +768,8 @@ class SharedFeedStateHolder(
                             setLoadingNext(false)
                             return
                         }
+                        noProgress = if (anyAppended) 0 else noProgress + 1
+                        if (noProgress >= MAX_CONSECUTIVE_EMPTY_BATCHES) break
                     }
                     is GetDataResponse.Error -> {
                         if (handleInitialLoadError(result.error)) return
@@ -672,7 +780,7 @@ class SharedFeedStateHolder(
 
             if (vmState.value.items.size < TARGET_STACK_SIZE) {
                 val syncQueueKey = activeSyncQueueKey
-                val hasPendingSwipes = syncQueueKey != null && feedSyncLocalStore.pendingCount(syncQueueKey) > 0
+                val hasPendingSwipes = syncQueueKey != null && accountResult { feedSyncLocalStore.pendingCount(syncQueueKey) } > 0
                 if (hasPendingSwipes) {
                     triggerSync()
                     markNoProgressCycle()
@@ -694,16 +802,18 @@ class SharedFeedStateHolder(
         loadBatch(1)
     }
 
-    private fun tryAppendFeedItem(feedPost: FeedPost): Boolean {
+    private suspend fun tryAppendFeedItem(feedPost: FeedPost): Boolean = feedStateMutex.withLock {
+        accountWork.ensureCurrent()
         val postId = feedPost.post.id
         val alreadyInStack = vmState.value.items.any { it.post.id == postId }
-        if (postId in excludedPostIds || postId in seenPostIds || alreadyInStack) return false
+        if (postId in excludedPostIds || postId in seenPostIds || alreadyInStack) return@withLock false
 
         val reason = mapReason(feedPost.reason)
         val newItem = SharedFeedItem(
             entryId = nextEntryId++,
             post = feedPost.post,
             recommendationReason = reason,
+            impressionId = feedPost.impressionId,
         )
         rememberSeenPost(postId)
         resetNoProgressState()
@@ -718,7 +828,7 @@ class SharedFeedStateHolder(
             )
         }
         persistCurrentFeedStack()
-        return true
+        true
     }
 
     private fun handleInitialLoadError(error: GetDataError): Boolean {
@@ -738,64 +848,111 @@ class SharedFeedStateHolder(
         return true
     }
 
-    override fun onSwipeLeft() = onSwipe(isLiked = false)
-    override fun onSwipeRight() = onSwipe(isLiked = true)
-    override fun onSwipeUp() = onSwipe(isLiked = true)
-    override fun onSwipeDown() = onSwipe(isLiked = false)
+    override fun onSwipeLeft(entryId: Long) = onSwipe(entryId, isLiked = false)
+    override fun onSwipeRight(entryId: Long) = onSwipe(entryId, isLiked = true)
+    override fun onSwipeUp(entryId: Long) = onSwipe(entryId, isLiked = true)
+    override fun onSwipeDown(entryId: Long) = onSwipe(entryId, isLiked = false)
 
-    private fun onSwipe(isLiked: Boolean) {
-        val currentItems = vmState.value.items
-        if (currentItems.isEmpty()) return
-        val swipedItem = currentItems.first()
-        rememberExcludedPost(swipedItem.post.id)
-        rememberSeenPost(swipedItem.post.id)
-        val remainingItems = currentItems.drop(1)
-        val undoState = LastUndoSwipe(swipedItem, isLiked)
-        vmState.update {
-            it.copy(
-                items = remainingItems,
-                recommendationReason = remainingItems.firstOrNull()?.recommendationReason,
-                lastUndoSwipe = undoState,
-            )
+    @OptIn(ExperimentalUuidApi::class)
+    private fun onSwipe(entryId: Long, isLiked: Boolean): Job? {
+        val ownerId = activeUserId ?: return null
+        return launchForAccount(start = CoroutineStart.UNDISPATCHED) {
+            val remaining = feedStateMutex.withLock {
+                accountWork.ensureCurrent()
+                val current = vmState.value
+                val item = current.items.firstOrNull()?.takeIf { it.entryId == entryId } ?: return@launchForAccount
+                val undo = LastUndoSwipe(item, isLiked, "${currentTimeMillis()}:${Uuid.random()}")
+                val remaining = current.items.drop(1)
+                val projected = current.copy(items = remaining, lastUndoSwipe = undo)
+                if (!commitGesture(ownerId, item.post.id, isLiked, undo.clientActionId, projected)) return@launchForAccount
+                rememberExcludedPost(item.post.id)
+                rememberSeenPost(item.post.id)
+                vmState.update {
+                    it.copy(
+                        items = remaining,
+                        recommendationReason = remaining.firstOrNull()?.recommendationReason,
+                        lastUndoSwipe = undo,
+                        isRecordingSwipe = true,
+                    )
+                }
+                remaining.size
+            }
+            triggerSync()
+            launchForAccount { loadBatch((TARGET_STACK_SIZE - remaining).coerceAtLeast(1)) }
         }
-        persistCurrentFeedStack()
-        enqueueSwipeSync(swipedItem.post.id, isLiked)
-        scope.launch { loadBatch((TARGET_STACK_SIZE - remainingItems.size).coerceAtLeast(1)) }
     }
 
     override fun undoLastSwipe() {
-        val undoState = vmState.value.lastUndoSwipe ?: return
-        val restoredItem = undoState.item
-        val restoredPostId = restoredItem.post.id
-        excludedPostIds.remove(restoredPostId)
-        rememberSeenPost(restoredPostId)
-        vmState.update { current ->
-            val withoutDuplicate = current.items.filterNot { it.post.id == restoredPostId }
-            val restored = listOf(restoredItem) + withoutDuplicate
-            current.copy(
-                items = restored.take(TARGET_STACK_SIZE),
-                recommendationReason = restoredItem.recommendationReason,
-                lastUndoSwipe = null,
-            )
-        }
-        persistCurrentFeedStack()
-        mutableUiEffects.tryEmit(SharedFeedUiEffect.PlayUndoAnimation(isLiked = undoState.isLiked))
-        enqueueUndoSync(restoredPostId)
-    }
-
-    override fun deletePost(postId: String) {
-        scope.launch {
-            val result = postsRepository.deletePost(postId)
-            if (result is UpdateDataResponse.Success) {
-                rememberExcludedPost(postId)
+        val ownerId = activeUserId ?: return
+        launchForAccount(start = CoroutineStart.UNDISPATCHED) {
+            val isLiked = feedStateMutex.withLock {
+                accountWork.ensureCurrent()
+                val current = vmState.value
+                val undo = current.lastUndoSwipe ?: return@launchForAccount
+                val restored = undo.item.copy(entryId = nextEntryId++, restoredByActionId = undo.clientActionId)
+                val postId = restored.post.id
+                val items = (listOf(restored) + current.items.filterNot { it.post.id == postId }).take(TARGET_STACK_SIZE)
+                val projected = current.copy(items = items, lastUndoSwipe = null)
+                if (!commitGesture(ownerId, postId, null, undo.clientActionId, projected)) return@launchForAccount
+                excludedPostIds.remove(postId)
                 rememberSeenPost(postId)
                 vmState.update {
                     it.copy(
-                        items = it.items.filterNot { item -> item.post.id == postId },
-                        lastUndoSwipe = it.lastUndoSwipe?.takeIf { undo -> undo.item.post.id != postId },
+                        items = items,
+                        lastUndoSwipe = null,
+                        recommendationReason = restored.recommendationReason,
+                        isRecordingSwipe = true,
+                        isLoading = false,
+                        isError = false,
+                        isNoMorePosts = false,
                     )
                 }
-                persistCurrentFeedStack()
+                undo.isLiked
+            }
+            mutableUiEffects.tryEmit(SharedFeedUiEffect.PlayUndoAnimation(isLiked = isLiked))
+            triggerSync()
+        }
+    }
+
+    private suspend fun commitGesture(
+        ownerId: String,
+        postId: String,
+        isLiked: Boolean?,
+        actionId: String,
+        projected: FeedHolderVmState,
+    ): Boolean {
+        return try {
+            accountResult { feedSyncLocalStore.commitGesture(ownerId, postId, isLiked, actionId, projected.toFeedStackSnapshot()) }
+            // Invalidate cache-only writes captured before this committed projection.
+            feedStackCacheVersion++
+            true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            accountWork.ensureCurrent()
+            logger.d("SharedFeedStateHolder", "Feed gesture was not saved: ${error.message}")
+            mutableUiEffects.tryEmit(SharedFeedUiEffect.GestureSaveFailed)
+            false
+        }
+    }
+
+    override fun deletePost(postId: String) {
+        if (vmState.value.items.none { it.post.id == postId }) return
+        launchForAccount {
+            val result = accountResult { postsRepository.deletePost(postId) }
+            if (result is UpdateDataResponse.Success) {
+                feedStateMutex.withLock {
+                    accountWork.ensureCurrent()
+                    rememberExcludedPost(postId)
+                    rememberSeenPost(postId)
+                    vmState.update {
+                        it.copy(
+                            items = it.items.filterNot { item -> item.post.id == postId },
+                            lastUndoSwipe = it.lastUndoSwipe?.takeIf { undo -> undo.item.post.id != postId },
+                        )
+                    }
+                    persistCurrentFeedStack()
+                }
                 loadOneMore()
             } else {
                 logger.d("SharedFeedStateHolder.deletePost", "deletePost failed: $result")
@@ -804,40 +961,50 @@ class SharedFeedStateHolder(
     }
 
     override fun applyPostEdit(postId: String, description: String?, imageUrls: List<String>, category: String?) {
-        applyPostEditLocally(postId, description.orEmpty(), imageUrls, category)
+        launchForAccount(start = CoroutineStart.UNDISPATCHED) {
+            feedStateMutex.withLock {
+                accountWork.ensureCurrent()
+                applyPostEditLocally(postId, description.orEmpty(), imageUrls, category)
+            }
+        }
     }
 
     override fun applyPostCommentCountDelta(postId: String, delta: Int) {
-        if (postId.isBlank() || delta == 0) return
-        vmState.update { state ->
-            state.copy(
-                items = state.items.map { item ->
-                    if (item.post.id == postId) {
-                        item.copy(
-                            post = item.post.copy(
-                                commentsCount = (item.post.commentsCount + delta).coerceAtLeast(0)
-                            )
-                        )
-                    } else {
-                        item
-                    }
-                },
-                lastUndoSwipe = state.lastUndoSwipe?.let { undo ->
-                    if (undo.item.post.id == postId) {
-                        undo.copy(
-                            item = undo.item.copy(
-                                post = undo.item.post.copy(
-                                    commentsCount = (undo.item.post.commentsCount + delta).coerceAtLeast(0)
+        if (currentAccount() == null || postId.isBlank() || delta == 0) return
+        launchForAccount(start = CoroutineStart.UNDISPATCHED) {
+            feedStateMutex.withLock {
+                accountWork.ensureCurrent()
+                vmState.update { state ->
+                    state.copy(
+                        items = state.items.map { item ->
+                            if (item.post.id == postId) {
+                                item.copy(
+                                    post = item.post.copy(
+                                        commentsCount = (item.post.commentsCount + delta).coerceAtLeast(0)
+                                    )
                                 )
-                            )
-                        )
-                    } else {
-                        undo
-                    }
+                            } else {
+                                item
+                            }
+                        },
+                        lastUndoSwipe = state.lastUndoSwipe?.let { undo ->
+                            if (undo.item.post.id == postId) {
+                                undo.copy(
+                                    item = undo.item.copy(
+                                        post = undo.item.post.copy(
+                                            commentsCount = (undo.item.post.commentsCount + delta).coerceAtLeast(0)
+                                        )
+                                    )
+                                )
+                            } else {
+                                undo
+                            }
+                        }
+                    )
                 }
-            )
+                persistCurrentFeedStack()
+            }
         }
-        persistCurrentFeedStack()
     }
 
     private fun applyPostEditLocally(
@@ -869,10 +1036,6 @@ class SharedFeedStateHolder(
         }
         persistCurrentFeedStack()
     }
-
-    private fun currentFeedStackSnapshot(): FeedStackSnapshot {
-        return vmState.value.items.toFeedStackSnapshot()
-    }
 }
 
 private fun mapReason(reasonCode: String): String {
@@ -903,14 +1066,15 @@ private fun SharedFeedItem.toSnapshotItem(): FeedStackSnapshotItem {
         likesCount = post.likesCount,
         commentsCount = post.commentsCount,
         recommendationReason = recommendationReason,
+        impressionId = impressionId,
+        restoredByActionId = restoredByActionId,
     )
 }
 
-private fun List<SharedFeedItem>.toFeedStackSnapshot(): FeedStackSnapshot {
-    return FeedStackSnapshot(
-        items = map { it.toSnapshotItem() }
-    )
-}
+private fun FeedHolderVmState.toFeedStackSnapshot() = FeedStackSnapshot(
+    items = items.map { it.toSnapshotItem() },
+    lastUndo = lastUndoSwipe?.let { FeedStackUndo(it.item.toSnapshotItem(), it.isLiked, it.clientActionId) },
+)
 
 @OptIn(RawValueObjectCreate::class)
 private fun FeedStackSnapshotItem.toSharedFeedItem(entryId: Long): SharedFeedItem {
@@ -936,5 +1100,7 @@ private fun FeedStackSnapshotItem.toSharedFeedItem(entryId: Long): SharedFeedIte
             commentersPreview = commentersPreview,
         ),
         recommendationReason = recommendationReason,
+        impressionId = impressionId,
+        restoredByActionId = restoredByActionId,
     )
 }

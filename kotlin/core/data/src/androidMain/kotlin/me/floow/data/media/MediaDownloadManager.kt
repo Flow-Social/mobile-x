@@ -17,12 +17,15 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import me.floow.domain.settings.AutoDownloadConfig
 import me.floow.domain.settings.AutoDownloadPreset
 import me.floow.domain.media.DownloadableMediaType
 import me.floow.domain.media.MediaDownloadController
+import me.floow.domain.media.MediaCacheBudget
 import me.floow.domain.media.MediaDownloadPriority
 import me.floow.domain.media.MediaDownloadState
 import java.io.File
@@ -37,7 +40,9 @@ class MediaDownloadManager(
     context: Context,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) : MediaDownloadController {
-    private val fileCacheLimitBytes = 256L * 1024L * 1024L
+    private val fileCacheLimitBytes = MediaCacheBudget.DOWNLOADS_BYTES
+    private val folders = listOf("chat_images", "voice_media_downloads", "video_circle_downloads")
+    @Volatile private var clearingDownloads = false
     private val cacheTrimLock = Any()
     private val appContext = context.applicationContext
     private val activeJobs = ConcurrentHashMap<String, Job>()
@@ -95,7 +100,7 @@ class MediaDownloadManager(
     }
 
     override fun registerLocalFile(url: String, localPath: String, mediaType: DownloadableMediaType) {
-        if (url.isBlank() || localPath.isBlank()) return
+        if (clearingDownloads || url.isBlank() || localPath.isBlank()) return
         val srcFile = File(localPath)
         if (!srcFile.exists() || srcFile.length() == 0L) return
 
@@ -105,17 +110,14 @@ class MediaDownloadManager(
         }
 
         val targetFile = getTargetFile(url, mediaType)
-        if (srcFile.canonicalPath != targetFile.canonicalPath) {
-            runCatching {
-                srcFile.copyTo(targetFile, overwrite = true)
+        synchronized(cacheTrimLock) {
+            if (clearingDownloads) return
+            if (srcFile.canonicalPath != targetFile.canonicalPath && targetFile.length() != srcFile.length()) {
+                runCatching { srcFile.copyTo(targetFile, overwrite = true) }
             }
+            val finalPath = if (targetFile.length() > 0L) targetFile.absolutePath else srcFile.absolutePath
+            _states.update { it + (url to MediaDownloadState.Completed(finalPath)) }
         }
-        val finalPath = if (targetFile.exists() && targetFile.length() > 0L) {
-            targetFile.absolutePath
-        } else {
-            srcFile.absolutePath
-        }
-        _states.update { it + (url to MediaDownloadState.Completed(finalPath)) }
         scope.launch { trimFileCache(targetFile) }
     }
 
@@ -148,7 +150,7 @@ class MediaDownloadManager(
         priority: MediaDownloadPriority = MediaDownloadPriority.VISIBLE,
         onComplete: ((File) -> Unit)? = null,
     ) {
-        if (url.isBlank() || url.startsWith("file://")) {
+        if (clearingDownloads || url.isBlank() || url.startsWith("file://")) {
             return
         }
 
@@ -191,6 +193,10 @@ class MediaDownloadManager(
             }
         }
         synchronized(jobLock) {
+            if (clearingDownloads) {
+                job.cancel()
+                return
+            }
             val currentJob = activeJobs[url]
             val currentPriority = activePriorities[url]
             if (currentJob != null) {
@@ -231,6 +237,33 @@ class MediaDownloadManager(
             activePriorities.clear()
         }
         _states.value = emptyMap()
+    }
+
+    override suspend fun downloadCacheSizeBytes(): Long = withContext(Dispatchers.IO) {
+        cacheEntries(includeTemporary = true).sumOf { it.length() }
+    }
+
+    override suspend fun clearDownloadCache() = withContext(Dispatchers.IO) {
+        val jobs = synchronized(jobLock) {
+            if (clearingDownloads) return@withContext
+            clearingDownloads = true
+            activeConnections.values.forEach { runCatching { it.disconnect() } }
+            activeConnections.clear()
+            activePriorities.clear()
+            activeJobs.values.toList().also { activeJobs.clear() }
+        }
+        try {
+            jobs.forEach { it.cancel() }
+            jobs.joinAll()
+            synchronized(cacheTrimLock) {
+                val entries = cacheEntries(includeTemporary = true)
+                entries.forEach { it.delete() }
+                _states.value = emptyMap()
+                check(entries.none(File::exists)) { "Download cache could not be cleared" }
+            }
+        } finally {
+            synchronized(jobLock) { clearingDownloads = false }
+        }
     }
 
     private suspend fun downloadInternal(
@@ -461,18 +494,20 @@ class MediaDownloadManager(
         return File(dir, "media_${safeHash}$ext")
     }
 
+    private fun cacheEntries(includeTemporary: Boolean) = folders.flatMap { name ->
+        File(appContext.cacheDir, name).listFiles()?.filter {
+            it.isFile && it.name.startsWith("media_") && (includeTemporary || !it.name.endsWith(".tmp"))
+        }.orEmpty()
+    }
+
     private fun trimFileCache(keep: File) = synchronized(cacheTrimLock) {
-        val dirs = listOf("chat_images", "voice_media_downloads", "video_circle_downloads")
-        val entries = dirs.flatMap { name ->
-            File(appContext.cacheDir, name).listFiles()?.filter {
-                it.isFile && it.name.startsWith("media_") && !it.name.endsWith(".tmp")
-            }.orEmpty()
-        }
-        var total = entries.sumOf { it.length() }
-        for (file in entries.sortedBy { it.lastModified() }) {
-            if (total <= fileCacheLimitBytes) break
-            if (file == keep) continue
-            val size = file.length()
+        val entries = cacheEntries(includeTemporary = false).map { Triple(it, it.length(), it.lastModified()) }
+        var total = entries.sumOf { it.second }
+        if (total <= fileCacheLimitBytes) return@synchronized
+        val target = fileCacheLimitBytes * 7 / 8
+        val queue = me.floow.domain.media.OldestFirst(entries.filterNot { it.first == keep }, compareBy { it.third })
+        while (total > target) {
+            val (file, size) = queue.pop() ?: break
             if (file.delete()) total -= size
         }
     }

@@ -1,6 +1,10 @@
 package me.floow.shared.chats.data
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.CancellationException
+import me.floow.domain.auth.AccountWork
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
@@ -25,6 +29,9 @@ internal class DirectChatProgress(
     network: NetworkMonitor,
     scope: CoroutineScope,
 ) {
+    private val work = AccountWork(auth)
+    private val flushMutex = Mutex()
+
     init {
         scope.launch {
             combine(auth.authenticationStateFlow, network.isOnline) { _, online ->
@@ -33,24 +40,8 @@ internal class DirectChatProgress(
                 if (accountId == null) return@collectLatest
                 var retryDelay = 1_000L
                 while (true) {
-                    val pending = dao.observePendingReads(accountId).first { it.isNotEmpty() }
-                    var shouldRetry = false
-                    for (row in pending) {
-                        if (auth.getSelfUserIdOrNull() != accountId) return@collectLatest
-                        when (val result = repository.markReadUpTo(row.conversationId, row.pendingRead)) {
-                            is GetDataResponse.Success -> dao.acknowledgeRead(
-                                accountId, row.conversationId, maxOf(row.pendingRead, result.data.lastReadMessageId),
-                            )
-                            is GetDataResponse.Error -> {
-                                if (result.error == GetDataError.NoData) {
-                                    dao.acknowledgeRead(accountId, row.conversationId, row.pendingRead)
-                                } else {
-                                    shouldRetry = true
-                                }
-                            }
-                        }
-                    }
-                    if (shouldRetry) {
+                    dao.observePendingReads(accountId).first { it.isNotEmpty() }
+                    if (!flushPendingReads(accountId)) {
                         delay(retryDelay)
                         retryDelay = (retryDelay * 2).coerceAtMost(30_000)
                     } else {
@@ -60,6 +51,31 @@ internal class DirectChatProgress(
             }
         }
     }
+
+    /** The foreground observer and Android WorkManager drain exactly the same durable queue. */
+    suspend fun flushPendingReads(accountId: String): Boolean = work.run {
+        flushMutex.withLock {
+            if (auth.getSelfUserIdOrNull() != accountId) throw CancellationException("Read account changed")
+            val pending = dao.observePendingReads(accountId).first()
+            var success = true
+            for (row in pending) {
+                if (auth.getSelfUserIdOrNull() != accountId) throw CancellationException("Read account changed")
+                when (val result = repository.markReadUpTo(row.conversationId, row.pendingRead)) {
+                    is GetDataResponse.Success -> dao.acknowledgeRead(
+                        accountId, row.conversationId, maxOf(row.pendingRead, result.data.lastReadMessageId),
+                    )
+                    is GetDataResponse.Error -> {
+                        if (result.error == GetDataError.NoData) {
+                            dao.acknowledgeRead(accountId, row.conversationId, row.pendingRead)
+                        } else success = false
+                    }
+                }
+            }
+            success
+        }
+    }
+
+    suspend fun stopAccountWork() = work.stop()
 
     suspend fun viewport(conversationId: Long): DirectChatViewportSnapshot? {
         val accountId = auth.getSelfUserIdOrNull() ?: return null
@@ -79,9 +95,11 @@ internal class DirectChatProgress(
         )
     }
 
-    suspend fun enqueue(accountId: String, conversationId: Long, messageId: Long) {
+    suspend fun enqueue(accountId: String, conversationId: Long, messageId: Long) = work.run {
+        if (auth.getSelfUserIdOrNull() != accountId) throw CancellationException("Read account changed")
         dao.insertProgress(DirectChatProgressEntity(accountId, conversationId, bottomPinned = false))
         dao.enqueueRead(accountId, conversationId, messageId)
+        repository.applyLocalReadUpTo(conversationId, messageId)
     }
 
     suspend fun pendingRead(conversationId: Long): Long {

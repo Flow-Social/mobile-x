@@ -14,7 +14,6 @@ import kotlinx.coroutines.launch
 import me.floow.shared.profile.image.LocalImageFileReader
 import me.floow.shared.profile.image.LocalImageReadError
 import me.floow.shared.profile.image.LocalImageReadResult
-import me.floow.shared.profile.ui.addpost.CreatePostCategoryItem
 import me.floow.shared.profile.ui.addpost.CreatePostImageItem
 import me.floow.shared.profile.ui.addpost.CreatePostUiState
 import me.floow.shared.profile.ui.model.ProfilePostItem
@@ -50,13 +49,11 @@ class EditPostStateHolder(
     }
 
     private val initialDescription = initialPost.description.orEmpty()
-    private val initialCategory = initialPost.category
     private var pendingRollbackPost: ProfilePost? = null
     private val imagesFlow = MutableStateFlow(initialPost.toEditDraftImages())
     private val _state = MutableStateFlow(
         initialPost.toEditPostUiState(
             images = imagesFlow.value,
-            selectedCategoryCode = initialCategory,
             canPublish = false,
         )
     )
@@ -64,51 +61,6 @@ class EditPostStateHolder(
 
     private val _events = MutableSharedFlow<Event>()
     val events: SharedFlow<Event> = _events.asSharedFlow()
-
-    init {
-        reloadCategories()
-    }
-
-    fun reloadCategories() {
-        scope.launch {
-            _state.update { it.copy(isCategoriesLoading = true, isCategoriesError = false, errorMessage = null) }
-            try {
-            repository.loadCategories()
-                .onSuccess { categories ->
-                    _state.update { current ->
-                        val selectedCode = current.selectedCategoryCode
-                            ?.takeIf { code -> categories.any { it.code == code } }
-                            ?: initialCategory?.takeIf { code -> categories.any { it.code == code } }
-                            ?: current.selectedCategoryCode
-                            ?: categories.firstOrNull()?.code
-                        current.copy(
-                            categories = categories.map { item ->
-                                CreatePostCategoryItem(
-                                    code = item.code,
-                                    title = item.title,
-                                )
-                            },
-                            selectedCategoryCode = selectedCode,
-                            isCategoriesLoading = false,
-                            isCategoriesError = categories.isEmpty(),
-                            canPublish = canSave(
-                                description = current.description,
-                                images = imagesFlow.value,
-                                categoryCode = selectedCode,
-                            ),
-                        )
-                    }
-                }
-                .onFailure {
-                    _state.update { it.copy(isCategoriesLoading = false, isCategoriesError = true) }
-                }
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                _state.update { it.copy(isCategoriesLoading = false, isCategoriesError = true) }
-            }
-        }
-    }
 
     fun removeImage(imageId: String) {
         imagesFlow.update { current ->
@@ -169,21 +121,6 @@ class EditPostStateHolder(
                 canPublish = canSave(
                     description = value,
                     images = imagesFlow.value,
-                    categoryCode = current.selectedCategoryCode,
-                ),
-            )
-        }
-    }
-
-    fun updateCategory(code: String) {
-        _state.update { current ->
-            current.copy(
-                selectedCategoryCode = code,
-                errorMessage = null,
-                canPublish = canSave(
-                    description = current.description,
-                    images = imagesFlow.value,
-                    categoryCode = code,
                 ),
             )
         }
@@ -220,12 +157,10 @@ class EditPostStateHolder(
             val optimisticPost = initialPost.toProfilePost(
                 description = snapshot.description.trim().ifBlank { null },
                 imageUrls = imageDrafts.map { it.displayUri }.filter(String::isNotBlank),
-                category = snapshot.selectedCategoryCode ?: initialCategory,
             )
             pendingRollbackPost = initialPost.toProfilePost(
                 description = initialPost.description,
                 imageUrls = initialPost.viewerUrls,
-                category = initialCategory,
             )
             _events.emit(Event.OptimisticApplied(optimisticPost))
             _state.update {
@@ -266,7 +201,6 @@ class EditPostStateHolder(
                         PostComposerImageInput(remoteUrl = checkNotNull(draft.remoteUrl))
                     }
                 },
-                categoryCode = snapshot.selectedCategoryCode ?: initialCategory,
             ).onSuccess { post ->
                 pendingRollbackPost = null
                 _events.emit(Event.Saved(post))
@@ -282,10 +216,6 @@ class EditPostStateHolder(
         _state.value = initialPost.toEditPostUiState(
             images = imageDrafts,
             description = currentDescription,
-            categories = _state.value.categories,
-            selectedCategoryCode = _state.value.selectedCategoryCode,
-            isCategoriesLoading = _state.value.isCategoriesLoading,
-            isCategoriesError = _state.value.isCategoriesError,
             errorMessage = errorMessage,
             isPublishing = _state.value.isPublishing,
             publishingStage = _state.value.publishingStage,
@@ -294,7 +224,6 @@ class EditPostStateHolder(
             canPublish = canSave(
                 description = currentDescription,
                 images = imageDrafts,
-                categoryCode = _state.value.selectedCategoryCode,
             ),
         )
     }
@@ -327,14 +256,12 @@ class EditPostStateHolder(
     private fun canSave(
         description: String,
         images: List<EditPostImageDraft>,
-        categoryCode: String? = _state.value.selectedCategoryCode,
     ): Boolean {
         if (images.isEmpty()) return false
         val descriptionChanged = description != initialDescription
-        val categoryChanged = categoryCode != initialCategory
         val imagesChanged = images.any { it.replacementHandleId != null } ||
             images.map(EditPostImageDraft::id) != initialPost.toEditDraftImages().map(EditPostImageDraft::id)
-        return !_state.value.isPublishing && (descriptionChanged || imagesChanged || categoryChanged)
+        return !_state.value.isPublishing && (descriptionChanged || imagesChanged)
     }
 }
 
@@ -352,7 +279,6 @@ private fun ProfilePostItem.toEditDraftImages(): List<EditPostImageDraft> {
 private fun ProfilePostItem.toProfilePost(
     description: String?,
     imageUrls: List<String>,
-    category: String?,
 ): ProfilePost {
     return ProfilePost(
         id = id,
@@ -375,10 +301,6 @@ private fun ProfilePostItem.toProfilePost(
 private fun ProfilePostItem.toEditPostUiState(
     images: List<EditPostImageDraft>,
     description: String = this.description.orEmpty(),
-    categories: List<CreatePostCategoryItem> = emptyList(),
-    selectedCategoryCode: String? = this.category,
-    isCategoriesLoading: Boolean = false,
-    isCategoriesError: Boolean = false,
     errorMessage: String? = null,
     isPublishing: Boolean = false,
     publishingStage: String? = null,
@@ -395,10 +317,6 @@ private fun ProfilePostItem.toEditPostUiState(
                 isLocalReplacement = image.replacementHandleId != null,
             )
         },
-        categories = categories,
-        selectedCategoryCode = selectedCategoryCode,
-        isCategoriesLoading = isCategoriesLoading,
-        isCategoriesError = isCategoriesError,
         isPublishing = isPublishing,
         publishingStage = publishingStage,
         uploadProgress = uploadProgress,

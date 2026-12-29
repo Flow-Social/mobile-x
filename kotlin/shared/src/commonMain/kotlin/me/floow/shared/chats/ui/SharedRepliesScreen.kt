@@ -41,6 +41,7 @@ fun SharedRepliesScreen(
 	onViewportSnapshotChanged: (ChatViewportSnapshot) -> Unit = {},
 	onAnchorRestoreSettled: (Long, Int) -> Unit = { _, _ -> },
 	onRetry: () -> Unit = {},
+	onLoadOlder: () -> Unit = {},
 	modifier: Modifier = Modifier,
 ) {
 	val strings = rememberSharedChatStrings()
@@ -143,7 +144,7 @@ fun SharedRepliesScreen(
 						onContextMenuDismissRequest = {},
 						rowBoundsByMessageKey = rowBoundsByMessageKey,
 						bubbleBoundsByMessageKey = bubbleBoundsByMessageKey,
-						onLoadMore = {},
+						onLoadMore = onLoadOlder,
 						config = config,
 						modifier = contentModifier.background(MaterialTheme.colorScheme.surfaceContainer),
 					)

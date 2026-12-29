@@ -40,6 +40,10 @@ object PushTokenSyncScheduler {
             )
     }
 
+    fun cancelImmediate(context: Context) {
+        WorkManager.getInstance(context).cancelUniqueWork(IMMEDIATE_WORK_NAME)
+    }
+
     private fun defaultConstraints(): Constraints {
         return Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)

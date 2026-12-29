@@ -49,6 +49,8 @@ import me.floow.domain.api.models.ChatsGetPinnedMessagesResponse
 import me.floow.domain.api.models.ChatsMarkReadUpToResponse
 import me.floow.domain.api.models.ChatsPinMessageResponse
 import me.floow.domain.api.models.ChatAlbumItemPayload
+import me.floow.domain.api.models.ChatsForwardBatchResponse
+import me.floow.domain.models.ChatForwardUnit
 import me.floow.domain.api.models.ChatsSendAlbumMessageResponse
 import me.floow.domain.api.models.ChatsSendMessageResponse
 import me.floow.domain.api.models.ChatsTypingResponse
@@ -60,6 +62,18 @@ import me.floow.domain.utils.Logger
 @Serializable
 private data class CreateDirectChatRequest(
 	@SerialName("user_id") val userId: String
+)
+
+@Serializable
+private data class ForwardBatchPayload(
+	@SerialName("idempotency_key") val key: String,
+	val units: List<ForwardBatchUnitPayload>,
+)
+
+@Serializable
+private data class ForwardBatchUnitPayload(
+	@SerialName("message_ids") val messageIds: List<Long>,
+	@SerialName("whole_album") val wholeAlbum: Boolean,
 )
 
 @Serializable
@@ -295,7 +309,12 @@ class ChatsApiImpl(
 		}
 	}
 
-	override suspend fun getConversation(conversationId: Long): ChatsGetConversationResponse {
+	override suspend fun getConversation(conversationId: Long) = requestConversation(conversationId)
+
+	override suspend fun setConversationMuted(conversationId: Long, isMuted: Boolean) =
+		requestConversation(conversationId, isMuted)
+
+	private suspend fun requestConversation(conversationId: Long, muted: Boolean? = null): ChatsGetConversationResponse {
 		return safeApiCall(errorResponse = ChatsGetConversationResponse.Error) {
 			val authToken = authenticationManager.getAuthTokenOrNull()
 				?: return@safeApiCall ChatsGetConversationResponse.Error
@@ -303,8 +322,15 @@ class ChatsApiImpl(
 				return@safeApiCall ChatsGetConversationResponse.Error
 			}
 
-			val response = httpClient.get("$baseUrl/chats/conversations/$conversationId") {
-				addAuthTokenHeader(authToken)
+			val url = "$baseUrl/chats/conversations/$conversationId"
+			val response = if (muted == null) {
+				httpClient.get(url) { addAuthTokenHeader(authToken) }
+			} else {
+				httpClient.post("$url/mute") {
+					addAuthTokenHeader(authToken)
+					contentType(ContentType.Application.Json)
+					setBody(JsonSerializer.encodeToString(mapOf("muted" to muted)))
+				}
 			}
 
 			logger.logKtorRequest("ChatsApiImpl.getConversation", response.call.request)
@@ -542,6 +568,31 @@ class ChatsApiImpl(
 
     override suspend fun forwardMessage(conversationId: Long, sourceId: Long, comment: Boolean, hideAuthor: Boolean, key: String): ChatsSendMessageResponse =
         sendContent(conversationId, "", key, null, ForwardSource(sourceId.takeUnless { comment }, sourceId.takeIf { comment }, hideAuthor))
+
+    override suspend fun forwardBatch(
+        conversationId: Long,
+        units: List<ChatForwardUnit>,
+        key: String,
+    ): ChatsForwardBatchResponse = safeApiCall(errorResponse = ChatsForwardBatchResponse.Error) {
+        val authToken = authenticationManager.getAuthTokenOrNull() ?: return@safeApiCall ChatsForwardBatchResponse.Error
+        val request = ForwardBatchPayload(key, units.map { ForwardBatchUnitPayload(it.messageIds, it.wholeAlbum) })
+        val response = httpClient.post("$baseUrl/chats/conversations/$conversationId/messages/forward") {
+            addAuthTokenHeader(authToken)
+            contentType(ContentType.Application.Json)
+            setBody(JsonSerializer.encodeToString(request))
+        }
+        if (response.status == HttpStatusCode.NotFound || response.status == HttpStatusCode.MethodNotAllowed) {
+            return@safeApiCall ChatsForwardBatchResponse.Unsupported
+        }
+        val partial = response.status == HttpStatusCode.Conflict
+        if (!response.status.isSuccess() && !partial) return@safeApiCall ChatsForwardBatchResponse.Error
+        val root = JsonSerializer.parseToJsonElement(response.bodyAsText()).jsonObject
+        if (partial && root.stringOrNull("code") != "FORWARD_PARTIAL") return@safeApiCall ChatsForwardBatchResponse.Error
+        val messages = root.jsonArrayOrNull("messages") ?: return@safeApiCall ChatsForwardBatchResponse.Error
+        val parsed = messages.mapNotNull { (it as? JsonObject)?.toChatMessageItemOrNull() }
+        if (parsed.isEmpty() || parsed.size != messages.size) ChatsForwardBatchResponse.Error
+        else ChatsForwardBatchResponse.Success(parsed, isPartial = partial)
+    }
 
     private suspend fun sendContent(conversationId: Long, text: String, clientMessageId: String?, replyToMessageId: Long?, source: ForwardSource?): ChatsSendMessageResponse {
 		return safeApiCall(errorResponse = ChatsSendMessageResponse.Error) {
@@ -1077,11 +1128,12 @@ class ChatsApiImpl(
 
 			val root = runCatching { JsonSerializer.parseToJsonElement(bodyText).jsonObject }.getOrNull()
 				?: return@safeApiCall me.floow.domain.api.models.ChatsDeleteMessagesBatchResponse.Error
-			val deletedIds = root["deleted_message_ids"]?.let { array ->
-				if (array is JsonArray) {
-					array.mapNotNull { elem -> (elem as? JsonPrimitive)?.content?.toLongOrNull() }
-				} else null
-			} ?: validIds
+			val deleted = root["deleted_message_ids"] as? JsonArray
+				?: return@safeApiCall me.floow.domain.api.models.ChatsDeleteMessagesBatchResponse.Error
+			val deletedIds = deleted.map { elem ->
+				(elem as? JsonPrimitive)?.content?.toLongOrNull()?.takeIf { it > 0L }
+					?: return@safeApiCall me.floow.domain.api.models.ChatsDeleteMessagesBatchResponse.Error
+			}
 			val readState = root.objectOrNull("read_state")?.toChatReadStateItemOrNull()
 			me.floow.domain.api.models.ChatsDeleteMessagesBatchResponse.Success(
 				deletedMessageIds = deletedIds,
@@ -1366,6 +1418,7 @@ private fun JsonObject.toChatConversationItemOrNull(): ChatConversationItem? {
 		firstUnreadId = longOrNullFlexible("first_unread_id"),
 		readStateVersion = longOrNullFlexible("read_state_version") ?: 0L,
 		peerLastReadMessageId = peerLastReadMessageId,
+		isMuted = booleanOrNullFlexible("is_muted") ?: false,
 		isPinned = isPinned,
 		pinnedAt = pinnedAt,
 		createdAt = createdAt,

@@ -17,6 +17,13 @@ import androidx.core.graphics.drawable.toBitmap
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.first
+import me.floow.domain.auth.AuthenticationManager
+import me.floow.domain.data.repos.ChatsRepository
+import kotlinx.coroutines.CancellationException
+import me.floow.domain.auth.models.AuthState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -43,17 +50,43 @@ class FlowFirebaseMessagingService : FirebaseMessagingService() {
 		val fallbackBody = message.notification?.body
 			?: message.data["body"]
 			?: ""
+		// Firebase invokes this service on a worker thread. Let a cold-start auth restore
+		// finish within the service's bounded callback window before rendering private content.
+		val auth = GlobalContext.getKoinApplicationOrNull()?.koin?.get<AuthenticationManager>()
+		val recipient = message.data["recipient_user_id"]?.takeIf(String::isNotBlank)
+		if (recipient != null) {
+			if (auth == null) return
+			val ready = runBlocking {
+				withTimeoutOrNull(5_000) {
+					auth.authenticationStateFlow.first { it != AuthState.Restoring }
+				}
+			}
+			if (ready == null || !auth.isSignedIn() || auth.getSelfUserIdOrNull() != recipient) return
+		}
 		val chatPayload = parseChatNotificationPayload(message.data, fallbackBody)
 		if (chatPayload != null) {
 			val koin = GlobalContext.getKoinApplicationOrNull()?.koin ?: return
 			val pipeline = koin.get<NotificationPipeline>()
 			val refreshOrchestrator = koin.get<DirectChatsRefreshOrchestrator>()
-			pipeline.process(chatPayload, chatPayload.source)
+			if (!pipeline.canProcess(chatPayload)) return
+			val chatsRepository = koin.get<ChatsRepository>()
+			try {
+				runBlocking {
+					chatsRepository.withAccountWork {
+						if (pipeline.canProcess(chatPayload)) pipeline.process(chatPayload, chatPayload.source)
+					}
+				}
+			} catch (_: CancellationException) {
+				return
+			}
 			serviceScope.launch {
-				refreshOrchestrator.onIncomingMessage(
-					conversationId = chatPayload.conversationId,
-					source = "fcm"
-				)
+				chatsRepository.withAccountWork {
+					if (!pipeline.canProcess(chatPayload)) return@withAccountWork
+					refreshOrchestrator.onIncomingMessage(
+						conversationId = chatPayload.conversationId,
+						source = "fcm"
+					)
+				}
 			}
 			return
 		}
@@ -272,7 +305,8 @@ class FlowFirebaseMessagingService : FirebaseMessagingService() {
 			isGroup = isGroup,
 			conversationTitle = data["conversation_title"],
 			isFallback = isFallback,
-			source = if (isFallback) ChatNotificationSource.FALLBACK else ChatNotificationSource.FCM
+			source = if (isFallback) ChatNotificationSource.FALLBACK else ChatNotificationSource.FCM,
+			recipientUserId = data["recipient_user_id"]?.trim()?.takeIf(String::isNotEmpty)
 		)
 	}
 }

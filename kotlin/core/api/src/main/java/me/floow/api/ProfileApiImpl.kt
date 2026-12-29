@@ -59,6 +59,15 @@ private data class UpdateMediaRequest(
 	val mediaUrl: String
 )
 
+@Serializable
+private data class UpdateMediaAck(
+    val kind: String,
+    @SerialName("media_url") val mediaUrl: String,
+    @SerialName("avatar_thumb") val avatarThumb: String? = null,
+    @SerialName("background_thumb") val backgroundThumb: String? = null,
+    @SerialName("background_updated_at") val backgroundUpdatedAt: Long? = null,
+)
+
 class ProfileApiImpl(
 	private val config: ApiConfig,
 	private val logger: Logger,
@@ -183,13 +192,14 @@ class ProfileApiImpl(
 		}
 	}
 
-	override suspend fun updateProfileMedia(kind: String, mediaUrl: String): Boolean {
-		return safeApiCall(errorResponse = false) {
+	override suspend fun updateProfileMedia(kind: String, mediaUrl: String): AppliedProfileMedia? {
+		return safeApiCall(errorResponse = null) {
 			val authToken = authenticationManager.getAuthTokenOrNull()
-				?: return@safeApiCall false
+				?: return@safeApiCall null
 
 			val response = httpClient.patch("${config.apiUrl}/profile/media") {
 				addAuthTokenHeader(authToken)
+				header("X-Flow-Replay-Media", "1")
 				contentType(ContentType.Application.Json)
 				setBody(
 					JsonSerializer.encodeToString(
@@ -205,19 +215,17 @@ class ProfileApiImpl(
 			val bodyText = response.bodyAsText()
 			if (!response.status.isSuccess()) {
 				logger.logFailureResponse("ProfileApiImpl updateProfileMedia", response.status, bodyText)
-				return@safeApiCall false
+				return@safeApiCall null
 			}
 
-			return@safeApiCall true
+			val ack = JsonSerializer.decodeFromString<UpdateMediaAck>(bodyText)
+            if (ack.kind != kind || ack.mediaUrl.isBlank()) return@safeApiCall null
+            return@safeApiCall AppliedProfileMedia(
+                url = ack.mediaUrl,
+                thumb = if (kind == "avatar") ack.avatarThumb else ack.backgroundThumb,
+                updatedAt = ack.backgroundUpdatedAt,
+            )
 		}
-	}
-
-	override suspend fun updateAvatarUrl(avatarUrl: String): Boolean {
-		return updateProfileMedia(kind = "avatar", mediaUrl = avatarUrl)
-	}
-
-	override suspend fun updateBackgroundUrl(backgroundUrl: String): Boolean {
-		return updateProfileMedia(kind = "background", mediaUrl = backgroundUrl)
 	}
 
 	@Serializable

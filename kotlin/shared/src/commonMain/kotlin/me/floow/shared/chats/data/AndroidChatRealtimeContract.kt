@@ -24,7 +24,12 @@ class AndroidChatRealtimeContract(
 
 	override fun observeConversation(conversationId: Long, afterSeq: Long): Flow<ChatRealtimeEvent> {
 		val selfUserId = authenticationManager.getSelfUserIdOrNull()
-		return chatsRepository.subscribeConversation(conversationId, afterSeq).map { event ->
+		val upstream = if (selfUserId.isNullOrBlank()) {
+			chatsRepository.subscribeConversation(conversationId, afterSeq)
+		} else {
+			chatsRepository.subscribeConversationWithCheckpoint(selfUserId, conversationId, afterSeq)
+		}
+		return upstream.map { event ->
 			event.toSharedEvent(selfUserId)
 		}
 	}

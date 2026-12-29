@@ -1,5 +1,6 @@
 package me.floow.uikit.components.buttons
 
+import me.floow.uikit.theme.FlowIconSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
@@ -37,7 +38,7 @@ fun WideOutlinedIconButton(
     ) {
         CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
             Box(
-                modifier = Modifier.size(24.dp),
+                modifier = Modifier.size(FlowIconSize.Compact),
                 contentAlignment = Alignment.Center
             ) {
                 icon()

@@ -13,6 +13,16 @@ import me.floow.domain.models.DirectChatReadState
 import me.floow.domain.models.DirectChatRealtimeEvent
 
 interface ChatsRepository {
+    /** Stop and join all work of the departing account before clearing persisted rows. */
+    val accountSessionGeneration: kotlinx.coroutines.flow.StateFlow<Long>? get() = null
+	suspend fun <T> withAccountWork(block: suspend () -> T): T = block()
+	suspend fun stopAccountWork() = Unit
+
+    suspend fun forwardBatch(
+        conversationId: Long,
+        units: List<me.floow.domain.models.ChatForwardUnit>,
+        key: String,
+    ): me.floow.domain.models.ChatForwardResult = me.floow.domain.models.ChatForwardResult.Unsupported
     suspend fun forwardMessage(conversationId: Long, sourceId: Long, comment: Boolean, hideAuthor: Boolean, key: String): Boolean = false
     suspend fun searchMessages(conversationId: Long, query: String, beforeId: Long?): DirectChatMessagesPage? = null
 
@@ -41,6 +51,11 @@ interface ChatsRepository {
 
 	suspend fun getConversation(
 		conversationId: Long
+	): GetDataResponse<DirectChatConversation>
+
+	suspend fun setConversationMuted(
+		conversationId: Long,
+		isMuted: Boolean
 	): GetDataResponse<DirectChatConversation>
 
 	suspend fun setConversationPinned(
@@ -83,6 +98,7 @@ interface ChatsRepository {
 		limit: Int = 50
 	): GetDataResponse<DirectChatMessagesPage>
 
+	/** A successful result may be a locally persisted pending message, not a server ACK. */
 	suspend fun sendMessage(
 		conversationId: Long,
 		text: String,
@@ -110,7 +126,7 @@ interface ChatsRepository {
 	suspend fun deleteMessagesBatch(
 		conversationId: Long,
 		messageIds: List<Long>
-	): UpdateDataResponse
+	): GetDataResponse<List<Long>>
 
 	suspend fun updateMessage(
 		conversationId: Long,
@@ -192,6 +208,13 @@ interface ChatsRepository {
 		afterSeq: Long,
 		replayLimit: Int = 200
 	): Flow<DirectChatRealtimeEvent>
+
+	fun subscribeConversationWithCheckpoint(
+		accountId: String,
+		conversationId: Long,
+		afterSeq: Long,
+		replayLimit: Int = 200,
+	): Flow<DirectChatRealtimeEvent> = subscribeConversation(conversationId, afterSeq, replayLimit)
 
 	fun subscribeAllConversations(
 		afterSeq: Long,

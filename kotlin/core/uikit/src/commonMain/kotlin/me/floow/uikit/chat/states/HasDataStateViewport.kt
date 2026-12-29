@@ -10,7 +10,6 @@ internal data class ChatViewportCoordinatorSnapshot(
     val viewportAnchorOffsetPx: Int,
     val readableIncomingIds: Set<Long>,
     val isAtBottom: Boolean,
-    val firstVisibleDayStartMillis: Long?,
 )
 
 internal inline fun <T> traceChatUiSection(name: String, block: () -> T): T {

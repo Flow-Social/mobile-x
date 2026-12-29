@@ -13,7 +13,6 @@ import me.floow.app.notifications.DirectMessagesReadSyncScheduler
 import me.floow.app.push.ChatNotificationLifecycleObserver
 import me.floow.app.push.ForegroundVisibleChatStore
 import me.floow.app.push.PushNotificationChannels
-import me.floow.app.push.PushServiceController
 import me.floow.app.push.PushTokenSyncScheduler
 import me.floow.app.notifications.NotificationsReadSyncScheduler
 import me.floow.domain.auth.AuthenticationManager
@@ -21,6 +20,11 @@ import me.floow.domain.data.repos.DirectMessagesOutgoingRetryScheduler
 import androidx.lifecycle.ProcessLifecycleOwner
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import me.floow.domain.auth.models.AuthState
+import me.floow.domain.auth.models.AuthenticationResult
 import kotlinx.coroutines.launch
 import me.floow.app.rescue.RescueSyncManager
 import org.koin.android.ext.koin.androidContext
@@ -28,6 +32,7 @@ import org.koin.core.context.GlobalContext
 import org.koin.core.context.startKoin
 
 class FlowApplication : Application() {
+	private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 	override fun onCreate() {
 		super.onCreate()
 
@@ -72,27 +77,42 @@ class FlowApplication : Application() {
 			.diskCache {
 				DiskCache.Builder()
 					.directory(cacheDir.resolve("flow_image_cache"))
-					.maxSizeBytes(256L * 1024L * 1024L)
+					.maxSizeBytes(me.floow.domain.media.MediaCacheBudget.IMAGES_BYTES)
 					.build()
 			}
 			.build()
 
 		SingletonImageLoader.setSafe { imageLoader }
 
-		CoroutineScope(Dispatchers.Default).launch {
+		applicationScope.launch {
 			PushNotificationChannels.ensureCreated(this@FlowApplication)
-			PushServiceController.start(this@FlowApplication)
+			// Remove work persisted by builds that contained the no-op keep-alive worker.
+			androidx.work.WorkManager.getInstance(this@FlowApplication).cancelUniqueWork("push_keep_alive")
 			PushTokenSyncScheduler.ensurePeriodic(this@FlowApplication)
-			PushTokenSyncScheduler.enqueueNow(this@FlowApplication)
 			NotificationsReadSyncScheduler.ensurePeriodic(this@FlowApplication, channel = "replies")
 			DirectMessagesReadSyncScheduler.ensurePeriodic(this@FlowApplication)
-			val authManager = koin?.getOrNull<AuthenticationManager>()
-			if (authManager?.isSignedIn() == true) {
-				koin.getOrNull<DirectMessagesOutgoingRetryScheduler>()?.enqueue()
-			}
 		}
 
-		CoroutineScope(Dispatchers.IO).launch {
+		applicationScope.launch {
+			val appKoin = koin ?: return@launch
+			val auth = appKoin.getOrNull<AuthenticationManager>() ?: return@launch
+			auth.authenticationStateFlow
+				.map { state ->
+					val result = (state as? AuthState.HasResult)?.authenticationResult as? AuthenticationResult.Success
+					result?.takeUnless { it.isRegistration }
+				}
+				.distinctUntilChanged()
+				.collect { session ->
+					if (session != null) {
+						PushTokenSyncScheduler.enqueueNow(this@FlowApplication)
+						appKoin.getOrNull<DirectMessagesOutgoingRetryScheduler>()?.enqueue()
+					} else {
+						PushTokenSyncScheduler.cancelImmediate(this@FlowApplication)
+					}
+				}
+		}
+
+		applicationScope.launch(Dispatchers.IO) {
 			koin?.getOrNull<RescueSyncManager>()?.syncIfNeeded()
 		}
 	}

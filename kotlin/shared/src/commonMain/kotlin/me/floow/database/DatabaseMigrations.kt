@@ -1157,6 +1157,92 @@ object DatabaseMigrations {
         }
     }
 
+    val MIGRATION_40_41 = object : Migration(40, 41) {
+        override fun migrate(connection: SQLiteConnection) {
+            connection.execSQL("ALTER TABLE direct_chat_conversations ADD COLUMN is_muted INTEGER NOT NULL DEFAULT 0")
+        }
+    }
+
+    val MIGRATION_41_42 = object : Migration(41, 42) {
+        override fun migrate(connection: SQLiteConnection) {
+            connection.execSQL("ALTER TABLE direct_chat_messages ADD COLUMN forwarded_user_id TEXT")
+        }
+    }
+
+    val MIGRATION_42_43 = object : Migration(42, 43) {
+        override fun migrate(connection: SQLiteConnection) {
+            connection.execSQL("ALTER TABLE replies_inbox_meta ADD COLUMN next_cursor TEXT")
+            connection.execSQL("UPDATE replies_inbox_meta SET max_seq = COALESCE((SELECT MAX(seq) FROM replies_inbox_notifications),0)")
+        }
+    }
+
+    val MIGRATION_43_44 = object : Migration(43, 44) {
+        override fun migrate(connection: SQLiteConnection) {
+            connection.execSQL("ALTER TABLE feed_sync_commands ADD COLUMN clientActionId TEXT")
+        }
+    }
+
+    val MIGRATION_44_45 = object : Migration(44, 45) {
+        override fun migrate(connection: SQLiteConnection) {
+            connection.execSQL("ALTER TABLE direct_chat_progress ADD COLUMN last_event_seq INTEGER NOT NULL DEFAULT 0")
+        }
+    }
+
+    val MIGRATION_45_46 = object : Migration(45, 46) {
+        override fun migrate(connection: SQLiteConnection) {
+            connection.execSQL("ALTER TABLE direct_chat_progress ADD COLUMN pending_forward_payload TEXT")
+        }
+    }
+
+    val MIGRATION_46_47 = object : Migration(46, 47) {
+        override fun migrate(connection: SQLiteConnection) {
+            connection.execSQL("""
+                CREATE TABLE pending_post_staging_cleanup (
+                    commandId TEXT NOT NULL PRIMARY KEY, ownerId TEXT NOT NULL, nextAttemptAt INTEGER NOT NULL
+                )
+            """.trimIndent())
+            connection.execSQL("""
+                CREATE INDEX index_pending_post_staging_cleanup_ownerId_nextAttemptAt_commandId
+                ON pending_post_staging_cleanup (ownerId, nextAttemptAt, commandId)
+            """.trimIndent())
+            // Repair cached previews chosen by the old timestamp rule without regressing list-only
+            // server summaries or replacing any pending message. Snapshot/deletion paths handle those.
+            connection.execSQL("""
+                UPDATE direct_chat_conversations
+                SET (
+                        last_message_id, last_message_sender_id, last_message_sender_username,
+                        last_message_sender_name, last_message_sender_avatar_url, last_message_text,
+                        last_message_content_type, last_message_media_url, last_message_media_object_key,
+                        last_message_media_mime_type, last_message_media_size_bytes, last_message_media_duration_ms,
+                        last_message_media_width, last_message_media_height, last_message_media_thumbnail_url,
+                        last_message_client_message_id, last_message_delivery_status, last_message_created_at,
+                        last_message_updated_at
+                    ) = (
+                    SELECT
+                        m.id, m.sender_id, m.sender_username,
+                        m.sender_name, m.sender_avatar_url, m.text,
+                        m.content_type, m.media_url, m.media_object_key,
+                        m.media_mime_type, m.media_size_bytes, m.media_duration_ms,
+                        m.media_width, m.media_height, m.media_thumbnail_url,
+                        m.client_message_id, m.delivery_status, m.created_at,
+                        m.updated_at
+                    FROM direct_chat_messages AS m
+                    WHERE m.conversation_id = direct_chat_conversations.id AND m.id > 0
+                    ORDER BY m.id DESC LIMIT 1
+                )
+                WHERE last_message_id > 0
+                  AND EXISTS (
+                      SELECT 1 FROM direct_chat_messages AS m
+                      WHERE m.conversation_id = direct_chat_conversations.id AND m.id > last_message_id
+                  )
+                  AND NOT EXISTS (
+                      SELECT 1 FROM direct_chat_messages AS m
+                      WHERE m.conversation_id = direct_chat_conversations.id AND m.id <= 0
+                  )
+            """.trimIndent())
+        }
+    }
+
     val ALL_MIGRATIONS = arrayOf(
         MIGRATION_1_2,
         MIGRATION_2_3,
@@ -1197,5 +1283,12 @@ object DatabaseMigrations {
         MIGRATION_37_38,
         MIGRATION_38_39,
         MIGRATION_39_40,
+        MIGRATION_40_41,
+        MIGRATION_41_42,
+        MIGRATION_42_43,
+        MIGRATION_43_44,
+        MIGRATION_44_45,
+        MIGRATION_45_46,
+        MIGRATION_46_47,
     )
 }

@@ -18,7 +18,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.ui.Modifier
@@ -59,7 +59,6 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.launch
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
@@ -171,33 +170,37 @@ internal fun TextWrapCanvas(
     val affectedTextLeftHorizontalOffset =
         if (checkIfStartAlignment(obstacleAlignment)) obstacleSize.width.toFloat() else 0f
 
-    var localRevealed by remember(isSpoilerRevealed) { mutableStateOf(isSpoilerRevealed) }
-    var tapOffset by remember { mutableStateOf<Offset?>(null) }
-    val rippleProgress = remember(isSpoilerRevealed) { Animatable(if (isSpoilerRevealed) 1f else 0f) }
-    val coroutineScope = rememberCoroutineScope()
+    var localRevealed by remember(text) { mutableStateOf(false) }
+    var tapOffset by remember(text) { mutableStateOf<Offset?>(null) }
+    val rippleProgress = remember(text) { Animatable(if (isSpoilerRevealed) 1f else 0f) }
+    var isVisualFullyRevealed by remember(text) { mutableStateOf(isSpoilerRevealed) }
+    val revealRequested = isSpoilerRevealed || localRevealed
+    val currentRevealCallback by rememberUpdatedState(onRevealSpoiler)
 
     LaunchedEffect(isSpoilerRevealed) {
-        if (isSpoilerRevealed && rippleProgress.value < 1f) {
-            localRevealed = true
-            rippleProgress.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(durationMillis = 440, easing = FastOutSlowInEasing)
-            )
+        if (isSpoilerRevealed) localRevealed = false
+    }
+    LaunchedEffect(text, revealRequested) {
+        if (!revealRequested) {
+            tapOffset = null
+            isVisualFullyRevealed = false
+            rippleProgress.snapTo(0f)
+        } else {
+            if (rippleProgress.value < 1f) {
+                rippleProgress.animateTo(1f, tween(durationMillis = 440, easing = FastOutSlowInEasing))
+            }
+            isVisualFullyRevealed = true
+            if (localRevealed) currentRevealCallback?.invoke()
         }
     }
 
     val hasSpoilersInText = remember(text) {
         text.getStringAnnotations(TEXT_TAG_SPOILER, 0, text.length).isNotEmpty()
     }
-
     val uriHandler = LocalUriHandler.current
-
-    val currentRipple = rippleProgress.value
-    val isVisualFullyRevealed = localRevealed && currentRipple >= 1f
-
-    val noiseTime = if (hasSpoilersInText && !isVisualFullyRevealed) {
+    val noiseTimeState = if (hasSpoilersInText && !isVisualFullyRevealed) {
         val infiniteTransition = rememberInfiniteTransition(label = "InlineSpoilerNoise")
-        val animatedTime by infiniteTransition.animateFloat(
+        infiniteTransition.animateFloat(
             initialValue = 0f,
             targetValue = 6.2831855f,
             animationSpec = infiniteRepeatable(
@@ -206,10 +209,7 @@ internal fun TextWrapCanvas(
             ),
             label = "InlineSpoilerNoiseTime"
         )
-        animatedTime
-    } else {
-        0f
-    }
+    } else null
 
     val spoilerLut = remember(density) {
         val random = Random(1337)
@@ -262,7 +262,7 @@ internal fun TextWrapCanvas(
         }
     }
 
-    val hasActiveSpoilers = !localRevealed && (topSpoilerShapes.isNotEmpty() || bottomSpoilerShapes.isNotEmpty()) && onRevealSpoiler != null
+    val hasActiveSpoilers = !revealRequested && (topSpoilerShapes.isNotEmpty() || bottomSpoilerShapes.isNotEmpty()) && onRevealSpoiler != null
     val hasLinksInText = remember(text) {
         text.getStringAnnotations(TEXT_TAG_URL, 0, text.length).isNotEmpty() ||
         text.getStringAnnotations(TEXT_TAG_PROFILE, 0, text.length).isNotEmpty() ||
@@ -272,7 +272,7 @@ internal fun TextWrapCanvas(
     val hasClickable = hasLinksInText || onProfileTagClick != null || onPostLinkClick != null || onUrlClick != null || onTrailingClick != null || onTextClick != null
 
     val pointerModifier = if (hasActiveSpoilers || hasClickable) {
-        Modifier.pointerInput(hasActiveSpoilers, topSpoilerShapes, bottomSpoilerShapes, localRevealed) {
+        Modifier.pointerInput(hasActiveSpoilers, topSpoilerShapes, bottomSpoilerShapes, revealRequested) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
                 val pos = down.position
@@ -293,13 +293,6 @@ internal fun TextWrapCanvas(
                             up.consume()
                             tapOffset = pos
                             localRevealed = true
-                            coroutineScope.launch {
-                                rippleProgress.animateTo(
-                                    targetValue = 1f,
-                                    animationSpec = tween(durationMillis = 440, easing = FastOutSlowInEasing)
-                                )
-                                onRevealSpoiler?.invoke()
-                            }
                         }
                         return@awaitEachGesture
                     }
@@ -416,8 +409,7 @@ internal fun TextWrapCanvas(
     }
 
     val sparkPoints = remember { FloatArray(SPARK_COUNT * 2) }
-    val driftX = remember { FloatArray(128) }
-    val driftY = remember { FloatArray(128) }
+    val drift = remember(density) { SpoilerDrift() }
 
     basePaint.color = resolvedColor.copy(alpha = 0.42f)
     basePaint.strokeWidth = with(density) { 2.6.dp.toPx() }
@@ -427,22 +419,10 @@ internal fun TextWrapCanvas(
     sparkPaint.strokeWidth = with(density) { 2.2.dp.toPx() }
 
     val lut = spoilerLut
-    // 30 FPS квантование фонового шума (как в Telegram: renderDelayMs = 33ms)
-    val noiseQuantum = 6.2831855f / 108f // 108 шагов за 3600 мс ~ 30 FPS
-    val currentNoiseStep = (noiseTime / noiseQuantum).toInt()
-    var lastCalculatedStep by remember { mutableStateOf(-1) }
+    val driftX = drift.x
+    val driftY = drift.y
 
-    if (currentNoiseStep != lastCalculatedStep) {
-        lastCalculatedStep = currentNoiseStep
-        val quantizedTime = currentNoiseStep * noiseQuantum
-        for (i in 0 until 128) {
-            val ph = quantizedTime + lut.phase[i]
-            driftX[i] = sin(ph) * driftPx
-            driftY[i] = cos(ph) * driftPx
-        }
-    }
-
-    val drawSpoilerOnShape: DrawScope.(SpoilerShape, Offset, Float, Float, Float, Offset) -> Unit = drawSpoilerOnShape@{ shape, blockOffset, curRadius, curRadiusSq, bReach, origin ->
+    val drawSpoilerOnShape: DrawScope.(SpoilerShape, Float, Float, Float, Offset, Float) -> Unit = drawSpoilerOnShape@{ shape, curRadius, curRadiusSq, bReach, origin, currentRipple ->
         val bounds = shape.bounds
         val bCount = shape.baseCount
         val gCount = shape.glintCount
@@ -615,6 +595,9 @@ internal fun TextWrapCanvas(
         if (textResult != null) {
             translate(left = tx, top = ty) {
                 if (showSpoilers && shapes.isNotEmpty()) {
+                    val currentRipple = rippleProgress.value
+                    val noiseTime = noiseTimeState?.value ?: 0f
+                    drift.update(noiseTime, lut.phase, driftPx)
                     clipPath(unionPath, clipOp = ClipOp.Difference) {
                         textResult.multiParagraph.paint(
                             canvas = drawContext.canvas,
@@ -646,7 +629,7 @@ internal fun TextWrapCanvas(
                     val curRadiusSq = curRadius * curRadius
 
                     shapes.forEach { shape ->
-                        drawSpoilerOnShape(shape, blockOffset, curRadius, curRadiusSq, blastReach, origin)
+                        drawSpoilerOnShape(shape, curRadius, curRadiusSq, blastReach, origin, currentRipple)
                     }
 
                     if (currentRipple in 0.01f..0.85f) {
@@ -709,6 +692,25 @@ internal fun TextWrapCanvas(
                 affectedTextLeftHorizontalOffset,
                 result.unaffectedTextHeight.toFloat()
             )
+        }
+    }
+}
+
+private class SpoilerDrift {
+    val x = FloatArray(128)
+    val y = FloatArray(128)
+    private var lastStep = -1
+
+    fun update(time: Float, phases: FloatArray, amount: Float) {
+        val quantum = 6.2831855f / 108f // 30 Hz noise; animations still use the display clock.
+        val step = (time / quantum).toInt()
+        if (step == lastStep) return
+        lastStep = step
+        val quantizedTime = step * quantum
+        for (i in x.indices) {
+            val phase = quantizedTime + phases[i]
+            x[i] = sin(phase) * amount
+            y[i] = cos(phase) * amount
         }
     }
 }

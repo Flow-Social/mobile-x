@@ -5,6 +5,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import me.floow.domain.api.models.AppliedProfileMedia
 import me.floow.shared.profile.image.LocalImageFile
 import me.floow.shared.profile.image.LocalImageFileReader
 import me.floow.shared.profile.image.LocalImageReadResult
@@ -26,23 +27,33 @@ class EditProfileStateHolderTest {
 
     private class FakeProfileEditorRepository : ProfileEditorRepository {
         var usernameAvailable = true
+        val checked = mutableListOf<String>()
         var updatedName: String? = null
         var updatedUsername: String? = null
         var updatedBio: String? = null
         val mediaUpdates = mutableMapOf<String, String>()
+        val mediaAttempts = mutableListOf<Pair<String, String>>()
+        var profileAttempts = 0
+        var loseFirstBackgroundAck = false
 
-        override suspend fun checkUsernameAvailability(username: String): Boolean = usernameAvailable
+        override suspend fun checkUsernameAvailability(username: String): Boolean = usernameAvailable.also { checked.add(username) }
 
         override suspend fun updateProfile(name: String, username: String, bio: String): Result<Unit> {
+            profileAttempts++
             updatedName = name
             updatedUsername = username
             updatedBio = bio
             return Result.success(Unit)
         }
 
-        override suspend fun updateProfileMedia(kind: String, mediaUrl: String): Result<Unit> {
+        override suspend fun applyProfileMedia(kind: String, mediaUrl: String): Result<AppliedProfileMedia> {
+            mediaAttempts.add(kind to mediaUrl)
             mediaUpdates[kind] = mediaUrl
-            return Result.success(Unit)
+            if (kind == "background" && loseFirstBackgroundAck) {
+                loseFirstBackgroundAck = false
+                return Result.failure(IllegalStateException("HTTP response lost after commit"))
+            }
+            return Result.success(AppliedProfileMedia(mediaUrl, null))
         }
     }
 
@@ -122,6 +133,68 @@ class EditProfileStateHolderTest {
     }
 
     @Test
+    fun lostBackgroundAckRepeatsOnlyTheSameStagedBackground() = runTest {
+        val testScope = TestScope(StandardTestDispatcher(testScheduler))
+        val repository = FakeProfileEditorRepository().apply { loseFirstBackgroundAck = true }
+        val reader = FakeLocalImageFileReader()
+        val uploads = FakePostComposerRepository()
+        val holder = EditProfileStateHolder(
+            EditProfileOverlayData("Alice", "alice", "Bio", null, backgroundUrl = null),
+            repository, FakePlatformImagePicker(), reader, uploads, testScope,
+        )
+        holder.updateBio("Changed")
+        holder.setAvatar("avatar")
+        holder.setBackground("background")
+        holder.save()
+        testScope.advanceUntilIdle()
+        var ui = assertIs<EditProfileState.Edit>(holder.state.value)
+        assertNull(ui.avatarPreviewUri)
+        assertEquals("background", ui.backgroundPreviewUri)
+        assertEquals("Не удалось обновить фон", ui.backgroundErrorMessage)
+
+        holder.save()
+        testScope.advanceUntilIdle()
+        ui = assertIs<EditProfileState.Edit>(holder.state.value)
+        assertNull(ui.backgroundPreviewUri)
+        assertNull(ui.backgroundErrorMessage)
+        assertEquals(1, repository.profileAttempts)
+        assertEquals(listOf(UploadKind.Avatar, UploadKind.Background), uploads.uploadedFiles.map { it.first })
+        assertEquals(listOf("avatar", "background", "background"), repository.mediaAttempts.map { it.first })
+        assertEquals(repository.mediaAttempts[1], repository.mediaAttempts[2])
+    }
+
+    @Test
+    fun onlyLatestValidUsernameIsChecked() = runTest {
+        val testScope = TestScope(StandardTestDispatcher(testScheduler))
+        val repository = FakeProfileEditorRepository()
+        val imagePicker = FakePlatformImagePicker()
+        val imageFileReader = FakeLocalImageFileReader()
+        val uploadsRepository = FakePostComposerRepository()
+        val holder = EditProfileStateHolder(
+            initialData = EditProfileOverlayData(
+                name = "Alice",
+                username = "alice",
+                bio = "Bio",
+                avatarUrl = null,
+                backgroundUrl = null,
+            ),
+            repository = repository,
+            imagePicker = imagePicker,
+            imageFileReader = imageFileReader,
+            uploadsRepository = uploadsRepository,
+            scope = testScope,
+        )
+
+        holder.updateUsername("old_name")
+        holder.updateUsername("new_name")
+        testScope.advanceUntilIdle()
+        assertEquals(listOf("new_name"), repository.checked)
+        holder.updateUsername("wrong!")
+        testScope.advanceUntilIdle()
+        assertEquals(listOf("new_name"), repository.checked)
+    }
+
+    @Test
     fun setAvatarAndBackgroundUpdatesStateImmediately() = runTest {
         val testDispatcher = StandardTestDispatcher(testScheduler)
         val testScope = TestScope(testDispatcher)
@@ -194,6 +267,7 @@ class EditProfileStateHolderTest {
         holder.setAvatar("content://media/avatar_test.jpg")
         holder.setBackground("content://media/bg_test.jpg")
 
+        holder.save()
         holder.save()
         testScope.advanceUntilIdle()
 

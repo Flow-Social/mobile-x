@@ -21,7 +21,6 @@ import me.floow.shared.chats.model.RepliesThreadItemModel
 import me.floow.shared.chats.uilogic.ChatsScreenState
 import me.floow.shared.chats.uilogic.direct.DirectChatScreenState
 import me.floow.shared.chats.uilogic.replies.RepliesScreenState
-import me.floow.shared.profile.ui.addpost.CreatePostCategoryItem
 import me.floow.shared.profile.ui.addpost.CreatePostGalleryImage
 import me.floow.shared.profile.ui.addpost.CreatePostGalleryState
 import me.floow.shared.profile.ui.addpost.CreatePostImageItem
@@ -474,12 +473,6 @@ object PreviewFixtures {
 
     // MARK: - Create / Edit Post
 
-    val mockCreatePostCategories = listOf(
-        CreatePostCategoryItem(code = "art", title = "Арт"),
-        CreatePostCategoryItem(code = "dev", title = "Разработка"),
-        CreatePostCategoryItem(code = "photo", title = "Фотография"),
-    )
-
     val mockCreatePostImages = listOf(
         CreatePostImageItem(id = "img_1", uri = "https://images.unsplash.com/photo-1517841905240-472988babdf9?w=600"),
         CreatePostImageItem(id = "img_2", uri = "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=600"),
@@ -488,10 +481,6 @@ object PreviewFixtures {
     val mockCreatePostUiState = CreatePostUiState(
         description = "Делюсь первыми кадрами из новой поездки! Как вам свет?",
         selectedImages = mockCreatePostImages,
-        categories = mockCreatePostCategories,
-        selectedCategoryCode = "photo",
-        isCategoriesLoading = false,
-        isCategoriesError = false,
         isPublishing = false,
         publishingStage = null,
         uploadProgress = 0,
@@ -503,10 +492,6 @@ object PreviewFixtures {
     val mockEditPostUiState = CreatePostUiState(
         description = "Обновленный текст поста с описанием новой версии проекта.",
         selectedImages = mockCreatePostImages,
-        categories = emptyList(),
-        selectedCategoryCode = null,
-        isCategoriesLoading = false,
-        isCategoriesError = false,
         isPublishing = false,
         publishingStage = null,
         uploadProgress = 0,

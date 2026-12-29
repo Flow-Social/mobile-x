@@ -111,7 +111,7 @@ fun VideoRecordControlBar(
                 contentDescription = if (isLocked) "Send" else "Stop recording",
             ) {
                 if (isLocked) {
-                    Icon(me.floow.assetboard.coreuikit.AssetIconsFilledCheck, null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(32.dp))
+                    Icon(me.floow.assetboard.coreuikit.AssetIconsFilledCheck, null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(me.floow.uikit.theme.FlowIconSize.Emphasis))
                 } else {
                     Box(
                         modifier = Modifier

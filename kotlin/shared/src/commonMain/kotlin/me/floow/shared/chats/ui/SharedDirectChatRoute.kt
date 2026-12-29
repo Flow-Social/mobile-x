@@ -1,15 +1,25 @@
 package me.floow.shared.chats.ui
 
+import flow.shared.generated.resources.search_icon
+import flow.shared.generated.resources.Res
+import org.jetbrains.compose.resources.painterResource
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import me.floow.assetboard.coreuikit.AssetIconsOutlinedDelete
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.flow.map
+import flow.shared.generated.resources.chat_muted_icon
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateMap
@@ -21,8 +31,13 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.CancellationException
+import me.floow.domain.data.repos.ChatsRepository
+import me.floow.domain.models.ChatForwardResult
 import kotlinx.coroutines.launch
 import me.floow.domain.cache.DirectChatsLocalStore
+import me.floow.domain.auth.AuthenticationManager
+import me.floow.database.dao.DirectChatsDao
 import me.floow.shared.chats.media.ChatMediaPermissionType
 import me.floow.shared.chats.media.rememberChatMediaPermissionRequester
 import me.floow.shared.chats.model.ChatDeliveryState
@@ -58,9 +73,12 @@ internal fun SharedDirectChatRoute(
 	showVideoSurface: Boolean = true,
 	onBackClick: () -> Unit,
 	onShowMessage: (String) -> Unit,
+	onChooseForwardDestination: (ChatForwardDraft) -> Unit,
+	initialForwardDraft: ChatForwardDraft? = null,
 	onCopyText: (String) -> Unit = {},
 	onReplyCreatedFeedback: () -> Unit = {},
-	onHeaderClick: (() -> Unit)? = null,
+	onHeaderClick: ((ChatThreadHeaderModel, Boolean?, Long?) -> Unit)? = null,
+	onForwardAuthorClick: (String) -> Unit = {},
 	emojiPanel: @Composable (ChatInputController) -> Unit = { controller ->
 		me.floow.shared.chats.emoji.FlowEmojiPanel(
 			onEmojiPicked = controller::insertEmoji,
@@ -110,8 +128,6 @@ internal fun SharedDirectChatRoute(
 	modifier: Modifier = Modifier,
 ) {
 	val state by stateHolder.state.collectAsState()
-	val outboxTasks by stateHolder.mediaOutboxTasks.collectAsState()
-	val mediaDownloadStates by stateHolder.mediaDownloadStates.collectAsState()
 	val strings = rememberSharedChatStrings()
 	val scope = rememberCoroutineScope()
 	val snackbarHostState = remember { SnackbarHostState() }
@@ -128,15 +144,34 @@ internal fun SharedDirectChatRoute(
 	var contextMenuFallbackHighlightRect by remember(stateHolder) { mutableStateOf<Rect?>(null) }
 	var contextMenuElevatedData by remember(stateHolder) { mutableStateOf<ElevatedMessageData?>(null) }
 	var selectedMessageIds by remember(stateHolder) { mutableStateOf<Set<Long>>(emptySet()) }
+	var selectedWholeAlbumIds by remember(stateHolder) { mutableStateOf<Set<String>>(emptySet()) }
 	var pendingDeleteMessageId by remember(stateHolder) { mutableStateOf<Long?>(null) }
 	var isDeleteSelectionConfirmationVisible by remember(stateHolder) { mutableStateOf(false) }
 
+    val chatsRepository = koinInject<ChatsRepository>()
+    val forwardingAuth = koinInject<AuthenticationManager>()
+    val forwardingAuthState by forwardingAuth.authenticationStateFlow.collectAsState()
+    val forwardOwner = remember(forwardingAuthState) { forwardingAuth.getSelfUserIdOrNull() }
+    val resolvedVideoTarget = initialRequest.conversationId?.takeIf { it > 0L }
+        ?: if (stateHolder.activeRequest == initialRequest) {
+            when (val current = state) {
+                is DirectChatScreenState.HasData -> current.conversationId.takeIf { it > 0L }
+                is DirectChatScreenState.NoMessages -> current.conversationId?.takeIf { it > 0L }
+                else -> null
+            }
+        } else null
+    val videoDraftScope = remember(forwardOwner, initialRequest.isSavedMessages, resolvedVideoTarget) {
+        forwardOwner?.let { owner ->
+            val target = if (initialRequest.isSavedMessages) "saved" else resolvedVideoTarget?.let { "conversation_$it" }
+            target?.let { me.floow.shared.chats.uilogic.direct.videoDraftScope(owner, it) }
+        }
+    }
+
 	val directChatsLocalStore: DirectChatsLocalStore = koinInject()
-	val cachedConversation = remember(initialRequest.conversationId, initialRequest.peerUserId) {
-		initialRequest.conversationId?.let { directChatsLocalStore.getCachedConversationSync(it) }
-			?: directChatsLocalStore.getCachedConversationByPeerIdSync(initialRequest.peerUserId)
+	val initialAvatarThumb by produceState<String?>(null, stateHolder, initialRequest.conversationId, initialRequest.peerUserId) {
+		value = (initialRequest.conversationId?.let { directChatsLocalStore.getConversationById(it) }
+			?: directChatsLocalStore.getConversationByPeerId(initialRequest.peerUserId))?.peer?.avatarThumb
 	}
-	val initialAvatarThumb = cachedConversation?.peer?.avatarThumb
 
 	val chatDraftKey = remember(initialRequest) {
 		initialRequest.conversationId?.toString()?.takeIf { it != "0" }
@@ -145,6 +180,13 @@ internal fun SharedDirectChatRoute(
 	}
 	val mediaHost = rememberDirectChatMediaHost(
 		chatDraftKey = chatDraftKey,
+		videoDraftScope = videoDraftScope,
+		draftIsUnowned = { id ->
+			chatsRepository.withAccountWork {
+				forwardingAuth.getSelfUserIdOrNull() == forwardOwner && directChatsLocalStore.getOutgoingCommand(id) == null
+			}
+		},
+		onVideoSaveFailed = { scope.launch { snackbarHostState.showSnackbar("Не удалось сохранить видео. Черновик остался в чате.") } },
 		stateHolder = stateHolder,
 		scope = scope,
 		playbackSession = playbackSession,
@@ -257,12 +299,16 @@ internal fun SharedDirectChatRoute(
 			.filter(String::isNotBlank)
 			.joinToString(separator = "\n")
 	}
-	val selectionState = remember(selectedMessageIds, selectedCopyText, selectedMessages) {
+	val deletableIds = remember(selectedMessages) {
+        selectedMessages.filter { it.isOutgoing && !it.isDeleted }.map { it.id }
+    }
+    val selectionState = remember(selectedMessageIds, selectedCopyText, selectedMessages) {
 		ChatSelectionState(
 			selectedMessageIds = selectedMessageIds,
 			selectedCount = selectedMessageIds.size,
 			canCopy = selectedCopyText.isNotBlank(),
-			canDelete = selectedMessages.isNotEmpty() && selectedMessages.all { it.isOutgoing && !it.isDeleted },
+			canDelete = deletableIds.isNotEmpty(),
+            deletableCount = deletableIds.size,
 			copyText = selectedCopyText,
 		)
 	}
@@ -277,6 +323,7 @@ internal fun SharedDirectChatRoute(
 	}
 	fun clearSelectionUiState() {
 		selectedMessageIds = emptySet()
+		selectedWholeAlbumIds = emptySet()
 		isDeleteSelectionConfirmationVisible = false
 	}
 	fun toggleMessageSelection(messageId: Long) {
@@ -288,6 +335,7 @@ internal fun SharedDirectChatRoute(
 			}.map { it.id }.toSet()
 			val allSelected = albumIds.isNotEmpty() && albumIds.all { it in selectedMessageIds }
 			selectedMessageIds = if (allSelected) selectedMessageIds - albumIds else selectedMessageIds + albumIds
+			selectedWholeAlbumIds = if (allSelected) selectedWholeAlbumIds - imgGroupId else selectedWholeAlbumIds + imgGroupId
 		} else {
 			selectedMessageIds = selectedMessageIds.toggle(messageId)
 		}
@@ -298,11 +346,24 @@ internal fun SharedDirectChatRoute(
 			stateHolder.load(initialRequest)
 		}
 	}
+    LaunchedEffect(stateHolder, showVideoSurface) {
+        stateHolder.setScreenVisible(showVideoSurface)
+        if (!showVideoSurface) {
+            draftPlayer.stop()
+            if (playbackSession.target?.belongsTo(playbackConversationId, initialRequest.peerUserId) == true) {
+                playbackSession.stop()
+            }
+        }
+    }
 	DisposableEffect(stateHolder) {
 		onDispose { stateHolder.dispose() }
 	}
 	LaunchedEffect(messagesById) {
 		selectedMessageIds = selectedMessageIds.filter(messagesById::containsKey).toSet()
+		val visibleSelectedGroups = selectedMessageIds.mapNotNull { id ->
+			(messagesById[id]?.content as? ChatMessageContent.Image)?.groupId
+		}.toSet()
+		selectedWholeAlbumIds = selectedWholeAlbumIds.intersect(visibleSelectedGroups)
 		if (activeContextMenuMessageId != null && activeContextMenuMessageId !in messagesById) {
 			clearContextMenuState()
 		}
@@ -347,8 +408,102 @@ internal fun SharedDirectChatRoute(
     var showSearch by remember(stateHolder) { mutableStateOf(false) }
     var confirmDelete by remember(stateHolder) { mutableStateOf(false) }
     var deleting by remember(stateHolder) { mutableStateOf(false) }
-    var forwarding by remember(stateHolder) { mutableStateOf(emptyList<Long>()) }
+    var forwardDraft by remember(stateHolder, initialForwardDraft) { mutableStateOf(initialForwardDraft) }
+    var forwardSending by remember(stateHolder) { mutableStateOf(false) }
+    var forwardError by remember(stateHolder) { mutableStateOf<String?>(null) }
+    val forwardingDao = koinInject<DirectChatsDao>()
+    val forwardTarget = stateHolder.activeConversationIdOrNull()
+    LaunchedEffect(stateHolder, forwardOwner, forwardTarget) {
+        val owner = forwardOwner ?: return@LaunchedEffect
+        val target = forwardTarget ?: return@LaunchedEffect
+        val pending = chatsRepository.withAccountWork {
+            if (forwardingAuth.getSelfUserIdOrNull() != owner) null
+            else forwardingDao.getProgress(owner, target)?.pendingForwardPayload?.let(DurableForwardRequest::decode)
+        }
+        if (pending != null && forwardingAuth.getSelfUserIdOrNull() == owner) {
+            forwardDraft = pending.toDraft()
+            forwardError = "Незавершённая пересылка. Повтор безопасен."
+        }
+    }
+    fun startForward(items: Collection<ChatMessageItemModel>, wholeAlbums: Set<String> = emptySet()) {
+        prepareChatForward(items, wholeAlbums)?.let { draft ->
+            if (draft.units.sumOf { it.messageIds.size } > 100) {
+                scope.launch { snackbarHostState.showSnackbar("Можно переслать до 100 сообщений за раз") }
+            } else onChooseForwardDestination(draft)
+        }
+    }
+    fun confirmForward() {
+        val draft = forwardDraft ?: return
+        val target = stateHolder.activeConversationIdOrNull() ?: return
+        val owner = forwardOwner ?: return
+        if (forwardSending || forwardingAuth.getSelfUserIdOrNull() != owner) return
+        val durable = DurableForwardRequest.from(draft)
+        forwardSending = true
+        forwardDraft = null
+        forwardError = null
+        scope.launch {
+            try {
+                val saved = chatsRepository.withAccountWork {
+                    forwardingAuth.getSelfUserIdOrNull() == owner && forwardingDao.saveForwardRequest(owner, target, durable)
+                }
+                if (!saved) {
+                    forwardError = "Сначала завершите сохранённую пересылку."
+                    chatsRepository.withAccountWork {
+                        if (forwardingAuth.getSelfUserIdOrNull() == owner) forwardingDao.getProgress(owner, target)?.pendingForwardPayload?.let(DurableForwardRequest::decode) else null
+                    }?.let {
+                        forwardDraft = it.toDraft()
+                    }
+                    return@launch
+                }
+                if (forwardingAuth.getSelfUserIdOrNull() != owner) return@launch
+                when (sendChatForward(chatsRepository, target, draft)) {
+                    ChatForwardResult.Sent -> {
+                        if (forwardingAuth.getSelfUserIdOrNull() == owner) {
+                            val deleted = chatsRepository.withAccountWork {
+                                if (forwardingAuth.getSelfUserIdOrNull() == owner) forwardingDao.clearPendingForward(owner, target, durable.encode()) else 0
+                            }
+                            if (deleted != 1) {
+                                forwardError = "Пересылка принята, но не удалось завершить локальную запись."
+                            } else stateHolder.requestScrollToBottom()
+                        }
+                    }
+                    ChatForwardResult.Partial ->
+                        forwardError = "Часть сообщений уже переслана. Повтор отправит только оставшиеся."
+                    ChatForwardResult.Unsupported ->
+                        forwardError = "Сервер пока не поддерживает пересылку альбомов. Ничего не отправлено."
+                    ChatForwardResult.Failed ->
+                        forwardError = "Не удалось завершить пересылку. Можно повторить без дубликатов."
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                forwardError = "Не удалось завершить пересылку. Можно повторить без дубликатов."
+            } finally {
+                if (forwardError != null && forwardDraft == null && forwardingAuth.getSelfUserIdOrNull() == owner) forwardDraft = draft
+                forwardSending = false
+            }
+        }
+    }
     val conversationId = stateHolder.activeConversationIdOrNull() ?: playbackConversationId
+    var changingMute by remember(conversationId) { mutableStateOf(false) }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val viewport = remember(stateHolder) { mutableStateOf<ChatViewportSnapshot?>(null) }
+    var searchOrigin by remember(stateHolder, conversationId) { mutableStateOf<ChatViewportSnapshot?>(null) }
+    val search = if (showSearch && conversationId != null) rememberInlineChatSearch(conversationId) else null
+    val currentSearchId = search?.activeMessageId
+    LaunchedEffect(search, currentSearchId) {
+        when {
+            currentSearchId != null -> stateHolder.jumpToMessage(currentSearchId)
+            search != null -> stateHolder.clearHighlight()
+        }
+    }
+    fun closeSearch() {
+        keyboard?.hide()
+        showSearch = false
+        stateHolder.clearHighlight()
+        searchOrigin?.let(stateHolder::restoreViewportAfterSearch)
+        searchOrigin = null
+    }
     val listRepository = koinInject<me.floow.shared.chats.uilogic.ChatsListRepository>()
     val internalRecordingState by mediaHost.internalRecordingStateHolder.state.collectAsState()
 	val effectiveRecordingState = recordingState ?: internalRecordingState
@@ -402,13 +557,16 @@ internal fun SharedDirectChatRoute(
 		isDeleteSelectionConfirmationVisible ||
 		pendingDeleteMessageId != null ||
 		activeContextMenuMessageId != null ||
-		selectionMode
+		selectionMode || search != null || forwardSending
 
 	PlatformBackHandler(enabled = isBackHandlerEnabled) {
 		when {
+			forwardSending -> Unit
 			imageViewerHost.isOpen -> imageViewerHost.requestClose()
 			activeContextMenuMessageId != null -> clearContextMenuState()
 			selectionMode -> clearSelectionUiState()
+			search?.showResults == true -> search.showResults = false
+			search != null -> closeSearch()
 			else -> onBackClick()
 		}
 	}
@@ -422,7 +580,6 @@ internal fun SharedDirectChatRoute(
 			voicePlayer = voicePlayer,
 			playbackConversationId = playbackConversationId,
 			peerUserId = initialRequest.peerUserId,
-			outboxTasks = outboxTasks,
 			playbackTarget = ::playbackTarget,
 			stateHolder = stateHolder,
 		)
@@ -434,8 +591,7 @@ internal fun SharedDirectChatRoute(
 				message = message,
 				isSelectionMode = isSelectionMode,
 				maxWidth = maxWidth,
-				outboxTasks = outboxTasks,
-				playbackSession = playbackSession,
+					playbackSession = playbackSession,
 				draftPlayer = draftPlayer,
 				playbackConversationId = playbackConversationId,
 				peerUserId = initialRequest.peerUserId,
@@ -455,6 +611,7 @@ internal fun SharedDirectChatRoute(
 				bottomInset = bottomInset,
 				controlBounds = controlBounds,
 				onStopClick = effectiveRecordStopClick,
+				showVideoSurface = showVideoSurface,
 				overlayModifier = overlayModifier,
 			)
 		}
@@ -478,8 +635,6 @@ internal fun SharedDirectChatRoute(
 			onLongClick = onLongClick,
 			onRetry = onRetry,
 			onCancel = onCancel,
-			outboxTasks = outboxTasks,
-			mediaDownloadStates = mediaDownloadStates,
 			imageViewerHost = imageViewerHost,
 			stateHolder = stateHolder,
 		)
@@ -488,7 +643,7 @@ internal fun SharedDirectChatRoute(
 	var isAttachmentPickerVisible by remember { mutableStateOf(false) }
 	val effectiveOnAttachClick = onAttachClick ?: { isAttachmentPickerVisible = true }
 	val effectiveOnImageRetry: (String) -> Unit = onImageRetry ?: { id: String -> stateHolder.retryMediaMessage(id); Unit }
-	val effectiveOnImageCancel: (String) -> Unit = onImageCancel ?: { id: String -> stateHolder.cancelLocalImage(id); Unit }
+	val effectiveOnImageCancel: (String) -> Unit = onImageCancel ?: { id: String -> stateHolder.cancelLocalMedia(id); Unit }
 
 	SharedDirectChatScreen(
 		sendTransitions = mediaHost.sendTransitions,
@@ -505,13 +660,107 @@ internal fun SharedDirectChatRoute(
 		},
 		onBackClick = onBackClick,
 		onHeaderClick = if (initialRequest.isSavedMessages) null else onHeaderClick,
-        onMoreClick = if (deleting) null else ({ showMenu = true }),
+        onMoreClick = if (deleting || conversationId == null) null
+            else ({ showMenu = true }),
+        trailingMenu = {
+            ChatActionsPopup(expanded = showMenu, onDismiss = { showMenu = false }) {
+                if (conversationId != null) {
+                    if (!initialRequest.isSavedMessages) {
+                        val cachedMute by remember(conversationId) {
+                            chatsRepository.observeConversations().map { rows ->
+                                rows.firstOrNull { it.id == conversationId }?.isMuted
+                            }
+                        }.collectAsState(initial = null)
+                        var fetchedMute by remember(conversationId) { mutableStateOf<Boolean?>(null) }
+                        LaunchedEffect(conversationId, cachedMute) {
+                            if (cachedMute == null) {
+                                val response = chatsRepository.getConversation(conversationId)
+                                fetchedMute = (response as? me.floow.domain.data.GetDataResponse.Success)?.data?.isMuted
+                                if (fetchedMute == null) {
+                                    showMenu = false
+                                    scope.launch { snackbarHostState.showSnackbar("Не удалось загрузить настройки уведомлений") }
+                                }
+                            }
+                        }
+                        val muted = cachedMute ?: fetchedMute
+                        ChatActionItem(
+                            when (muted) {
+                                true -> "Включить уведомления"
+                                false -> "Отключить уведомления"
+                                null -> "Уведомления"
+                            },
+                            if (muted == false) painterResource(Res.drawable.chat_muted_icon)
+                            else rememberVectorPainter(me.floow.assetboard.coreuikit.AssetIconsFilledNotifications),
+                            enabled = muted != null && !changingMute,
+                        ) {
+                            if (muted == null || changingMute) return@ChatActionItem
+                            showMenu = false
+                            changingMute = true
+                            scope.launch {
+                                try {
+                                    val result = chatsRepository.setConversationMuted(conversationId, !muted)
+                                    if (result !is me.floow.domain.data.GetDataResponse.Success || result.data.isMuted == muted) {
+                                        snackbarHostState.showSnackbar("Не удалось изменить уведомления")
+                                    }
+                                } finally {
+                                    changingMute = false
+                                }
+                            }
+                        }
+                        ChatMenuDivider()
+                    }
+                    ChatActionItem("Поиск", painterResource(Res.drawable.search_icon)) {
+                        showMenu = false
+                        searchOrigin = viewport.value
+                        showSearch = true
+                    }
+                    if (!initialRequest.isSavedMessages) {
+                        ChatMenuDivider()
+                        ChatActionItem("Удалить чат", rememberVectorPainter(AssetIconsOutlinedDelete), destructive = true) {
+                            showMenu = false
+                            confirmDelete = true
+                        }
+                    }
+                }
+            }
+        },
+        searchHeader = search?.let { { InlineChatSearchHeader(it, ::closeSearch) } },
+        searchBottomBar = search?.let { { InlineChatSearchBar(it) } },
+        searchResults = search?.takeIf { it.showResults }?.let { { InlineChatSearchResults(it) } },
+        composerAccessory = forwardDraft?.takeUnless { editingMessage }?.let { draft -> {
+            ForwardDraftPreview(
+                draft = draft,
+                error = forwardError,
+                onCancel = {
+                    forwardDraft = null
+                    forwardError = null
+                    val owner = forwardOwner
+                    val target = forwardTarget
+                    if (owner != null && target != null) scope.launch {
+                        if (forwardingAuth.getSelfUserIdOrNull() == owner) {
+                            chatsRepository.withAccountWork {
+                                if (forwardingAuth.getSelfUserIdOrNull() == owner) {
+                                    forwardingDao.clearPendingForward(owner, target, DurableForwardRequest.from(draft).encode())
+                                }
+                            }
+                        }
+                    }
+                },
+            )
+        } },
         onForwardSelectionClick = if (selectedMessages.isNotEmpty() && selectedMessages.all { it.id > 0 && !it.isDeleted }) ({
-            forwarding = selectedMessages.map { it.id }.sorted()
+            startForward(selectedMessages, selectedWholeAlbumIds)
         }) else null,
 		onInputChange = stateHolder::updateInput,
 		onSendClick = {
-			if (!editingMessage && effectiveImageDrafts.isNotEmpty()) {
+			if (forwardDraft != null && !editingMessage) {
+				if (!forwardSending && stateHolder.activeConversationIdOrNull() != null) {
+					if (effectiveImageDrafts.isNotEmpty()) effectiveImageDraftSend()
+					else if (state.inputValue().isNotBlank()) stateHolder.sendOrEdit()
+					confirmForward()
+				}
+				null
+			} else if (!editingMessage && effectiveImageDrafts.isNotEmpty()) {
 				effectiveImageDraftSend()
 				null
 			} else stateHolder.sendOrEdit()
@@ -527,8 +776,13 @@ internal fun SharedDirectChatRoute(
 		onRequestScrollToBottom = stateHolder::requestScrollToBottom,
 		onUserStartedScroll = stateHolder::onUserStartedScroll,
 		onViewportSnapshotChanged = { snapshot ->
+            if (showVideoSurface) {
+			viewport.value = if ((state as? DirectChatScreenState.HasData)?.hasNewerMessages == true) {
+				snapshot.copy(isAtBottom = false)
+			} else snapshot
 			stateHolder.onViewportSnapshotChanged(snapshot)
 			onViewportSnapshotChanged(snapshot)
+            }
 		},
 		onScrollSettled = stateHolder::onScrollSettled,
 		onAnchorRestoreSettled = stateHolder::onAnchorRestoreSettled,
@@ -537,15 +791,22 @@ internal fun SharedDirectChatRoute(
 			if (selectionMode) toggleMessageSelection(messageId)
 		},
 		onMessageLongClick = { messageId ->
-			clearContextMenuState()
-			if (selectedMessageIds.isEmpty()) toggleMessageSelection(messageId)
+			if (search == null) {
+				clearContextMenuState()
+				if (selectedMessageIds.isEmpty()) toggleMessageSelection(messageId)
+			}
 		},
 		onReplyPreviewClick = stateHolder::jumpToMessage,
+        forwardAuthorAction = { id ->
+            messagesById[id]?.forwardedUserId?.let { author -> { onForwardAuthorClick(author) } }
+        },
 		onContextMenuOpen = { messageId, anchorRect, highlightRect, elevatedData ->
-			activeContextMenuMessageId = messageId
-			contextMenuFallbackAnchorRect = anchorRect
-			contextMenuFallbackHighlightRect = highlightRect
-			contextMenuElevatedData = elevatedData
+			if (search == null) {
+				activeContextMenuMessageId = messageId
+				contextMenuFallbackAnchorRect = anchorRect
+				contextMenuFallbackHighlightRect = highlightRect
+				contextMenuElevatedData = elevatedData
+			}
 		},
 		contextMenuAnchorRect = liveContextMenuAnchorRect,
 		contextMenuHighlightRect = liveContextMenuHighlightRect,
@@ -558,9 +819,7 @@ internal fun SharedDirectChatRoute(
 			when (action) {
 				ChatContextMenuAction.Forward -> {
                     val group = (message.content as? ChatMessageContent.Image)?.groupId?.takeIf { it.isNotBlank() }
-                    forwarding = if (group == null) listOf(message.id) else currentMessages
-                        .filter { (it.content as? ChatMessageContent.Image)?.groupId == group && it.id > 0 && !it.isDeleted }
-                        .sortedBy { (it.content as ChatMessageContent.Image).position }.map { it.id }
+                    startForward(listOf(message), setOfNotNull(group))
                 }
                 ChatContextMenuAction.Reply -> {
 					onReplyCreatedFeedback()
@@ -587,7 +846,9 @@ internal fun SharedDirectChatRoute(
 				}
 			}
 		},
-		pendingDeleteMessageId = pendingDeleteMessageId,
+		pendingDeleteMessageId = pendingDeleteMessageId?.takeUnless { id ->
+			(messagesById[id]?.content as? ChatMessageContent.Image)?.groupId?.isNotBlank() == true
+		},
 		isDeleteSelectionConfirmationVisible = isDeleteSelectionConfirmationVisible,
 		onDismissDeleteMessageConfirmation = { pendingDeleteMessageId = null },
 		onDismissDeleteSelectionConfirmation = { isDeleteSelectionConfirmationVisible = false },
@@ -598,7 +859,7 @@ internal fun SharedDirectChatRoute(
 		},
 		onUndoDeleteClick = { stateHolder.undoDeleteMessage() },
 		onConfirmDeleteSelection = {
-			stateHolder.deleteMessages(selectedMessageIds)
+			stateHolder.deleteMessages(deletableIds)
 			clearSelectionUiState()
 		},
 		onSelectionCloseClick = ::clearSelectionUiState,
@@ -640,7 +901,11 @@ internal fun SharedDirectChatRoute(
 				albumMessage,
 				isSelectionMode,
 				selectedImageIds,
-				{ singleId -> selectedMessageIds = selectedMessageIds.toggle(singleId) },
+				{ singleId ->
+					val groupId = (messagesById[singleId]?.content as? ChatMessageContent.Image)?.groupId
+					if (groupId != null) selectedWholeAlbumIds = selectedWholeAlbumIds - groupId
+					selectedMessageIds = selectedMessageIds.toggle(singleId)
+				},
 				onClick,
 				onLongClick,
 				effectiveOnImageRetry,
@@ -664,7 +929,6 @@ internal fun SharedDirectChatRoute(
 			draftPlayer.stop()
 			val clip = mediaHost.currentDraftClip
 			if (clip != null) {
-				mediaHost.clearVoiceDraft()
 				mediaHost.sendLocalVoice(clip, fromDraft = true)
 			} else {
 				effectiveVoiceDraftSend()
@@ -712,31 +976,23 @@ internal fun SharedDirectChatRoute(
 		pendingDeleteMessageId = pendingDeleteMessageId,
 		messagesById = messagesById,
 		onDismissPendingDelete = { pendingDeleteMessageId = null },
-		isDeleteSelectionConfirmationVisible = isDeleteSelectionConfirmationVisible,
-		selectedMessageIds = selectedMessageIds,
-		onDismissDeleteSelection = { isDeleteSelectionConfirmationVisible = false },
-		onClearSelectionUi = ::clearSelectionUiState,
         imageViewerHost = imageViewerHost,
-        onForwardImage = { forwarding = listOf(it) },
+        onForwardImage = { id -> messagesById[id]?.let { startForward(listOf(it)) } },
         onDeleteImage = { pendingDeleteMessageId = it },
+        onReplyImage = {
+            if (search != null) closeSearch()
+            onReplyCreatedFeedback()
+            stateHolder.addReply(it)
+        },
+        onJumpToImage = stateHolder::jumpToMessage,
     )
-    val title = state.headerOrNull()?.title ?: initialRequest.peerDisplayName
-    if (showMenu) ChatActionMenu(
-        id = conversationId ?: 0L, title = title, onClose = { showMenu = false },
-        profile = if (!initialRequest.isSavedMessages && onHeaderClick != null) ({
-            showMenu = false
-            onHeaderClick()
-        }) else null,
-        search = if (conversationId != null) ({ showMenu = false
-            showSearch = true }) else null,
-        delete = if (!initialRequest.isSavedMessages && conversationId != null) ({ showMenu = false
-            confirmDelete = true }) else null,
-    )
-    if (showSearch && conversationId != null) ChatSearchSheet(conversationId, { showSearch = false }) {
-        showSearch = false
-        stateHolder.jumpToMessage(it)
-    }
-    if (confirmDelete && conversationId != null) DeleteConversationSheet(conversationId, title, { confirmDelete = false }) { both ->
+    val header = state.headerOrNull() ?: initialRequest.toInitialHeader(initialAvatarThumb)
+    if (confirmDelete && conversationId != null) DeleteConversationDialog(
+        conversationId = conversationId,
+        title = header.title,
+        avatarSource = header.avatarSource,
+        onDismiss = { confirmDelete = false },
+    ) { both ->
         confirmDelete = false
         deleting = true
         scope.launch {
@@ -744,11 +1000,6 @@ internal fun SharedDirectChatRoute(
             deleting = false
             if (deleted.isSuccess) onBackClick() else snackbarHostState.showSnackbar("Не удалось удалить диалог")
         }
-    }
-    if (forwarding.isNotEmpty()) ForwardMessagesSheet(forwarding, false, { forwarding = emptyList() }) {
-        forwarding = emptyList()
-        clearSelectionUiState()
-        scope.launch { snackbarHostState.showSnackbar("Переслано") }
     }
 }
 

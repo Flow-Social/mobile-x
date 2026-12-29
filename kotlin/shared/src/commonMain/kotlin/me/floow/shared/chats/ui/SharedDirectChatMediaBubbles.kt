@@ -7,6 +7,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -22,7 +26,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import me.floow.domain.media.MediaDownloadState
 import me.floow.shared.chats.uilogic.direct.DirectChatStateHolder
-import me.floow.shared.media.outbox.MediaOutboxTask
 import me.floow.shared.media.voice.VoicePlaybackState
 import me.floow.shared.media.voice.VoicePlayer
 import me.floow.shared.media.ui.NativeVideoCirclePlayer
@@ -50,7 +53,6 @@ internal fun DirectChatVoiceBubble(
 	voicePlayer: VoicePlayer,
 	playbackConversationId: Long?,
 	peerUserId: String,
-	outboxTasks: Map<String, MediaOutboxTask>,
 	playbackTarget: (Long, String) -> ChatPlaybackTarget?,
 	stateHolder: DirectChatStateHolder,
 ) {
@@ -64,9 +66,7 @@ internal fun DirectChatVoiceBubble(
 		}
 	}
 	val clientMessageId = message.clientMessageId
-	val uploadProgress by remember(clientMessageId) {
-		derivedStateOf(structuralEqualityPolicy()) { clientMessageId?.let { outboxTasks[it]?.progress } }
-	}
+	val uploadProgress by stateHolder.mediaOutboxTasks.collectEntry(clientMessageId) { it.progress }
 	VoiceMessageBubble(
 		message = message,
 		isPlaying = playback.isPlaying,
@@ -86,7 +86,7 @@ internal fun DirectChatVoiceBubble(
 		onToggleSpeed = { voicePlayer.toggleSpeed() },
 		isBuffering = playback.isBuffering,
 		uploadProgress = uploadProgress,
-		onCancelUpload = clientMessageId?.let { id -> { stateHolder.cancelLocalVoice(id) } },
+		onCancelUpload = clientMessageId?.let { id -> { stateHolder.cancelLocalMedia(id) } },
 		onRetryClick = { clientMessageId?.let { stateHolder.retryMediaMessage(it) } },
 	)
 }
@@ -96,7 +96,6 @@ internal fun DirectChatVideoCircleBubble(
 	message: VideoCircleOutMessage,
 	isSelectionMode: Boolean,
 	maxWidth: Dp,
-	outboxTasks: Map<String, MediaOutboxTask>,
 	playbackSession: ChatPlaybackSession,
 	draftPlayer: VoicePlayer,
 	playbackConversationId: Long?,
@@ -109,7 +108,7 @@ internal fun DirectChatVideoCircleBubble(
 	stateHolder: DirectChatStateHolder,
 ) {
 	val clientMessageId = message.clientMessageId
-	val circleTask = clientMessageId?.let { outboxTasks[it] }
+	val circleTask by stateHolder.mediaOutboxTasks.collectEntry(clientMessageId) { it }
 	val isUploading = message.uploadStatus == VideoCircleUploadStatus.Uploading || message.uploadStatus == VideoCircleUploadStatus.Pending
 	val isFailed = message.uploadStatus == VideoCircleUploadStatus.Failed
 	val playbackUiState by remember(message.uiKey, isUploading, isFailed, playbackConversationId, peerUserId) {
@@ -175,7 +174,7 @@ internal fun DirectChatVideoCircleBubble(
 				),
 				shape = CircleShape,
 				controlSize = 64.dp,
-				onCancel = { clientMessageId?.let { stateHolder.cancelLocalVideoCircle(it) } },
+				onCancel = { clientMessageId?.let { stateHolder.cancelLocalMedia(it) } },
 			)
 		} else if (isFailed) {
 			MediaTransferOverlay(
@@ -203,11 +202,13 @@ internal fun DirectChatImageAlbumBubble(
 	onLongClick: () -> Unit,
 	onRetry: (String) -> Unit,
 	onCancel: (String) -> Unit,
-	outboxTasks: Map<String, MediaOutboxTask>,
-	mediaDownloadStates: Map<String, MediaDownloadState>,
 	imageViewerHost: DirectChatImageViewerHost,
 	stateHolder: DirectChatStateHolder,
 ) {
+	val clientIds = remember(albumMessage.images) { albumMessage.images.mapNotNull { it.clientMessageId }.toSet() }
+	val remoteUrls = remember(albumMessage.images) { albumMessage.images.mapNotNull { it.remoteUrl }.toSet() }
+	val outboxTasks by stateHolder.mediaOutboxTasks.collectEntries(clientIds) { it.progress }
+	val mediaDownloadStates by stateHolder.mediaDownloadStates.collectEntries(remoteUrls) { it }
 	val allUrls = remember(albumMessage.images, mediaDownloadStates) {
 		albumMessage.images.map { img ->
 			val downloadedPath = (img.remoteUrl?.let { mediaDownloadStates[it] } as? MediaDownloadState.Completed)?.localPath
@@ -233,9 +234,7 @@ internal fun DirectChatImageAlbumBubble(
 		onRetryUpload = onRetry,
 		hiddenImageIndex = imageViewerHost.hiddenIndexFor(albumMessage.uiKey),
 		hiddenImageRevealProgress = imageViewerHost.revealProgressFor(albumMessage.uiKey),
-		uploadProgressByClientMessageId = remember(outboxTasks) {
-			outboxTasks.mapValues { it.value.progress }
-		},
+		uploadProgressByClientMessageId = outboxTasks,
 		downloadStatesByUrl = mediaDownloadStates,
 		onDownloadImageClick = { url -> stateHolder.downloadImage(url) },
 		onCancelDownloadImage = { url -> stateHolder.cancelImageDownload(url) },
@@ -291,4 +290,21 @@ internal fun resolveChatImageAspect(
 		return (bounds.width / bounds.height).coerceIn(0.1f, 10f)
 	}
 	return 1.0f
+}
+
+
+@Composable
+private fun <T, R> StateFlow<Map<String,T>>.collectEntry(key: String?, transform: (T) -> R): State<R?> {
+    val upstream = this
+    val slice = remember(upstream, key) { upstream.map { key?.let(it::get)?.let(transform) }.distinctUntilChanged() }
+    return slice.collectAsState(key?.let(value::get)?.let(transform))
+}
+
+@Composable
+private fun <T, R> StateFlow<Map<String,T>>.collectEntries(keys: Set<String>, transform: (T) -> R): State<Map<String,R>> {
+    val upstream = this
+    val slice = remember(upstream, keys) {
+        upstream.map { state -> keys.mapNotNull { key -> state[key]?.let { key to transform(it) } }.toMap() }.distinctUntilChanged()
+    }
+    return slice.collectAsState(keys.mapNotNull { key -> value[key]?.let { key to transform(it) } }.toMap())
 }

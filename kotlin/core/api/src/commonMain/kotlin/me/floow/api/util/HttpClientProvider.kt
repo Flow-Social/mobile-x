@@ -14,7 +14,7 @@ import kotlinx.io.IOException
 expect fun platformHttpClientEngineFactory(): HttpClientEngineFactory<*>
 
 class HttpClientProvider(
-    private val authRefreshConfig: (AuthRefreshConfig.() -> Unit)? = null,
+    private val captureUnauthorizedHandler: ((String) -> (() -> Unit)?)? = null,
 ) {
     private companion object {
         const val CONNECT_TIMEOUT_MS = 10_000L
@@ -63,10 +63,9 @@ class HttpClientProvider(
                 pingIntervalMillis = 20_000L
             }
 
-            if (authRefreshConfig != null) {
-                install(AuthRefreshPlugin) {
-                    authRefreshConfig.invoke(this)
-                }
+            val capture = this@HttpClientProvider.captureUnauthorizedHandler
+            capture?.let { handler ->
+                install(SessionExpiredPlugin) { captureUnauthorizedHandler = handler }
             }
         }
     }

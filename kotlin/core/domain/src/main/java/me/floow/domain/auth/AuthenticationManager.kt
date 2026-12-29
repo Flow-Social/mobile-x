@@ -17,6 +17,11 @@ interface AuthenticationManager {
 	fun getPendingRegistrationInitialDataOrNull(): PendingRegistrationInitialData?
 	suspend fun startGoogleAuthentication()
 	suspend fun writeAuthToken(token: String)
+    suspend fun completePendingRegistration(pendingToken: String, token: String): Boolean {
+        if (getPendingRegistrationTokenOrNull() != pendingToken) return false
+        writeAuthToken(token)
+        return true
+    }
 	suspend fun clearPendingRegistration()
     
     // Метод для тестирования (очистка данных сессии)

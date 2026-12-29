@@ -17,6 +17,7 @@ val feedModule = module {
             authenticationManager = get(),
             feedSyncLocalStore = get(),
             networkMonitor = getOrNull(),
+            accountWork = get(),
         )
     }
 }

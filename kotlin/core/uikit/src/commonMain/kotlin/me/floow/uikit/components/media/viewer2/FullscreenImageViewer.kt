@@ -10,11 +10,8 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -29,16 +26,15 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.platform.LocalDensity
+import me.floow.uikit.util.overlayHorizontalSwipeZone
 import me.floow.uikit.util.FlowPreview
 import me.floow.uikit.util.Preview
 import androidx.compose.ui.platform.testTag
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -85,24 +81,32 @@ fun FullscreenImageViewer(
     state: FullscreenImageViewerState,
     onAction: (FullscreenImageViewerAction) -> Unit,
     sharedTransitionSpec: FullscreenImageViewerSharedTransitionSpec? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    thumbnailUrls: List<String>? = null,
+    trailingMenu: (@Composable (page: Int) -> Unit)? = null,
 ) {
     if (state.phase == ViewerPhase.Closed || model.images.isEmpty()) return
 
     val context = LocalPlatformContext.current
     val imageCount = model.images.size
+    val profilePhotoFlight = model.keepPreviewUntilDecoded && imageCount == 1
     val dismissThresholdPx = mediaTransitionDismissThresholdPx(LocalDensity.current)
     val sceneAnim = remember { Animatable(0f) }
-    val transitionScene = resolveMediaTransitionScene(
+    var imageOpenProgressAtClose by remember { mutableStateOf(1f) }
+    var heroDrawRectAtClose by remember { mutableStateOf<Rect?>(null) }
+    // Galleries still share their motion with pager/chrome. A profile photo has a single
+    // actor during flight; reading its progress here would recompose the entire viewer.
+    val transitionScene = if (profilePhotoFlight && state.phase != ViewerPhase.Opened) null
+    else resolveMediaTransitionScene(
         phase = state.phase,
         transitionProgress = state.transitionProgress,
         dismissOffsetY = state.dismissOffsetY,
         closeSceneStartProgress = state.closeSceneStartProgress,
         dismissThresholdPx = dismissThresholdPx
     )
-    val sceneProgress = transitionScene.sceneProgress
+    val sceneProgress = transitionScene?.sceneProgress ?: 0f
     val actorProgress = when (state.phase) {
-        ViewerPhase.Closing -> state.transitionProgress.coerceIn(0f, 1f)
+        ViewerPhase.Closing -> if (profilePhotoFlight) 0f else state.transitionProgress.coerceIn(0f, 1f)
         else -> sceneProgress
     }
     val pagePainters = remember { mutableStateMapOf<Int, Painter>() }
@@ -114,7 +118,12 @@ fun FullscreenImageViewer(
     )
     val useSharedTransition = false
 
-    ViewerSystemBarsLayer(visible = state.visible)
+    val backdropOpacity = {
+        viewerBackdropOpacity(
+            state.phase, state.transitionProgress, state.closeSceneStartProgress,
+            mediaTransitionDismissProgressForOffset(state.dismissOffsetY, dismissThresholdPx),
+        )
+    }
 
     var initialCloseVelocity by remember { mutableStateOf(0f) }
     var requestClose by remember { mutableStateOf<(Float?, Float?) -> Unit>({ _, _ -> }) }
@@ -182,7 +191,7 @@ fun FullscreenImageViewer(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .zIndex(2f)
+            .overlayHorizontalSwipeZone(state, atStart = false, blockOverlay = true, priority = 100)
     ) {
         val containerWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
         val containerHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
@@ -201,11 +210,17 @@ fun FullscreenImageViewer(
                 .filter { it in 0 until imageCount }
         }
         val currentImageRaw = model.images[currentPage]
-        val asyncPainter = rememberAsyncImagePainter(model = currentImageRaw)
+        // The avatar already supplies a decoded preview. The interactive viewer will
+        // issue one viewport-sized request after landing; do not also decode an original.
+        val asyncPainter = if (profilePhotoFlight) null else rememberAsyncImagePainter(model = currentImageRaw)
         val cachedPainter = pagePainters[currentPage]
         val openingPainter = model.openingPainter
-        val displaySnapshots = remember { mutableStateMapOf<Int, DisplaySnapshot>() }
+        // A display snapshot is only consumed at close. Publishing each update as
+        // Compose state would also invalidate its parent while a photo crossfades.
+        val displaySnapshots = remember { mutableMapOf<Int, DisplaySnapshot>() }
         var currentAnimatedRect by remember { mutableStateOf<Rect?>(null) }
+        var currentHeroDrawRect by remember { mutableStateOf<Rect?>(null) }
+        val profileFlight = remember { ProfilePhotoFlightRef() }
         val closeDisplaySnapshot = displaySnapshots[currentPage]
         val actorState = rememberActorState(
             phase = state.phase,
@@ -213,7 +228,14 @@ fun FullscreenImageViewer(
             openOrigin = state.openOrigin,
             closeOrigin = state.closeOrigin
         )
-        requestClose = { dismissOffsetOverride, dismissVelocityOverride ->
+        requestClose = request@{ dismissOffsetOverride, dismissVelocityOverride ->
+            if (state.phase != ViewerPhase.Opening && state.phase != ViewerPhase.Opened) return@request
+            val isStillOpening = state.phase == ViewerPhase.Opening
+            imageOpenProgressAtClose = if (isStillOpening) state.transitionProgress else 1f
+            val openingFrame = if (profilePhotoFlight && isStillOpening) {
+                profileFlight.readFrame?.invoke(state.transitionProgress)
+            } else null
+            heroDrawRectAtClose = if (isStillOpening) openingFrame?.bitmap ?: currentHeroDrawRect else null
             initialCloseVelocity = dismissVelocityOverride ?: 0f
             val activePage = resolveActivePageForClose(
                 isScrollInProgress = pagerState.isScrollInProgress,
@@ -233,7 +255,7 @@ fun FullscreenImageViewer(
                     ?: resolvePainterAspectRatio(pagePainters[activePage] ?: asyncPainter, fallbackAspect)
                 ).coerceAtLeast(0.01f)
             val closeStart = if (state.phase == ViewerPhase.Opening) {
-                currentAnimatedRect
+                openingFrame?.viewport ?: currentAnimatedRect
                     ?: resolveCloseStartRect(
                         state = state,
                         containerWidthPx = containerWidthPx,
@@ -268,7 +290,9 @@ fun FullscreenImageViewer(
                 FullscreenImageViewerAction.RequestClose(
                     origin = origin,
                     page = activePage,
-                    dismissProgressAtClose = closeDismissProgress,
+                    dismissProgressAtClose = if (state.phase == ViewerPhase.Opening) {
+                        1f - imageOpenProgressAtClose
+                    } else closeDismissProgress,
                     closeStartRect = closeStart
                 )
             )
@@ -325,14 +349,18 @@ fun FullscreenImageViewer(
 
         val transitionOrigin = when (state.phase) {
             ViewerPhase.Opening -> state.openOrigin
-            ViewerPhase.Closing -> state.closeOrigin ?: if (state.page == state.openPage) state.openOrigin else null
+            ViewerPhase.Closing -> resolveViewerCloseOrigin(
+                closeOrigin = state.closeOrigin,
+                openOrigin = state.openOrigin,
+                allowOpenOrigin = model.retainOpeningOriginOnClose && state.page == state.openPage,
+            )
             ViewerPhase.Opened, ViewerPhase.Closed -> state.openOrigin
         }
         val transitionOriginRect = transitionOrigin?.contentRectInWindow ?: transitionOrigin?.rectInWindow
         val painterForAspect = cachedPainter ?: openingPainter ?: asyncPainter
         val painterAspect = painterForAspect?.let { p ->
             val size = p.intrinsicSize
-            if (size.width.isFinite() && size.height.isFinite() && size.width > 0f && size.height > 0f) {
+            if (size.isSpecified && size.width.isFinite() && size.height.isFinite() && size.width > 0f && size.height > 0f) {
                 (size.width / size.height).coerceAtLeast(0.01f)
             } else null
         }
@@ -368,7 +396,8 @@ fun FullscreenImageViewer(
         val transitionRect = when (state.phase) {
             ViewerPhase.Opening -> {
                 val start = transitionOriginRect
-                if (start != null) lerpRect(start, endRect, actorProgress) else endRect
+                if (start != null) lerpRect(start, endRect, actorProgress)
+                else transformRect(endRect, scale = 0.94f + 0.06f * actorProgress, offset = Offset.Zero)
             }
 
             ViewerPhase.Closing -> {
@@ -384,8 +413,43 @@ fun FullscreenImageViewer(
             ViewerPhase.Opened,
             ViewerPhase.Closed -> endRect
         }
-        if (state.phase == ViewerPhase.Opening) {
+        // The hero viewport may change its aspect as it expands. Move the bitmap between
+        // two rectangles of its own aspect independently of that clipping viewport.
+        val heroDrawRect = if (!profilePhotoFlight && transitionOrigin?.sourceShape != null && transitionOriginRect != null) {
+            val crop = computeCropRectInBounds(transitionOriginRect, activeAspect)
+            when (state.phase) {
+                ViewerPhase.Opening -> lerpRect(crop, endRect, actorProgress)
+                ViewerPhase.Closing -> if (isCloseOriginVisible) {
+                    lerpRect(heroDrawRectAtClose ?: (state.closeStartRect ?: endRect), crop, actorProgress)
+                } else null
+                else -> null
+            }
+        } else null
+        if (!profilePhotoFlight && state.phase == ViewerPhase.Opening) {
             currentAnimatedRect = transitionRect
+            currentHeroDrawRect = heroDrawRect
+        }
+        val photoPhase = state.phase
+        val profileOpeningOrigin = transitionOriginRect.takeIf {
+            (photoPhase == ViewerPhase.Opening || photoPhase == ViewerPhase.Closing) &&
+                (photoPhase != ViewerPhase.Closing || isCloseOriginVisible)
+        }
+        val currentProfileFrame: (Float) -> ProfilePhotoFlightFrame = { progress ->
+            profilePhotoFlightFrame(
+                phase = photoPhase,
+                progress = progress,
+                openedRect = endRect,
+                origin = profileOpeningOrigin,
+                bitmapAspect = activeAspect,
+                closeStart = state.closeStartRect,
+                closeBitmapStart = heroDrawRectAtClose,
+                progressAtClose = imageOpenProgressAtClose,
+            )
+        }
+        // Back can interrupt the opening flight before a pager exists. Read the exact
+        // same crop/viewport interpolation as the draw node at the interrupt point.
+        if (profilePhotoFlight && photoPhase == ViewerPhase.Opening) {
+            androidx.compose.runtime.SideEffect { profileFlight.readFrame = currentProfileFrame }
         }
         val transitionCornerRadiusPx = when (state.phase) {
             ViewerPhase.Opening -> lerpFloat(
@@ -422,7 +486,7 @@ fun FullscreenImageViewer(
             )
             ViewerPhase.Closing -> resolveTransitionFitBlend(
                 sourceScaleMode = transitionOrigin?.sourceScaleMode ?: SourceImageScaleMode.Fit,
-                progress = 1f - actorProgress
+                progress = imageOpenProgressAtClose * (1f - actorProgress)
             )
             ViewerPhase.Opened,
             ViewerPhase.Closed -> 1f
@@ -454,35 +518,24 @@ fun FullscreenImageViewer(
                 modifier = Modifier
                     .fillMaxSize()
                     .drawBehind {
-                        val alpha = when (state.phase) {
-                            ViewerPhase.Opening -> actorProgress.coerceIn(0f, 1f)
-                            ViewerPhase.Closing -> {
-                                val startAlpha = state.closeSceneStartProgress.coerceIn(0f, 1f)
-                                lerpFloat(startAlpha, 0f, actorProgress)
-                            }
-                            ViewerPhase.Closed -> 0f
-                            else -> {
-                                val offset = state.dismissOffsetY
-                                val progress = mediaTransitionDismissProgressForOffset(offset, dismissThresholdPx)
-                                (1f - progress).coerceIn(0f, 1f)
-                            }
-                        }
-                        if (alpha > 0f) {
-                            drawRect(Color.Black, alpha = alpha)
-                        }
+                        val alpha = backdropOpacity()
+                        if (alpha > 0f) drawRect(Color.Black, alpha = alpha)
                     }
             )
 
-            val showContentLayer = state.phase == ViewerPhase.Opening ||
-                state.phase == ViewerPhase.Opened ||
-                (state.phase == ViewerPhase.Closing && (transitionSnapshot == null || state.transitionProgress < 0.95f))
+            val showContentLayer = if (profilePhotoFlight) {
+                true // Only the chrome is mounted in flight; the pager starts when we land.
+            } else {
+                state.phase == ViewerPhase.Opening || state.phase == ViewerPhase.Opened ||
+                    (state.phase == ViewerPhase.Closing && (transitionSnapshot == null || state.transitionProgress < 0.95f))
+            }
             if (showContentLayer) {
                 ViewerContentLayer(
                     model = model,
                     state = state,
                     pagerState = pagerState,
-                    sceneProgress = transitionScene.sceneProgress,
-                    dismissProgress = transitionScene.dismissProgress,
+                    sceneProgress = sceneProgress,
+                    dismissProgress = transitionScene?.dismissProgress ?: 0f,
                     onAction = onAction,
                     onRequestClose = requestClose,
                     onPagePainterReady = { page, painter -> pagePainters[page] = painter },
@@ -497,9 +550,13 @@ fun FullscreenImageViewer(
                         frozenPageAspects[page] = aspectRatio
                     },
                     fallbackPainterForPage = { page ->
-                        pagePainters[page]
-                            ?: transitionSnapshot?.takeIf { it.page == page }?.painter
-                            ?: if (page == state.page) openingPainter else null
+                        if (model.keepPreviewUntilDecoded && page == state.openPage && openingPainter != null) {
+                            openingPainter
+                        } else {
+                            pagePainters[page]
+                                ?: transitionSnapshot?.takeIf { it.page == page }?.painter
+                                ?: if (page == state.page) openingPainter else null
+                        }
                     },
                     targetAspectRatioForPage = { page ->
                         frozenPageAspects[page]
@@ -510,6 +567,9 @@ fun FullscreenImageViewer(
                     dismissOffsetYProvider = { state.dismissOffsetY },
                     onDismissDrag = { state.dismissOffsetY = it },
                     contentAlpha = contentAlpha,
+                    profilePhotoFlight = profilePhotoFlight,
+                    thumbnailUrls = thumbnailUrls,
+                    trailingMenu = trailingMenu,
                     modifier = Modifier
                         .fillMaxSize()
                         .zIndex(1f)
@@ -517,9 +577,20 @@ fun FullscreenImageViewer(
                 )
             }
 
-            EdgeToEdgeStatusBarScrim(alphaProvider = { transitionScene.statusBarAlpha })
+            ViewerStatusChrome(
+                backdropOpacity = backdropOpacity,
+                modifier = Modifier.align(Alignment.TopCenter).zIndex(3f),
+            )
 
-            if (transitionSnapshot != null && snapshotAlpha > 0f) {
+            if (profilePhotoFlight && transitionSnapshot != null && snapshotAlpha > 0f) {
+                ProfilePhotoFlightLayer(
+                    painter = transitionSnapshot.painter,
+                    frame = { currentProfileFrame(state.transitionProgress) },
+                    sourceShape = transitionOrigin?.sourceShape,
+                    sourceSize = profileOpeningOrigin?.size,
+                    modifier = Modifier.zIndex(2f).testTag("viewer_transition_layer"),
+                )
+            } else if (transitionSnapshot != null && snapshotAlpha > 0f) {
                 ViewerTransitionLayer(
                     painter = transitionSnapshot.painter,
                     animatedRect = transitionRect,
@@ -533,16 +604,24 @@ fun FullscreenImageViewer(
                     phase = state.phase,
                     progress = actorProgress,
                     sourceScaleMode = transitionOrigin?.sourceScaleMode ?: SourceImageScaleMode.Fit,
+                    sourceShape = transitionOrigin?.sourceShape,
+                    sourceShapeReferenceSize = transitionOriginRect?.size,
+                    heroBitmapRect = heroDrawRect,
+                    shapeReleaseProgress = when (state.phase) {
+                        ViewerPhase.Opening -> actorProgress
+                        ViewerPhase.Closing -> imageOpenProgressAtClose * (1f - actorProgress)
+                        else -> 1f
+                    },
                     isVisible = snapshotAlpha > 0f,
                     modifier = Modifier
                         .fillMaxSize()
                         .zIndex(2f)
                         .testTag("viewer_transition_layer")
                         .graphicsLayer {
-                            val centerFade = if (state.phase == ViewerPhase.Closing && !isCloseOriginVisible) {
-                                (1f - actorProgress).coerceIn(0f, 1f)
-                            } else {
-                                1f
+                            val centerFade = when {
+                                state.phase == ViewerPhase.Closing && !isCloseOriginVisible -> 1f - actorProgress
+                                state.phase == ViewerPhase.Opening && transitionOriginRect == null -> actorProgress
+                                else -> 1f
                             }
                             alpha = snapshotAlpha * centerFade
                         }
@@ -614,10 +693,10 @@ private fun buildTransitionSnapshot(
     displaySnapshot: DisplaySnapshot?,
     openingPainter: Painter?,
     cachedPainter: Painter?,
-    asyncPainter: Painter,
+    asyncPainter: Painter?,
     preferredAspectRatio: Float?,
     fallbackAspect: Float
-): TransitionSnapshot {
+): TransitionSnapshot? {
     val snapshotOrigin = when (phase) {
         ViewerPhase.Opening -> openOrigin
         ViewerPhase.Closing -> closeOrigin
@@ -627,10 +706,10 @@ private fun buildTransitionSnapshot(
     val closingDisplaySnapshot = displaySnapshot?.takeIf {
         phase == ViewerPhase.Closing && it.page == currentPage
     }
-    val painter = closingDisplaySnapshot?.painter ?: openingPainter ?: cachedPainter ?: asyncPainter
-    val painterAspect = painter?.let { p ->
+    val painter = closingDisplaySnapshot?.painter ?: openingPainter ?: cachedPainter ?: asyncPainter ?: return null
+    val painterAspect = painter.let { p ->
         val size = p.intrinsicSize
-        if (size.width.isFinite() && size.height.isFinite() && size.width > 0f && size.height > 0f) {
+        if (size.isSpecified && size.width.isFinite() && size.height.isFinite() && size.width > 0f && size.height > 0f) {
             (size.width / size.height).coerceAtLeast(0.01f)
         } else null
     }
@@ -675,27 +754,6 @@ private fun resolveSnapshotTargetAlpha(
     }
 }
 
-@Composable
-private fun BoxScope.EdgeToEdgeStatusBarScrim(
-    alphaProvider: () -> Float,
-    modifier: Modifier = Modifier
-) {
-    val statusBarInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    if (statusBarInset <= 0.dp) return
-    Box(
-        modifier = modifier
-            .align(Alignment.TopCenter)
-            .fillMaxWidth()
-            .height(statusBarInset)
-            .zIndex(1.5f)
-            .drawBehind {
-                val alpha = alphaProvider()
-                if (alpha > 0f) {
-                    drawRect(Color.Black, alpha = alpha)
-                }
-            }
-    )
-}
 
 private fun lerpFloat(start: Float, end: Float, progress: Float): Float {
     val p = progress.coerceIn(0f, 1f)
@@ -739,8 +797,8 @@ private fun prefetchViewerUrls(rawUrl: String): List<String> {
     return listOf(rawUrl)
 }
 
-private fun resolvePainterAspectRatio(painter: Painter, fallback: Float): Float {
-    val size: Size = painter.intrinsicSize
+private fun resolvePainterAspectRatio(painter: Painter?, fallback: Float): Float {
+    val size: Size = painter?.intrinsicSize ?: return fallback.coerceAtLeast(0.01f)
     val width = size.width
     val height = size.height
     return if (width.isFinite() && height.isFinite() && width > 0f && height > 0f) {

@@ -20,6 +20,7 @@ interface PlatformVoiceRecorderBridge {
 @Composable
 expect fun rememberPlatformVideoRecorder(
     spec: VideoCircleSpec = VideoCirclePreset.Standard,
+    draftScope: String? = null,
 ): VideoRecorderBridge?
 
 @Composable

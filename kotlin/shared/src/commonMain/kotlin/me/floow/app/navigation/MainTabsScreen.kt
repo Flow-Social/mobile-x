@@ -3,6 +3,7 @@ package me.floow.app.navigation
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -13,6 +14,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.zIndex
 import me.floow.app.ui.components.MainScreenScaffold
 import me.floow.app.ui.components.MainScreenScaffoldMode
@@ -21,12 +24,12 @@ import me.floow.shared.chats.ui.SharedChatsRoute
 import me.floow.shared.chats.uilogic.ChatsListStateHolder
 import me.floow.shared.chats.uilogic.ChatsScreenState
 import me.floow.shared.feed.ui.SharedFeedRoute
-import me.floow.shared.feed.uilogic.SharedFeedScreenState
 import me.floow.shared.feed.uilogic.SharedFeedStateHolder
 import me.floow.shared.main.ui.ProfileScreen
 import me.floow.domain.models.Post
 import me.floow.shared.post.ui.PostScreenModel
 import me.floow.shared.profile.ui.model.ProfilePostItem
+import me.floow.shared.profile.ui.segments.content.ProfilePostMenuHost
 import me.floow.shared.profile.uilogic.ProfileStateHolder
 import me.floow.shared.profile.uilogic.edit.EditProfileOverlayData
 import org.koin.compose.koinInject
@@ -66,9 +69,10 @@ fun MainTabsScreen(
     chatsListStateHolder: ChatsListStateHolder = koinInject(),
     profileStateHolder: ProfileStateHolder = koinInject { parametersOf(null as String?) }
 ) {
+    DisposableEffect(chatsListStateHolder) { onDispose(chatsListStateHolder::dispose) }
+    DisposableEffect(feedStateHolder) { onDispose(feedStateHolder::dispose) }
     var selectedTab by rememberSaveable { mutableStateOf(MainTab.Feed) }
-    val feedState by feedStateHolder.state.collectAsState()
-    val feedCanUndo = (feedState as? SharedFeedScreenState.Success)?.canUndo == true
+    val feedCanUndo by feedStateHolder.canUndo.collectAsState()
     val chatsState by chatsListStateHolder.state.collectAsState()
     val chatsUnreadCount = (chatsState as? ChatsScreenState.HasData)
         ?.chats
@@ -88,139 +92,143 @@ fun MainTabsScreen(
         }
     }
 
-    MainScreenScaffold(
-        selectedTab = selectedTab,
-        onTabSelected = { selectedTab = it },
-        shellMode = if (isProfileTab) MainScreenScaffoldMode.Immersive else MainScreenScaffoldMode.Default,
-        feedUndoEnabled = feedCanUndo,
-        chatsUnreadCount = chatsUnreadCount,
-        onFeedUndoClick = { feedStateHolder.undoLastSwipe() },
-        modifier = modifier.fillMaxSize()
-    ) { contentPadding ->
-        Box(modifier = Modifier.fillMaxSize()) {
-            if (feedEverSelected) {
-                val isFeed = selectedTab == MainTab.Feed
-                Box(
-                    Modifier.fillMaxSize()
-                        .zIndex(if (isFeed) 1f else -1f)
-                        .graphicsLayer { alpha = if (isFeed) 1f else 0f }
-                        .then(
-                            if (isFeed) Modifier else Modifier.pointerInput(Unit) {
-                                awaitPointerEventScope {
-                                    while (true) {
-                                        val event = awaitPointerEvent()
-                                        event.changes.forEach { it.consume() }
+    ProfilePostMenuHost {
+        MainScreenScaffold(
+            selectedTab = selectedTab,
+            onTabSelected = { selectedTab = it },
+            shellMode = if (isProfileTab) MainScreenScaffoldMode.Immersive else MainScreenScaffoldMode.Default,
+            feedUndoEnabled = feedCanUndo,
+            chatsUnreadCount = chatsUnreadCount,
+            onFeedUndoClick = { feedStateHolder.undoLastSwipe() },
+            modifier = modifier.fillMaxSize()
+        ) { contentPadding ->
+            Box(modifier = Modifier.fillMaxSize()) {
+                if (feedEverSelected) {
+                    val isFeed = selectedTab == MainTab.Feed
+                    Box(
+                        Modifier.fillMaxSize()
+                            .zIndex(if (isFeed) 1f else -1f)
+                            .graphicsLayer { alpha = if (isFeed) 1f else 0f }
+                            .then(
+                                if (isFeed) Modifier else Modifier.semantics { hideFromAccessibility() }.pointerInput(Unit) {
+                                    awaitPointerEventScope {
+                                        while (true) {
+                                            val event = awaitPointerEvent()
+                                            event.changes.forEach { it.consume() }
+                                        }
                                     }
                                 }
-                            }
-                        )
-                ) {
-                    SharedFeedRoute(
-                        stateHolder = feedStateHolder,
-                        onPostCreateClick = onNavigateToCreatePost,
-                        onProfileClick = onNavigateToProfile,
-                        onCommentsClick = { post ->
-                            onNavigateToCommentsWithPost?.invoke(post) ?: onNavigateToComments(post.id)
-                        },
-                        onSharePost = { post ->
-                            val url = me.floow.domain.deeplink.DeepLinkUrls.postUrl(
-                                postId = post.id,
-                                username = post.author.username?.value
                             )
-                            me.floow.shared.platform.systemShareText(url)
-                        },
-                        manageLifecycle = isFeed,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-            }
-
-            if (chatsEverSelected) {
-                val isChats = selectedTab == MainTab.Chats
-                Box(
-                    Modifier.fillMaxSize()
-                        .zIndex(if (isChats) 1f else -1f)
-                        .graphicsLayer { alpha = if (isChats) 1f else 0f }
-                        .then(
-                            if (isChats) Modifier else Modifier.pointerInput(Unit) {
-                                awaitPointerEventScope {
-                                    while (true) {
-                                        val event = awaitPointerEvent()
-                                        event.changes.forEach { it.consume() }
-                                    }
-                                }
-                            }
-                        )
-                ) {
-                    SharedChatsRoute(
-                        stateHolder = chatsListStateHolder,
-                        playbackBar = { if (isChats) chatPlaybackBar() },
-                        floatingVideo = { if (isChats && isTopScreen) floatingChatVideo() },
-                        onSearchClick = onNavigateToSearch,
-                        onChatClick = { chat ->
-                            if (chat.visualType == ChatListItemVisualType.RepliesInbox) {
-                                onNavigateToReplies()
-                            } else {
-                                val convId = chat.conversationId ?: chat.id.removePrefix("chat-").toLongOrNull() ?: 0L
-                                val isSaved = chat.visualType == ChatListItemVisualType.SavedMessages || chat.id == "saved"
-                                onNavigateToChat(
-                                    convId,
-                                    chat.peerUserId ?: chat.id,
-                                    chat.title,
-                                    chat.avatarUrl,
-                                    isSaved,
+                    ) {
+                        SharedFeedRoute(
+                            stateHolder = feedStateHolder,
+                            onPostCreateClick = onNavigateToCreatePost,
+                            onProfileClick = onNavigateToProfile,
+                            onCommentsClick = { post ->
+                                onNavigateToCommentsWithPost?.invoke(post) ?: onNavigateToComments(post.id)
+                            },
+                            onSharePost = { post ->
+                                val url = me.floow.domain.deeplink.DeepLinkUrls.postUrl(
+                                    postId = post.id,
+                                    username = post.author.username?.value
                                 )
-                            }
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    )
+                                me.floow.shared.platform.systemShareText(url)
+                            },
+                            manageLifecycle = isFeed && isTopScreen,
+                            isVisible = isFeed && isTopScreen,
+                            exposureEnabled = isFeed && isTopScreen,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 }
-            }
 
-            if (profileEverSelected) {
-                val isProfile = selectedTab == MainTab.Profile
-                Box(
-                    Modifier.fillMaxSize()
-                        .zIndex(if (isProfile) 1f else -1f)
-                        .graphicsLayer { alpha = if (isProfile) 1f else 0f }
-                        .then(
-                            if (isProfile) Modifier else Modifier.pointerInput(Unit) {
-                                awaitPointerEventScope {
-                                    while (true) {
-                                        val event = awaitPointerEvent()
-                                        event.changes.forEach { it.consume() }
+                if (chatsEverSelected) {
+                    val isChats = selectedTab == MainTab.Chats
+                    Box(
+                        Modifier.fillMaxSize()
+                            .zIndex(if (isChats) 1f else -1f)
+                            .graphicsLayer { alpha = if (isChats) 1f else 0f }
+                            .then(
+                                if (isChats) Modifier else Modifier.semantics { hideFromAccessibility() }.pointerInput(Unit) {
+                                    awaitPointerEventScope {
+                                        while (true) {
+                                            val event = awaitPointerEvent()
+                                            event.changes.forEach { it.consume() }
+                                        }
                                     }
                                 }
-                            }
+                            )
+                    ) {
+                        SharedChatsRoute(
+                            stateHolder = chatsListStateHolder,
+                            playbackBar = { if (isChats) chatPlaybackBar() },
+                            floatingVideo = { if (isChats && isTopScreen) floatingChatVideo() },
+                            onSearchClick = onNavigateToSearch,
+                            onChatClick = { chat ->
+                                if (chat.visualType == ChatListItemVisualType.RepliesInbox) {
+                                    onNavigateToReplies()
+                                } else {
+                                    val convId = chat.conversationId ?: chat.id.removePrefix("chat-").toLongOrNull() ?: 0L
+                                    val isSaved = chat.visualType == ChatListItemVisualType.SavedMessages || chat.id == "saved"
+                                    onNavigateToChat(
+                                        convId,
+                                        chat.peerUserId ?: chat.id,
+                                        chat.title,
+                                        chat.avatarUrl,
+                                        isSaved,
+                                    )
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize()
                         )
-                ) {
-                    ProfileScreen(
-                        stateHolder = profileStateHolder,
-                        controlsStatusBar = isProfile && isTopScreen,
-                        onAddPostButtonClick = onNavigateToCreatePost,
-                        onProfileEditClick = { data ->
-                            if (onNavigateToEditProfileWithData != null) {
-                                onNavigateToEditProfileWithData(data)
-                            } else {
-                                onNavigateToEditProfile(data.username.ifBlank { "self" })
-                            }
-                        },
-                        onMessageButtonClick = { target ->
-                            onNavigateToChat(0L, target.userId, target.displayName, target.avatarUrl, false)
-                        },
-                        onShareProfileClick = { slug ->
-                            val url = me.floow.domain.deeplink.DeepLinkUrls.profileUrl(slug)
-                            me.floow.shared.platform.systemShareText(url)
-                        },
-                        onBumpClick = onNavigateToBump,
-                        onOpenPost = { postModel ->
-                            onNavigateToPostWithModel?.invoke(postModel) ?: onNavigateToPost(postModel.postId)
-                        },
-                        onEditPost = onNavigateToEditPost,
-                        onSettingsClick = onNavigateToSettings,
-                        onBackClick = {},
-                        modifier = Modifier.fillMaxSize()
-                    )
+                    }
+                }
+
+                if (profileEverSelected) {
+                    val isProfile = selectedTab == MainTab.Profile
+                    Box(
+                        Modifier.fillMaxSize()
+                            .zIndex(if (isProfile) 1f else -1f)
+                            .graphicsLayer { alpha = if (isProfile) 1f else 0f }
+                            .then(
+                                if (isProfile) Modifier else Modifier.semantics { hideFromAccessibility() }.pointerInput(Unit) {
+                                    awaitPointerEventScope {
+                                        while (true) {
+                                            val event = awaitPointerEvent()
+                                            event.changes.forEach { it.consume() }
+                                        }
+                                    }
+                                }
+                            )
+                    ) {
+                        ProfileScreen(
+                            stateHolder = profileStateHolder,
+                            controlsStatusBar = isProfile && isTopScreen,
+                            onAddPostButtonClick = onNavigateToCreatePost,
+                            onProfileEditClick = { data ->
+                                if (onNavigateToEditProfileWithData != null) {
+                                    onNavigateToEditProfileWithData(data)
+                                } else {
+                                    onNavigateToEditProfile(data.username.ifBlank { "self" })
+                                }
+                            },
+                            onMessageButtonClick = { target ->
+                                onNavigateToChat(0L, target.userId, target.displayName, target.avatarUrl, false)
+                            },
+                            onShareProfileClick = { slug ->
+                                val url = me.floow.domain.deeplink.DeepLinkUrls.profileUrl(slug)
+                                me.floow.shared.platform.systemShareText(url)
+                            },
+                            onBumpClick = onNavigateToBump,
+                            onOpenPost = { postModel ->
+                                onNavigateToPostWithModel?.invoke(postModel) ?: onNavigateToPost(postModel.postId)
+                            },
+                            onEditPost = onNavigateToEditPost,
+                            onSettingsClick = onNavigateToSettings,
+                            onBackClick = {},
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 }
             }
         }

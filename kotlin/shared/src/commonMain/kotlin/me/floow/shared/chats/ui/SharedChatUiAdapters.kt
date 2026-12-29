@@ -180,8 +180,9 @@ internal fun RepliesScreenState.toSharedRepliesUiState(): ChatScreenUiState = wh
 		},
 			unreadBoundaryMessageId = unreadBoundaryMessageId,
 		showUnreadIndicators = true,
-		canLoadMore = false,
-		isLoadingMore = false,
+		canLoadMore = canLoadOlder,
+		isLoadingMore = isLoadingOlder,
+		pageLoadFailedAtOlderEdge = olderLoadFailed,
 	)
 }
 

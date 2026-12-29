@@ -3,13 +3,11 @@ package me.floow.shared.profile.uilogic.compose
 import me.floow.shared.media.outbox.decodeImagePayload
 import me.floow.shared.media.outbox.decodeStagedMedia
 import me.floow.shared.media.outbox.resolveDisplayUrls
-import me.floow.shared.media.outbox.forPostOwner
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.combine
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import me.floow.shared.media.outbox.postJson
 import me.floow.domain.api.models.CreatePostData
+import me.floow.domain.auth.AccountWork
 import me.floow.domain.cache.PendingPostMutation
 import me.floow.domain.cache.PendingPostMutationState
 import me.floow.domain.cache.PendingPostMutationType
@@ -34,6 +32,7 @@ import me.floow.domain.models.resolvedImageVariants
 import me.floow.domain.models.viewerImageUrls
 import me.floow.domain.utils.currentTimeMillis
 import me.floow.domain.values.util.RawValueObjectCreate
+import me.floow.shared.profile.image.LocalImageFile
 import me.floow.shared.profile.uilogic.ProfileImageVariant
 import me.floow.shared.profile.uilogic.ProfilePost
 import me.floow.shared.profile.uilogic.ProfilePostOptimisticState
@@ -54,6 +53,7 @@ class CommonPostComposerRepository(
     private val pendingPostsLocalStore: PendingPostsLocalStore,
     private val postOutbox: me.floow.shared.media.outbox.PostOutbox,
     private val pendingPostMediaStore: PendingPostMediaStore,
+    private val accountWork: AccountWork = AccountWork(authenticationManager),
 ) : PostComposerRepository {
 
     override suspend fun loadCategories(): Result<List<PostCategory>> {
@@ -99,15 +99,15 @@ class CommonPostComposerRepository(
         images: List<PostComposerImageInput>,
         categoryCode: String,
         localPostId: String?,
-    ): Result<ProfilePost> {
+    ): Result<ProfilePost> = accountWork.run {
         val ownerId = authenticationManager.getSelfUserIdOrNull()?.takeIf { it.isNotBlank() }
-            ?: return Result.failure(IllegalStateException("Не удалось определить автора публикации"))
+            ?: return@run Result.failure(IllegalStateException("Не удалось определить автора публикации"))
         if (images.isEmpty()) {
-            return Result.failure(IllegalArgumentException("Create post requires at least one image"))
+            return@run Result.failure(IllegalArgumentException("Create post requires at least one image"))
         }
         val localFiles = images.mapNotNull(PostComposerImageInput::localFile)
         if (localFiles.isEmpty()) {
-            return Result.failure(IllegalArgumentException("No valid image files provided"))
+            return@run Result.failure(IllegalArgumentException("No valid image files provided"))
         }
 
         val now = currentTimeMillis()
@@ -115,25 +115,7 @@ class CommonPostComposerRepository(
         val effectiveLocalPostId = localPostId ?: "pending_create_${generatePostUuid()}"
         val clientMutationId = generatePostUuid()
 
-        val stagedMedia = pendingPostMediaStore.stageFiles(
-            commandId = commandId,
-            files = localFiles.map { file ->
-                UploadImageData(
-                    fileName = file.fileName,
-                    contentType = file.contentType,
-                    sizeBytes = file.sizeBytes,
-                    bytes = file.bytes,
-                    filePath = file.filePath,
-                )
-            }
-        )
-        // Clean up transient preparer temp files if they were staged into pending post storage directory
-        localFiles.forEach { file ->
-            val path = file.filePath
-            if (path != null && stagedMedia.none { it.absolutePath == path }) {
-                me.floow.shared.media.pipeline.deletePreparedTempFile(path)
-            }
-        }
+        val stagedMedia = stagePostImages(commandId, localFiles)
         val payload = images.toPendingImagePayload(stagedMedia).copy(ownerId = ownerId)
         val optimisticPost = createOptimisticProfilePost(
             id = effectiveLocalPostId,
@@ -151,7 +133,8 @@ class CommonPostComposerRepository(
             commentersPreview = emptyList(),
         )
 
-        pendingPostsLocalStore.upsert(
+        accountWork.ensureCurrent()
+        persistPostCommand(
             PendingPostMutation(
                 commandId = commandId,
                 type = PendingPostMutationType.CREATE,
@@ -169,11 +152,12 @@ class CommonPostComposerRepository(
                 nextRetryAt = now,
                 createdAt = now,
                 updatedAt = now,
-            )
+            ),
+            localFiles,
         )
         postOutbox.syncPosts()
 
-        return Result.success(optimisticPost)
+        return@run Result.success(optimisticPost)
     }
 
     override suspend fun updatePost(
@@ -181,32 +165,22 @@ class CommonPostComposerRepository(
         description: String?,
         images: List<PostComposerImageInput>,
         categoryCode: String?,
-    ): Result<ProfilePost> {
+    ): Result<ProfilePost> = accountWork.run {
         val ownerId = authenticationManager.getSelfUserIdOrNull()?.takeIf { it.isNotBlank() }
-            ?: return Result.failure(IllegalStateException("Не удалось определить автора публикации"))
+            ?: return@run Result.failure(IllegalStateException("Не удалось определить автора публикации"))
         if (images.isEmpty()) {
-            return Result.failure(IllegalArgumentException("Update post requires at least one image"))
+            return@run Result.failure(IllegalArgumentException("Update post requires at least one image"))
         }
         val existingPost = postsLocalStore.getPost(SELF_USER_ID, postId)
             ?: refreshSelfPostsCacheAndFindPost(
                 fallbackPost = null,
                 fallbackMatcher = { candidate -> candidate.id == postId }
             ).getOrNull()
-            ?: return Result.failure(IllegalArgumentException("Post $postId was not found in local cache"))
+            ?: return@run Result.failure(IllegalArgumentException("Post $postId was not found in local cache"))
         val now = currentTimeMillis()
         val commandId = generatePostUuid()
-        val stagedMedia = pendingPostMediaStore.stageFiles(
-            commandId = commandId,
-            files = images.mapNotNull(PostComposerImageInput::localFile).map { file ->
-                UploadImageData(
-                    fileName = file.fileName,
-                    contentType = file.contentType,
-                    sizeBytes = file.sizeBytes,
-                    bytes = file.bytes,
-                    filePath = file.filePath,
-                )
-            }
-        )
+        val localFiles = images.mapNotNull(PostComposerImageInput::localFile)
+        val stagedMedia = stagePostImages(commandId, localFiles)
         val payload = images.toPendingImagePayload(stagedMedia).copy(ownerId = ownerId)
         val previousSnapshot = ExistingPostSnapshot.from(existingPost)
         val optimisticPost = createOptimisticProfilePost(
@@ -230,6 +204,30 @@ class CommonPostComposerRepository(
             isOptimistic = false,
             lastSyncError = null,
         )
+        accountWork.ensureCurrent()
+        persistPostCommand(
+            PendingPostMutation(
+                commandId = commandId,
+                type = PendingPostMutationType.UPDATE,
+                localPostId = postId,
+                remotePostId = postId,
+                clientMutationId = generatePostUuid(),
+                state = PendingPostMutationState.PENDING,
+                description = description,
+                // Null is a no-change instruction to PUT /posts, not the cached category.
+                category = categoryCode,
+                imagePayloadJson = postJson.encodeToString(payload),
+                stagedMediaJson = postJson.encodeToString(stagedMedia),
+                previousPostSnapshotJson = postJson.encodeToString(previousSnapshot),
+                lastError = null,
+                retryCount = 0,
+                nextRetryAt = now,
+                createdAt = now,
+                updatedAt = now,
+            ),
+            localFiles,
+        )
+        accountWork.ensureCurrent()
         postsLocalStore.upsertPost(
             userId = SELF_USER_ID,
             post = existingPost.toOptimisticDomainPost(
@@ -240,39 +238,27 @@ class CommonPostComposerRepository(
             ),
             updatedAt = now,
         )
-        pendingPostsLocalStore.upsert(
-            PendingPostMutation(
-                commandId = commandId,
-                type = PendingPostMutationType.UPDATE,
-                localPostId = postId,
-                remotePostId = postId,
-                clientMutationId = generatePostUuid(),
-                state = PendingPostMutationState.PENDING,
-                description = description,
-                category = categoryCode ?: existingPost.category,
-                imagePayloadJson = postJson.encodeToString(payload),
-                stagedMediaJson = postJson.encodeToString(stagedMedia),
-                previousPostSnapshotJson = postJson.encodeToString(previousSnapshot),
-                lastError = null,
-                retryCount = 0,
-                nextRetryAt = now,
-                createdAt = now,
-                updatedAt = now,
-            )
-        )
         postOutbox.syncPosts()
-        return Result.success(optimisticPost)
+        return@run Result.success(optimisticPost)
     }
 
-    fun observeSelfPosts(): Flow<List<ProfilePost>> {
-        return combine(
-            postsLocalStore.observePosts(SELF_USER_ID),
-            pendingPostsLocalStore.observeAllPendingForSelf(),
-        ) { remotePosts, pendingCommands ->
-            mergePendingPosts(
-                remotePosts = remotePosts.map { it.toSharedProfilePost() },
-                pendingCommands = pendingCommands,
-            )
+    private suspend fun stagePostImages(commandId: String, localFiles: List<LocalImageFile>): List<PendingPostStagedMedia> =
+        pendingPostMediaStore.stageFiles(commandId, localFiles.map { file ->
+            UploadImageData(file.fileName, file.contentType, file.sizeBytes, file.bytes, file.filePath)
+        })
+
+    private suspend fun persistPostCommand(command: PendingPostMutation, localFiles: List<LocalImageFile>) {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+            try {
+                pendingPostsLocalStore.upsert(command)
+            } catch (error: Exception) {
+                runCatching { pendingPostMediaStore.deleteStaged(command.commandId) }
+                throw error
+            }
+            val stagedPaths = decodeStagedMedia(command.stagedMediaJson).mapTo(hashSetOf()) { it.absolutePath }
+            localFiles.mapNotNull { it.filePath }.filterNot { it in stagedPaths }.forEach {
+                me.floow.shared.media.pipeline.deletePreparedTempFile(it)
+            }
         }
     }
 
@@ -285,12 +271,13 @@ class CommonPostComposerRepository(
             forceNetwork = true,
         )) {
             is GetDataResponse.Success -> {
-                val refreshedPosts = response.data
+                val refreshedPosts = response.data.posts
                 if (refreshedPosts.isEmpty()) {
                     return fallbackPost?.let(Result.Companion::success)
                         ?: Result.failure(IllegalStateException("Self posts list is empty"))
                 }
 
+                accountWork.ensureCurrent()
                 val updatedAt = currentTimeMillis()
                 postsLocalStore.replacePosts(
                     userId = SELF_USER_ID,
@@ -319,68 +306,6 @@ class CommonPostComposerRepository(
                     ?: Result.failure(IllegalStateException("Failed to refresh self posts cache"))
             }
         }
-    }
-
-    private fun mergePendingPosts(
-        remotePosts: List<ProfilePost>,
-        pendingCommands: List<PendingPostMutation>,
-    ): List<ProfilePost> {
-        val ownerId = authenticationManager.getSelfUserIdOrNull() ?: return remotePosts
-        val activeCommands = pendingCommands.forPostOwner(ownerId)
-        if (activeCommands.isEmpty()) return remotePosts
-
-        val hiddenRemoteIds = activeCommands
-            .filter { it.type == PendingPostMutationType.DELETE }
-            .mapNotNullTo(hashSetOf()) { it.remotePostId }
-        val updateCommandsByRemoteId = activeCommands
-            .filter { it.type == PendingPostMutationType.UPDATE }
-            .mapNotNull { command -> command.remotePostId?.let { it to command } }
-            .toMap()
-
-        val mergedRemote = remotePosts
-            .filterNot { post -> post.id in hiddenRemoteIds }
-            .map { post ->
-                val command = updateCommandsByRemoteId[post.id] ?: return@map post
-                command.toPendingProfilePost(basePost = post)
-            }
-
-        val pendingCreates = activeCommands
-            .filter { it.type == PendingPostMutationType.CREATE }
-            .map { it.toPendingProfilePost(basePost = null) }
-            .filterNot { pending -> mergedRemote.any { remote -> remote.id == pending.id || remote.id == pending.remotePostId } }
-
-        return pendingCreates + mergedRemote
-    }
-
-    private fun PendingPostMutation.toPendingProfilePost(basePost: ProfilePost?): ProfilePost {
-        val stagedMedia = decodeStagedMedia(stagedMediaJson)
-        val payload = decodeImagePayload(imagePayloadJson)
-        val imageUrls = payload.resolveDisplayUrls(stagedMedia, pendingPostMediaStore)
-        val remoteId = remotePostId ?: basePost?.remotePostId
-        val shouldExposePendingUi = type != PendingPostMutationType.UPDATE
-        return ProfilePost(
-            id = if (type == PendingPostMutationType.CREATE) localPostId else (remotePostId ?: basePost?.id ?: localPostId),
-            description = description ?: basePost?.description,
-            imageVariants = imageUrls.map { url ->
-                ProfileImageVariant(
-                    thumbUrl = url,
-                    fullUrl = url,
-                )
-            },
-            imageUrls = imageUrls,
-            likesCount = basePost?.likesCount ?: 0,
-            commentsCount = basePost?.commentsCount ?: 0,
-            commentersPreview = basePost?.commentersPreview ?: emptyList(),
-            category = category ?: basePost?.category,
-            createdAtMillis = basePost?.createdAtMillis ?: createdAt,
-            optimisticState = state.toOptimisticState().takeIf { shouldExposePendingUi },
-            syncState = state.toSyncState().takeIf { shouldExposePendingUi },
-            pendingMutationType = type.toUiMutationType().takeIf { shouldExposePendingUi },
-            isOptimistic = shouldExposePendingUi,
-            localPostId = localPostId,
-            remotePostId = remoteId,
-            lastSyncError = lastError.takeIf { shouldExposePendingUi },
-        )
     }
 
     private fun createOptimisticProfilePost(
@@ -455,36 +380,6 @@ class CommonPostComposerRepository(
 
 // Typealias for backward compatibility with existing androidMain code
 typealias AndroidPostComposerRepository = CommonPostComposerRepository
-
-private fun PendingPostMutationState.toOptimisticState(): ProfilePostOptimisticState {
-    return when (this) {
-        PendingPostMutationState.FAILED -> ProfilePostOptimisticState.FAILED
-        PendingPostMutationState.PENDING,
-        PendingPostMutationState.UPLOADING,
-        PendingPostMutationState.SYNCING,
-        PendingPostMutationState.DONE,
-        PendingPostMutationState.CANCELED -> ProfilePostOptimisticState.PENDING
-    }
-}
-
-private fun PendingPostMutationState.toSyncState(): ProfilePostSyncState {
-    return when (this) {
-        PendingPostMutationState.PENDING -> ProfilePostSyncState.PENDING
-        PendingPostMutationState.UPLOADING -> ProfilePostSyncState.UPLOADING
-        PendingPostMutationState.SYNCING -> ProfilePostSyncState.SYNCING
-        PendingPostMutationState.FAILED -> ProfilePostSyncState.FAILED
-        PendingPostMutationState.DONE,
-        PendingPostMutationState.CANCELED -> ProfilePostSyncState.PENDING
-    }
-}
-
-private fun PendingPostMutationType.toUiMutationType(): ProfilePostPendingMutationType {
-    return when (this) {
-        PendingPostMutationType.CREATE -> ProfilePostPendingMutationType.CREATE
-        PendingPostMutationType.UPDATE -> ProfilePostPendingMutationType.UPDATE
-        PendingPostMutationType.DELETE -> ProfilePostPendingMutationType.DELETE
-    }
-}
 
 private fun String.toDisplayCategoryTitle(): String {
     return split('_', '-')

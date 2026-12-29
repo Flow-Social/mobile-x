@@ -148,6 +148,7 @@ fun SwipeBackOverlay(
     canClose: (() -> Boolean)? = null,
     entryKey: Any? = null,
     animateIn: Boolean = true,
+    gesturesEnabled: Boolean = true,
     content: @Composable () -> Unit
 ) {
     val coroutineScope = rememberCoroutineScope()
@@ -211,7 +212,7 @@ fun SwipeBackOverlay(
             }
         }
 
-        PlatformBackHandler(enabled = true) {
+        PlatformBackHandler(enabled = gesturesEnabled) {
             if (canClose?.invoke() != false) {
                 animateClose()
             }
@@ -248,7 +249,8 @@ fun SwipeBackOverlay(
                 .onGloballyPositioned { coordinates ->
                     gestureLayerOriginInRoot = coordinates.boundsInRoot().topLeft
                 }
-                .pointerInput(widthPx, thresholdPx, edgeWidthPx, horizontalZoneRegistry) {
+                .pointerInput(widthPx, thresholdPx, edgeWidthPx, horizontalZoneRegistry, gesturesEnabled) {
+                    if (!gesturesEnabled) return@pointerInput
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                         if (isClosing) {

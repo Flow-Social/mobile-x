@@ -11,6 +11,7 @@ import me.floow.domain.data.GetDataError
 import me.floow.domain.data.GetDataResponse
 import me.floow.domain.data.UpdateDataResponse
 import me.floow.domain.data.repos.PostsRepository
+import me.floow.domain.data.repos.PostsPage
 import me.floow.domain.models.Post
 import me.floow.domain.models.PostAuthor
 import me.floow.domain.models.PostContent
@@ -40,17 +41,19 @@ class PostsRepositoryImpl(
 		userId: String,
 		forceNetwork: Boolean,
 		limit: Int,
-		offset: Int
-	): GetDataResponse<List<Post>> {
+		offset: Int,
+		before: String?,
+	): GetDataResponse<PostsPage<Post>> {
 		return when (
 			val response = postsApi.getUserPosts(
 				userId = userId,
 				forceNetwork = forceNetwork,
 				limit = limit,
-				offset = offset
+				offset = offset,
+				before = before,
 			)
 		) {
-			is GetUserPostsResponse.Success -> GetDataResponse.Success(response.posts.map { item -> item.toDomainPost() })
+			is GetUserPostsResponse.Success -> GetDataResponse.Success(PostsPage(response.posts.map { it.toDomainPost() }, response.nextOffset, response.nextCursor))
 			is GetUserPostsResponse.Error -> {
 				logger.d("PostsRepositoryImpl.getUserPosts", "Failure response: $response")
 				GetDataResponse.Error(error = GetDataError.Other)

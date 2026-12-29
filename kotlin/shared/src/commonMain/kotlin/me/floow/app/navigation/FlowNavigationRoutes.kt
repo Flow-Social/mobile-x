@@ -74,7 +74,9 @@ sealed interface FlowSubscreen {
         val peerAvatarUrl: String? = null,
         val isSavedMessages: Boolean = false,
         val anchorMessageId: Long? = null,
+        val forwardDraft: me.floow.shared.chats.ui.ChatForwardDraft? = null,
     ) : FlowSubscreen
+    data class ForwardDestination(val draft: me.floow.shared.chats.ui.ChatForwardDraft) : FlowSubscreen
     data class Profile(
         val userId: String = "self",
         val headerSeed: me.floow.shared.profile.uilogic.ProfileHeaderSeed? = null,
@@ -92,8 +94,9 @@ sealed interface FlowSubscreen {
     data object Settings : FlowSubscreen
 }
 
-data class SubscreenEntry(
+internal data class SubscreenEntry(
     val id: Long,
     val screen: FlowSubscreen,
+    val profileHeaderFlight: ProfileHeaderFlight? = null,
 )
 

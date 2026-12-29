@@ -4,6 +4,7 @@ import me.floow.shared.chats.model.ChatDeliveryState
 import me.floow.shared.chats.model.ChatMessageContent
 import me.floow.shared.chats.model.ChatMessageItemModel
 import me.floow.shared.chats.model.ChatThreadHeaderModel
+import me.floow.shared.chats.model.VideoUploadState
 import me.floow.shared.chats.ui.currentChatEpochMillis
 
 class ChatTimelineReducer {
@@ -173,6 +174,8 @@ class ChatTimelineReducer {
 			}
 		}
 
+		if (firstMatch != null && firstMatch.id > 0L && message.id <= 0L) return currentMessages
+
 		val normalizedMessage = if (firstMatch != null) {
 			val preservedContent = mergeMessageContent(firstMatch.content, message.content)
 			val resolvedClientMessageId = message.clientMessageId?.trim()?.takeIf(String::isNotEmpty)
@@ -212,8 +215,11 @@ class ChatTimelineReducer {
 		}
 		if (!inserted) result += normalizedMessage
 
-		return result.sortedBy(ChatMessageItemModel::createdAtMillis)
+		return ordered(result)
 	}
+
+	private fun stagedPathIfStillNeeded(path: String?, remoteUrl: String?, state: VideoUploadState): String? =
+		path?.takeUnless { state == VideoUploadState.Uploaded && !remoteUrl.isNullOrBlank() && it.contains("/pending_posts/chat_") }
 
 	fun mergeMessageContent(existing: ChatMessageContent, incoming: ChatMessageContent): ChatMessageContent {
 		return when {
@@ -223,7 +229,7 @@ class ChatTimelineReducer {
 					?: incoming.localPath
 					?: existing.localPath
 				incoming.copy(
-					localPath = resolvedLocalPath,
+					localPath = stagedPathIfStillNeeded(resolvedLocalPath, incoming.remoteUrl ?: existing.remoteUrl, incoming.uploadState),
 					remoteUrl = incoming.remoteUrl?.takeIf { it.isNotBlank() } ?: existing.remoteUrl,
 					width = if (existing.width > 0) existing.width else incoming.width,
 					height = if (existing.height > 0) existing.height else incoming.height,
@@ -238,12 +244,12 @@ class ChatTimelineReducer {
 					?: incoming.localPath
 					?: existing.localPath
 				incoming.copy(
-					localPath = resolvedLocalPath,
+					localPath = stagedPathIfStillNeeded(resolvedLocalPath, incoming.remoteUrl ?: existing.remoteUrl, incoming.uploadState),
 					remoteUrl = incoming.remoteUrl?.takeIf { it.isNotBlank() } ?: existing.remoteUrl,
 					width = if (incoming.width > 0) incoming.width else existing.width,
 					height = if (incoming.height > 0) incoming.height else existing.height,
 					durationMs = if (incoming.durationMs > 0) incoming.durationMs else existing.durationMs,
-					thumbnailPath = incoming.thumbnailPath ?: existing.thumbnailPath,
+					thumbnailPath = stagedPathIfStillNeeded(incoming.thumbnailPath ?: existing.thumbnailPath, incoming.remoteUrl ?: existing.remoteUrl, incoming.uploadState),
 					remoteThumbnailUrl = incoming.remoteThumbnailUrl ?: existing.remoteThumbnailUrl,
 				)
 			}
@@ -253,7 +259,7 @@ class ChatTimelineReducer {
 					?: incoming.localPath
 					?: existing.localPath
 				incoming.copy(
-					localPath = resolvedLocalPath,
+					localPath = stagedPathIfStillNeeded(resolvedLocalPath, incoming.remoteUrl ?: existing.remoteUrl, incoming.uploadState),
 					remoteUrl = incoming.remoteUrl?.takeIf { it.isNotBlank() } ?: existing.remoteUrl,
 					durationMs = if (incoming.durationMs > 0) incoming.durationMs else existing.durationMs,
 					waveform = if (incoming.waveform.isNotEmpty()) incoming.waveform else existing.waveform,
@@ -278,12 +284,24 @@ class ChatTimelineReducer {
 		return normalizedClientMessageId?.let { "client:$it" } ?: "id:${message.id}"
 	}
 
+	private val timelineOrder = compareBy<ChatMessageItemModel> { it.id <= 0 }
+		.thenBy { if (it.id > 0) it.id else 0L }
+		.thenBy { if (it.id <= 0) it.createdAtMillis else 0L }
+		.thenByDescending { it.id }
+
+	private fun ordered(messages: List<ChatMessageItemModel>): List<ChatMessageItemModel> {
+		for (i in 1 until messages.size) {
+			if (timelineOrder.compare(messages[i - 1], messages[i]) > 0) return messages.sortedWith(timelineOrder)
+		}
+		return messages
+	}
+
 	fun mergeMessages(
 		messages: List<ChatMessageItemModel>,
 		inFlightEdits: Map<Long, String> = emptyMap(),
 	): List<ChatMessageItemModel> {
 		if (messages.size <= 1) return messages
-		val merged = ArrayList<ChatMessageItemModel>(messages.size)
+		val merged = ArrayList<ChatMessageItemModel?>(messages.size)
 		val indexByServerId = HashMap<Long, Int>(messages.size)
 		val indexByClientMessageId = HashMap<String, Int>(messages.size)
 		messages.forEach { incoming ->
@@ -297,7 +315,23 @@ class ChatTimelineReducer {
 				if (incoming.id > 0L) indexByServerId[incoming.id] = nextIndex
 				clientMessageId?.let { indexByClientMessageId[it] = nextIndex }
 			} else {
-				val existing = merged[existingIndex]
+				var existing = checkNotNull(merged[existingIndex])
+				if (serverIndex != null && clientIndex != null && serverIndex != clientIndex) {
+					// A later keyed ACK can bridge a previously unkeyed server row and its optimistic row.
+					val pending = merged[clientIndex]
+					if (pending != null && pending.id <= 0L) {
+						existing = existing.copy(
+							createdAtMillis = pending.createdAtMillis,
+							content = mergeMessageContent(pending.content, existing.content),
+						)
+						merged[clientIndex] = null
+					}
+				}
+				if (existing.id > 0 && incoming.id <= 0) {
+					// A stale local optimistic item must never replace a confirmed server row.
+					merged[existingIndex] = existing.copy(content = mergeMessageContent(incoming.content, existing.content))
+					return@forEach
+				}
 				val preservedContent = mergeMessageContent(existing.content, incoming.content)
 				val resolvedClientMessageId = incoming.clientMessageId?.trim()?.takeIf(String::isNotEmpty)
 					?: existing.clientMessageId?.trim()?.takeIf(String::isNotEmpty)
@@ -329,7 +363,7 @@ class ChatTimelineReducer {
 				existing.clientMessageId?.trim()?.takeIf(String::isNotEmpty)?.let { indexByClientMessageId[it] = existingIndex }
 			}
 		}
-		return merged.sortedBy(ChatMessageItemModel::createdAtMillis)
+		return ordered(merged.filterNotNull())
 	}
 
 	fun mergeFreshSnapshotIntoCurrent(
@@ -343,9 +377,7 @@ class ChatTimelineReducer {
             loadedState.anchorRequestMessageId != null &&
             loadedState.anchorRequestMessageId == current.anchorRequestMessageId
 		return loadedState.copy(
-			messages = current.messages
-				.filter(::isLocalOutgoingPending)
-				.fold(loadedState.messages) { messages, pending -> upsertMessage(messages, pending) },
+			messages = mergeMessages(loadedState.messages + current.messages.filter(::isLocalOutgoingPending)),
 			pinnedMessages = loadedState.pinnedMessages.ifEmpty { current.pinnedMessages },
 			input = current.input,
 			replyDraft = current.replyDraft,

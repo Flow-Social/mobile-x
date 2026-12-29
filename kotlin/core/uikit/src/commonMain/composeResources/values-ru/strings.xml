@@ -12,4 +12,9 @@
     <string name="chat_menu_retry">Повторить</string>
     <string name="chat_menu_select">Выбрать</string>
     <string name="chat_recording_cancel">ОТМЕНА</string>
+    <string name="chat_delivery_sending">Сообщение отправляется</string>
+    <string name="chat_delivery_failed">Сообщение не отправлено</string>
+    <string name="chat_delivery_sent">Сообщение отправлено</string>
+    <string name="chat_delivery_read">Сообщение прочитано</string>
+    <string name="chat_delivery_retry">Повторить отправку сообщения</string>
 </resources>

@@ -38,19 +38,29 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
 
     override init() {
         super.init()
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(appIconPreferenceChanged),
-            name: UserDefaults.didChangeNotification,
-            object: nil
-        )
+        UserDefaults.standard.addObserver(self, forKeyPath: appIconPreferenceKey, options: [.new], context: nil)
     }
 
-    @objc private func appIconPreferenceChanged() {
+    deinit {
+        UserDefaults.standard.removeObserver(self, forKeyPath: appIconPreferenceKey)
+    }
+
+    override func observeValue(forKeyPath keyPath: String?, of object: Any?, change: [NSKeyValueChangeKey: Any]?, context: UnsafeMutableRawPointer?) {
+        guard keyPath == appIconPreferenceKey else {
+            super.observeValue(forKeyPath: keyPath, of: object, change: change, context: context)
+            return
+        }
+        appIconPreferenceChanged()
+    }
+
+    private func appIconPreferenceChanged() {
         let mode = UserDefaults.standard.string(forKey: appIconPreferenceKey) ?? "DEFAULT"
         let iconName: String? = mode == "DARK" ? "AppIconDark" : mode == "HALLOWEEN" ? "AppIconHalloween" : mode == "CHRISTMAS" ? "AppIconChristmas" : nil
-        guard UIApplication.shared.supportsAlternateIcons else { return }
-        UIApplication.shared.setAlternateIconName(iconName)
+        DispatchQueue.main.async {
+            let application = UIApplication.shared
+            guard application.supportsAlternateIcons, application.alternateIconName != iconName else { return }
+            application.setAlternateIconName(iconName)
+        }
     }
     func application(
         _ application: UIApplication,
@@ -102,35 +112,16 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
     }
 
     private func handlePushDeepLink(userInfo: [AnyHashable: Any]) {
-        // Direct link or URL parameter
-        if let linkString = userInfo["deep_link"] as? String ?? userInfo["url"] as? String ?? userInfo["link"] as? String {
-            FlowDeepLinkHandlerKt.handleOpenUrl(urlString: linkString)
-            return
+        var fields: [String: String] = [:]
+        for (rawKey, value) in userInfo {
+            guard let key = rawKey as? String else { continue }
+            if let string = value as? String {
+                fields[key] = string
+            } else if let number = value as? NSNumber {
+                fields[key] = number.stringValue
+            }
         }
-
-        // Chat by conversation_id
-        if let conversationId = userInfo["conversation_id"] as? String ?? (userInfo["conversation_id"] as? NSNumber)?.stringValue {
-            FlowDeepLinkHandlerKt.handleOpenUrl(urlString: "floow://chat/\(conversationId)")
-            return
-        }
-
-        // Post by post_id
-        if let postId = userInfo["post_id"] as? String ?? (userInfo["post_id"] as? NSNumber)?.stringValue {
-            FlowDeepLinkHandlerKt.handleOpenUrl(urlString: "floow://post/\(postId)")
-            return
-        }
-
-        // Profile by user_id
-        if let userId = userInfo["user_id"] as? String ?? (userInfo["user_id"] as? NSNumber)?.stringValue {
-            FlowDeepLinkHandlerKt.handleOpenUrl(urlString: "floow://profile/\(userId)")
-            return
-        }
-
-        // Replies / notifications
-        if let type = userInfo["type"] as? String, type == "reply" || type == "replies" {
-            FlowDeepLinkHandlerKt.handleOpenUrl(urlString: "floow://replies")
-            return
-        }
+        FlowDeepLinkHandlerKt.handlePushLink(fields: fields)
     }
 }
 
@@ -143,10 +134,8 @@ struct iOSApp: App {
             ContentView()
                 .onOpenURL { url in
                     let urlString = url.absoluteString
-                    if urlString.contains("code=") && (urlString.contains("googleusercontent.apps") || urlString.contains("oauth")) {
-                        if IosGoogleOAuth.companion.handleCallbackUrl(url: urlString) {
-                            return
-                        }
+                    if IosGoogleOAuth.companion.handleCallbackUrl(url: urlString) {
+                        return
                     }
                     FlowDeepLinkHandlerKt.handleOpenUrl(urlString: urlString)
                 }

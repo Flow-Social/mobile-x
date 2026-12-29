@@ -334,7 +334,7 @@ class DirectChatStateHolderTest {
 		)
 		advanceUntilIdle()
 
-		holder.addLocalVideoCircle(
+		holder.persistLocalVideoCircle(
 			RecordedClip(
 				path = "/tmp/video_circle.mp4",
 				durationMs = 1_500L,
@@ -364,7 +364,7 @@ class DirectChatStateHolderTest {
 		holder.load(request)
 		advanceUntilIdle()
 
-		val uiKey = holder.addLocalVideoCircle(
+		val uiKey = holder.persistLocalVideoCircle(
 			RecordedClip(
 				path = "/tmp/video_circle.mp4",
 				durationMs = 1_200L,
@@ -372,7 +372,7 @@ class DirectChatStateHolderTest {
 				height = 720,
 			)
 		)
-		val clientMessageId = uiKey.removePrefix("cmid_")
+		val clientMessageId = assertNotNull(uiKey)!!.removePrefix("cmid_")
 		val stateAfterInsert = holder.state.value as DirectChatScreenState.HasData
 		val inserted = stateAfterInsert.messages.firstOrNull { it.clientMessageId == clientMessageId }
 		assertNotNull(inserted)
@@ -406,14 +406,14 @@ class DirectChatStateHolderTest {
 		)
 		advanceUntilIdle()
 
-		val clientMessageId = holder.addLocalVideoCircle(
+		val clientMessageId = holder.persistLocalVideoCircle(
 			RecordedClip(
 				path = "/tmp/video_circle_state.mp4",
 				durationMs = 1_500L,
 				width = 360,
 				height = 360,
 			)
-		).removePrefix("cmid_")
+		)!!.removePrefix("cmid_")
 
 		holder.markLocalVideoCircleUploading(clientMessageId)
 		var state = holder.state.value as DirectChatScreenState.HasData
@@ -475,7 +475,7 @@ class DirectChatStateHolderTest {
 				durationMs = 5_000L,
 				waveform = listOf(10, 20, 50, 80, 40),
 			)
-		).removePrefix("cmid_")
+		)!!.removePrefix("cmid_")
 
 		holder.markLocalVoiceUploading(clientMessageId)
 		var state = holder.state.value as DirectChatScreenState.HasData

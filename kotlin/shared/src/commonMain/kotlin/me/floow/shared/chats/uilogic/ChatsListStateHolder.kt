@@ -3,18 +3,29 @@ package me.floow.shared.chats.uilogic
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.receiveAsFlow
 import me.floow.domain.paging.TimelinePagingPolicy
 
 class ChatsListStateHolder(
 	private val repository: ChatsListRepository,
-	private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+	scope: CoroutineScope? = null,
 ) {
+	private val screenScope = CoroutineScope(
+		(scope?.coroutineContext ?: Dispatchers.Default) + SupervisorJob(scope?.coroutineContext?.get(Job))
+	)
+
+	fun dispose() {
+		screenScope.cancel()
+		repository.setVisiblePresencePeerIds(emptyList())
+	}
 	private val initialChats = repository.observeChats().value
 	private val initialPaging = repository.observePagingState().value
 	private var hasLocalData = initialChats != null
@@ -37,7 +48,7 @@ class ChatsListStateHolder(
 	val state: StateFlow<ChatsScreenState> = _state.asStateFlow()
 
 	init {
-		scope.launch {
+		screenScope.launch {
 			combine(
 				repository.observeChats(),
 				repository.observePagingState(),
@@ -70,7 +81,7 @@ class ChatsListStateHolder(
 		if (!hasLocalData && _state.value !is ChatsScreenState.HasData && _state.value !is ChatsScreenState.NoChats) {
 			_state.value = ChatsScreenState.Loading
 		}
-		scope.launch {
+		screenScope.launch {
 			try {
 			repository.refreshChats()
 				.onSuccess { chats ->
@@ -116,7 +127,7 @@ class ChatsListStateHolder(
 		val current = _state.value as? ChatsScreenState.HasData ?: return
 		if (!TimelinePagingPolicy.canRequest(isLoadingMore || current.isLoadingMore, current.hasMore)) return
 		isLoadingMore = true
-		scope.launch {
+		screenScope.launch {
 			try {
 			repository.loadMoreChats()
 				.onFailure {
@@ -139,15 +150,19 @@ class ChatsListStateHolder(
 
 	fun toggleConversationPinned(item: me.floow.shared.chats.model.ChatListItemModel) {
 		val conversationId = item.conversationId?.takeIf { it > 0L } ?: return
-		scope.launch {
+		screenScope.launch {
 			repository.setConversationPinned(conversationId, !item.isPinned)
 		}
 	}
 
-	fun deleteConversation(item: me.floow.shared.chats.model.ChatListItemModel, forEveryone: Boolean) {
-		val conversationId = item.conversationId?.takeIf { it > 0L } ?: return
-		scope.launch {
-			repository.deleteConversation(conversationId, forEveryone)
-		}
-	}
+    private val deletionErrors = kotlinx.coroutines.channels.Channel<Int>(kotlinx.coroutines.channels.Channel.BUFFERED)
+    val deleteFailures = deletionErrors.receiveAsFlow()
+
+    fun deleteConversations(items: List<me.floow.shared.chats.model.ChatListItemModel>, forEveryone: Boolean) {
+        val ids = items.mapNotNull { it.conversationId }.filter { it > 0L }.distinct()
+        screenScope.launch {
+            val failures = ids.count { repository.deleteConversation(it, forEveryone).isFailure }
+            if (failures > 0) deletionErrors.send(failures)
+        }
+    }
 }

@@ -14,6 +14,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -79,6 +80,7 @@ import me.floow.uikit.chat.model.ChatContextMenuAction
 import me.floow.uikit.chat.model.ChatImageItem
 import me.floow.uikit.chat.model.ChatMessage
 import me.floow.uikit.chat.model.ChatScreenConfig
+import me.floow.uikit.chat.model.isReadByPeer
 import me.floow.uikit.chat.model.ImageMessage
 import me.floow.uikit.chat.model.PostPreviewMessage
 import me.floow.uikit.chat.model.PrimaryInMessage
@@ -125,6 +127,7 @@ internal fun LazyItemScope.ChatMessageItemWrapper(
 	onAvatarClick: (ChatMessage) -> Unit,
 	onReply: (ChatMessage) -> Unit,
 	onReplyClick: (ChatMessage) -> Unit,
+	forwardAuthorAction: (Long) -> (() -> Unit)? = { null },
 	onRetrySendClick: ((ChatMessage) -> Unit)?,
 	onImageRetry: ((String) -> Unit)?,
 	onImageCancel: ((String) -> Unit)?,
@@ -207,10 +210,8 @@ internal fun LazyItemScope.ChatMessageItemWrapper(
         }
     }
 
-	val showUnreadDot = isOut &&
-		showUnreadIndicators &&
-		message.id > 0L &&
-		(peerLastReadMessageId == null || message.id > peerLastReadMessageId)
+	val isReadByPeer = isOut && showUnreadIndicators &&
+		message.isReadByPeer(peerLastReadMessageId ?: 0L)
 	val showIncomingAvatar = !isOut && interactionPolicy.showAuthorHeaderForInMessages
 	val showMessageAction = !isSelectionMode && !isOut && !isPostPreview && onMessageActionClick != null
 
@@ -376,12 +377,14 @@ internal fun LazyItemScope.ChatMessageItemWrapper(
 
 
         message.forwardedFrom?.let { name ->
+            val openProfile = if (isSelectionMode) null else forwardAuthorAction(message.id)
             androidx.compose.material3.Text(
                 text = "Переслано от $name",
                 style = androidx.compose.material3.MaterialTheme.typography.labelMedium,
                 color = androidx.compose.material3.MaterialTheme.colorScheme.primary,
                 maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 modifier = Modifier.align(if (isOut) Alignment.End else Alignment.Start)
+                    .then(if (openProfile != null) Modifier.clickable(onClick = openProfile) else Modifier)
                     .padding(horizontal = 18.dp, vertical = 3.dp)
             )
         }
@@ -514,7 +517,7 @@ internal fun LazyItemScope.ChatMessageItemWrapper(
 									ChatMessageTimestamp(
 										message = preview,
 										isOutgoing = false,
-										showUnreadDot = false,
+										isReadByPeer = false,
 										modifier = Modifier.padding(start = 20.dp),
 									)
 								}
@@ -538,7 +541,7 @@ internal fun LazyItemScope.ChatMessageItemWrapper(
 								onRetrySendClick = null,
 								isHighlighted = isRowHighlighted,
 								showAuthorHeaderForInMessages = false,
-								showUnreadDot = false,
+								isReadByPeer = false,
 								config = config,
 								modifier = incomingBubbleModifier,
 								bubbleBoundsModifier = contextMenuHighlightModifier,
@@ -574,7 +577,8 @@ internal fun LazyItemScope.ChatMessageItemWrapper(
 									ChatMessageTimestamp(
 										message = message,
 										isOutgoing = isOut,
-										showUnreadDot = showUnreadDot,
+										isReadByPeer = isReadByPeer,
+										showMessageStatus = config.showMessageStatusIndicators,
 										isOverlay = true,
 										modifier = Modifier
 											.align(Alignment.BottomEnd)
@@ -624,7 +628,8 @@ internal fun LazyItemScope.ChatMessageItemWrapper(
 									ChatMessageTimestamp(
 										message = message,
 										isOutgoing = message.isOutgoing,
-										showUnreadDot = showUnreadDot,
+										isReadByPeer = isReadByPeer,
+										showMessageStatus = config.showMessageStatusIndicators,
 										modifier = flightDetails.chatMessageTimestampPadding(message.isOutgoing),
 									)
 								}
@@ -679,7 +684,8 @@ internal fun LazyItemScope.ChatMessageItemWrapper(
 									ChatMessageTimestamp(
 										message = message,
 										isOutgoing = message.isOutgoing,
-										showUnreadDot = showUnreadDot,
+										isReadByPeer = isReadByPeer,
+										showMessageStatus = config.showMessageStatusIndicators,
 										modifier = flightDetails.chatMessageTimestampPadding(message.isOutgoing),
 									)
 								}
@@ -702,7 +708,7 @@ internal fun LazyItemScope.ChatMessageItemWrapper(
 							onRetrySendClick = if (!isSelectionMode) onRetrySendClick else null,
 							isHighlighted = isRowHighlighted,
 							showAuthorHeaderForInMessages = false,
-							showUnreadDot = showUnreadDot,
+							isReadByPeer = isReadByPeer,
 							showTail = showTail,
 							showTimestamp = showTimestamp,
 							modifier = Modifier,
@@ -743,7 +749,7 @@ internal fun LazyItemScope.ChatMessageItemWrapper(
 							onRetrySendClick = if (!isSelectionMode) onRetrySendClick else null,
 							isHighlighted = isRowHighlighted,
 							showAuthorHeaderForInMessages = showAuthorHeader,
-							showUnreadDot = false,
+							isReadByPeer = false,
 							showReplyPreview = !isSelectionMode,
 							showTail = showTail,
 							showTimestamp = showTimestamp,

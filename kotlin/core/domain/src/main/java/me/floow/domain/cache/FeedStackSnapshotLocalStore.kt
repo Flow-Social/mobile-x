@@ -7,6 +7,14 @@ import me.floow.domain.models.PostImageVariant
 @Serializable
 data class FeedStackSnapshot(
     val items: List<FeedStackSnapshotItem> = emptyList(),
+    val lastUndo: FeedStackUndo? = null,
+)
+
+@Serializable
+data class FeedStackUndo(
+    val item: FeedStackSnapshotItem,
+    val isLiked: Boolean,
+    val clientActionId: String,
 )
 
 @Serializable
@@ -25,6 +33,8 @@ data class FeedStackSnapshotItem(
     val likesCount: Int = 0,
     val commentsCount: Int = 0,
     val recommendationReason: String? = null,
+    val impressionId: String? = null,
+    val restoredByActionId: String? = null,
 )
 
 interface FeedStackSnapshotLocalStore {

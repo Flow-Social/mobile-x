@@ -1,5 +1,7 @@
 package me.floow.shared.profile.uilogic.edit
 
+import me.floow.domain.api.models.AppliedProfileMedia
+
 data class EditableProfileData(
     val name: String,
     val username: String,
@@ -25,8 +27,8 @@ interface ProfileEditorRepository {
         bio: String,
     ): Result<Unit>
 
-    suspend fun updateProfileMedia(
+    suspend fun applyProfileMedia(
         kind: String,
         mediaUrl: String,
-    ): Result<Unit>
+    ): Result<AppliedProfileMedia>
 }

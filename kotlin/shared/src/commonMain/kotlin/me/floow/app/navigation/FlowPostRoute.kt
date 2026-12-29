@@ -31,7 +31,12 @@ import me.floow.uikit.components.media.transfer.PostMediaTransferStore
 import me.floow.uikit.components.media.viewer2.HostedFullscreenImageViewer
 import org.koin.compose.koinInject
 
-private fun Post.toPostScreenModel(): PostScreenModel {
+internal fun Post.toPostScreenModel(seed: PostScreenModel? = null): PostScreenModel {
+    val safeSeed = seed?.takeIf { it.postId == id }
+    // The profile supplied known ownership. A generic posts response does not carry it.
+    val inheritedOwnership = safeSeed?.isSelf == true &&
+        (safeSeed.authorId == author.id || safeSeed.authorId in setOf("me", "self"))
+
     return PostScreenModel(
         postId = id,
         imageUrls = content.imageUrls,
@@ -46,7 +51,9 @@ private fun Post.toPostScreenModel(): PostScreenModel {
         likesCount = likesCount,
         commentsCount = commentsCount,
         commentersPreview = commentersPreview,
-        isSelf = false,
+        createdAtLabel = safeSeed?.createdAtLabel,
+        topBarCreatedAtLabel = safeSeed?.topBarCreatedAtLabel,
+        isSelf = inheritedOwnership,
     )
 }
 
@@ -94,11 +101,13 @@ internal fun FlowPostRoute(
     postId: String,
     presentation: PostPresentation = PostPresentation.ProfileModal,
     cachedPost: Post? = null,
+    initialModel: PostScreenModel? = null,
     onBackClick: () -> Unit,
     onProfileClick: (userId: String) -> Unit,
     onCommentsClick: (postId: String) -> Unit,
     onEditPost: (ProfilePostItem) -> Unit = {},
     onDeletePost: () -> Unit = onBackClick,
+    deletePostRequest: (suspend (String) -> Unit)? = null,
     onPresentFullscreenViewer: ((HostedFullscreenImageViewer?) -> Unit)? = null,
     onPostCached: ((Post) -> Unit)? = null,
     onProfileModalScrollAtTopChanged: (Boolean) -> Unit = {},
@@ -109,16 +118,17 @@ internal fun FlowPostRoute(
     val postMediaTransferStore = koinInject<PostMediaTransferStore>()
     val scope = rememberCoroutineScope()
 
-    var postModel by remember(postId) {
-        val initial = cachedPost?.toPostScreenModel()?.copy(
-            mediaTransferSnapshot = postMediaTransferStore.peek(postId)
-        )
-        mutableStateOf<PostScreenModel?>(initial)
+    val seededModel = initialModel?.takeIf { it.postId == postId }
+    var postModel by remember(postId, seededModel) {
+        val initial = seededModel ?: cachedPost?.toPostScreenModel()
+        mutableStateOf(initial?.copy(
+            mediaTransferSnapshot = initial.mediaTransferSnapshot ?: postMediaTransferStore.peek(postId)
+        ))
     }
     var isLoading by remember(postId) { mutableStateOf(postModel == null) }
     var errorMessage by remember(postId) { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(postId) {
+    LaunchedEffect(postId, seededModel) {
         if (postModel == null) {
             isLoading = true
         }
@@ -135,7 +145,7 @@ internal fun FlowPostRoute(
             is GetDataResponse.Success<Post> -> {
                 val post = res.data
                 onPostCached?.invoke(post)
-                postModel = post.toPostScreenModel().copy(
+                postModel = post.toPostScreenModel(seededModel).copy(
                     mediaTransferSnapshot = postModel?.mediaTransferSnapshot ?: postMediaTransferStore.peek(postId)
                 )
                 isLoading = false
@@ -168,10 +178,14 @@ internal fun FlowPostRoute(
                     )
                     me.floow.shared.platform.systemShareText(url)
                 },
-                onEditPost = { onEditPost(currentModel.toProfilePostItem()) },
-                onDeletePost = {
+                onEditPost = {
+                    if (currentModel.isSelf) onEditPost(currentModel.toProfilePostItem())
+                },
+                onDeletePost = delete@{
+                    if (!currentModel.isSelf) return@delete
                     scope.launch {
-                        postsRepository.deletePost(currentModel.postId)
+                        if (deletePostRequest != null) deletePostRequest(currentModel.postId)
+                        else postsRepository.deletePost(currentModel.postId)
                         onDeletePost()
                     }
                 },

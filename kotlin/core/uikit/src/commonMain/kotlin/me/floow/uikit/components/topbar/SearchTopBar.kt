@@ -67,12 +67,12 @@ fun SearchTopBar(
 		) {
 			IconButton(
 				onClick = onBackClick,
-				modifier = Modifier.size(24.dp)
+				modifier = Modifier.size(FlowIconSize.TopBar)
 			) {
 				Icon(
 					painter = painterResource(Res.drawable.nav_back_icon),
 					contentDescription = null,
-					modifier = Modifier.size(FlowIconSize.Default)
+					modifier = Modifier.size(FlowIconSize.TopBar)
 				)
 			}
 

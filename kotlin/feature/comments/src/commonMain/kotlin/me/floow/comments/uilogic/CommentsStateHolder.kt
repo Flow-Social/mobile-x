@@ -8,6 +8,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,6 +23,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import me.floow.domain.auth.AccountWork
 import me.floow.domain.auth.AuthenticationManager
 import me.floow.domain.models.CommentId
 import me.floow.domain.data.GetDataResponse
@@ -61,6 +66,7 @@ class CommentsStateHolder(
 	private val logger: Logger,
 	private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
 	private val pendingCommentStore: PendingCommentStore? = null,
+	private val accountWork: AccountWork? = null,
 ) : CommentsRouteComponent {
 	override fun resolveContextMenuActions(message: ChatMessage): List<ChatContextMenuAction> {
 		return message.resolveDefaultContextMenuActions()
@@ -70,14 +76,18 @@ class CommentsStateHolder(
 	private val activeMutations = mutableSetOf<String>()
 	private val _isInitialTargetResolved = MutableStateFlow(true)
 	private var initialTargetSearchState = InitialTargetSearchState()
+	private val realtimeOwnership = Mutex()
 	private var realtimeJob: Job? = null
+	private var screenVisible = true
 	private var lastRealtimeSeq: Long = 0L
+	private var needsAuthoritativeRealtimeSnapshot = false
 	private var lastHandledResyncSeq: Long = 0L
 	private var visibleAnchor: ChatAnchorRequest? = null
 	private var resyncAnchor: ChatAnchorRequest? = null
 	private var retrySnapshotAnchor: CommentId? = null
 	private var pageDeletes: MutableSet<String>? = null
 	private var snapshotMutations: MutableList<Pair<Long, CommentTimelineMutation>>? = null
+	private val readOwner = accountWork?.currentSession()
 	private var pendingReadUpToSeq: Long? = null
 	private var lastQueuedReadUpToSeq: Long = 0L
 	private var enqueuePendingReadJob: Job? = null
@@ -188,8 +198,8 @@ class CommentsStateHolder(
 		}
 		if (!isSamePost) {
 			realtimeJob?.cancel()
-			realtimeJob = null
 			lastRealtimeSeq = 0L
+			needsAuthoritativeRealtimeSnapshot = false
 			lastHandledResyncSeq = 0L
 			visibleAnchor = null
 			resyncAnchor = null
@@ -348,7 +358,8 @@ class CommentsStateHolder(
 				is GetDataResponse.Success -> {
 					if (_state.value.timelineSessionToken != current.timelineSessionToken) return@launch
 					lastQueuedReadUpToSeq = maxOf(lastQueuedReadUpToSeq, result.data.lastReadSeq)
-					lastRealtimeSeq = maxOf(lastRealtimeSeq, result.data.realtimeSeq)
+					lastRealtimeSeq = if (needsAuthoritativeRealtimeSnapshot) result.data.realtimeSeq else maxOf(lastRealtimeSeq, result.data.realtimeSeq)
+					needsAuthoritativeRealtimeSnapshot = false
 					val acceptedKeys = result.data.items.mapNotNullTo(mutableSetOf()) { it.clientCommentId }
 					val acceptedPending = _state.value.pendingSends.filterValues { it.clientId in acceptedKeys }
 					val localRows = _state.value.comments.filter { it.id in _state.value.pendingSends && it.id !in acceptedPending }
@@ -480,6 +491,10 @@ class CommentsStateHolder(
 				failPage(current, older)
 			} finally {
 				if (pageDeletes === deleted) pageDeletes = null
+				if (_state.value.timelineSessionToken == current.timelineSessionToken && needsAuthoritativeRealtimeSnapshot) {
+					val anchor = resyncAnchor?.messageId?.let(_state.value.commentIdByMessageId::get)
+					loadInitial(anchor?.let(::CommentId))
+				}
 			}
 		}
 	}
@@ -774,7 +789,7 @@ class CommentsStateHolder(
 	}
 
 	override fun onVisibleMessageIdsChanged(visibleMessageIds: Set<Long>) {
-		if (visibleMessageIds.isEmpty()) return
+		if (!screenVisible || visibleMessageIds.isEmpty()) return
 		val current = _state.value
 		if (current.postId.isBlank()) return
 		val readProjection = projectCommentsReadModel(
@@ -819,27 +834,57 @@ class CommentsStateHolder(
 			)
 	}
 
+	override fun setScreenVisible(visible: Boolean) {
+		if (screenVisible == visible) return
+		screenVisible = visible
+		if (!visible) {
+			realtimeJob?.cancel()
+			return
+		}
+		val current = _state.value
+		if (current.postId.isBlank() || current.isLoading) return
+		if (needsAuthoritativeRealtimeSnapshot) {
+			val anchor = resyncAnchor?.messageId?.let(current.commentIdByMessageId::get)?.let(::CommentId)
+			loadInitial(anchor)
+		} else if (current.lastSuccessfulLoadAt > 0) {
+			startRealtimeSubscriptionIfNeeded(current.postId, lastRealtimeSeq)
+		}
+	}
+
 	private fun startRealtimeSubscriptionIfNeeded(postId: String, afterSeq: Long) {
-		if (postId.isBlank()) return
+		if (!screenVisible || postId.isBlank()) return
 		if (realtimeJob?.isActive == true) return
 		lastRealtimeSeq = maxOf(lastRealtimeSeq, afterSeq.coerceAtLeast(0L))
 		realtimeJob = scope.launch {
-			commentsRepository.subscribePostComments(
-				postId = postId,
-				afterSeq = lastRealtimeSeq
-			).collect { event ->
-				if (_state.value.postId != postId) {
-					return@collect
-				}
-				applyRealtimeEvent(event)
-				if (event !is CommentRealtimeEvent.Hello && event !is CommentRealtimeEvent.ResyncRequired) {
-					lastRealtimeSeq = maxOf(lastRealtimeSeq, event.seq)
+			// A fast hide/show must not attach a new transport while cancellation is unwinding.
+			realtimeOwnership.withLock {
+				if (!screenVisible || _state.value.postId != postId) return@withLock
+				commentsRepository.subscribePostComments(
+					postId = postId,
+					afterSeq = lastRealtimeSeq
+				).collect { event ->
+					currentCoroutineContext().ensureActive()
+					if (!screenVisible || _state.value.postId != postId) return@collect
+					applyRealtimeEvent(event)
+					if (event !is CommentRealtimeEvent.Hello && event !is CommentRealtimeEvent.ResyncRequired) {
+						lastRealtimeSeq = maxOf(lastRealtimeSeq, event.seq)
+					}
 				}
 			}
 		}
 	}
 
 	private suspend fun applyRealtimeEvent(event: CommentRealtimeEvent) {
+		if (event is CommentRealtimeEvent.ResyncRequired) {
+			// The cursor is no longer available. HTTP must establish a new
+			// authoritative baseline, which can be lower than the rejected cursor.
+			needsAuthoritativeRealtimeSnapshot = true
+			realtimeJob?.cancel()
+			resyncAnchor = visibleAnchor?.copy(requestToken = currentTimeMillis())
+			val anchor = resyncAnchor?.messageId?.let(_state.value.commentIdByMessageId::get)
+			loadInitial(anchor?.let(::CommentId))
+			return
+		}
 		val decision = reduceCommentRealtimeEvent(
 			state = RealtimeViewCursorState(
 				readCursor = lastQueuedReadUpToSeq,
@@ -906,7 +951,17 @@ class CommentsStateHolder(
 		pendingReadUpToSeq = null
 		if (seqToFlush <= lastQueuedReadUpToSeq) return
 		lastQueuedReadUpToSeq = seqToFlush
-		commentsReadCursorStore.enqueueReadUpTo(postId = postId, readUpToSeq = seqToFlush)
+		enqueueOwnRead(postId, seqToFlush)
+	}
+
+	private suspend fun enqueueOwnRead(postId: String, seq: Long) {
+		val work = accountWork
+		if (work == null) {
+			commentsReadCursorStore.enqueueReadUpTo(postId, seq)
+		} else {
+			val owner = readOwner ?: return
+			work.run(owner) { commentsReadCursorStore.enqueueReadUpTo(postId, seq) }
+		}
 	}
 
 	private fun reportInitialTargetResolution(found: Boolean) {
@@ -960,7 +1015,7 @@ class CommentsStateHolder(
 		val pendingRead = pendingReadUpToSeq
 		if (postId.isNotBlank() && pendingRead != null && pendingRead > lastQueuedReadUpToSeq) {
 			scope.launch(NonCancellable, start = CoroutineStart.UNDISPATCHED) {
-				commentsReadCursorStore.enqueueReadUpTo(postId, pendingRead)
+				enqueueOwnRead(postId, pendingRead)
 			}
 		}
 		scope.cancel()

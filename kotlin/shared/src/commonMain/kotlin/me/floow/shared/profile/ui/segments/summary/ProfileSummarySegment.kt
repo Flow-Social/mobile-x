@@ -29,7 +29,8 @@ fun ProfileSummarySegment(
     description: String?,
     totalLikesReceived: Int,
     statusLabel: String?,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    photoViewerEnabled: Boolean = true,
 ) {
     val pageCount = 2
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { pageCount })
@@ -54,7 +55,8 @@ fun ProfileSummarySegment(
                         displayName = displayName,
                         totalLikesReceived = totalLikesReceived,
                         statusLabel = statusLabel,
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier.fillMaxSize(),
+                        photoViewerEnabled = photoViewerEnabled,
                     )
 
                     1 -> AboutMeProfileSummaryPage(

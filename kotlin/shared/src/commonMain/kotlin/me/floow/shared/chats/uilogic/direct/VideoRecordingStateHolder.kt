@@ -37,18 +37,18 @@ class VideoRecordingStateHolder(
     val previewClip: RecordedClip? get() = currentPreviewClip
 
     var recorder: VideoRecorderBridge? = null
-    /** Called immediately on button release / send to initiate 0ms zero-latency flight */
-    var onInstantFlightTrigger: ((placeholderClip: RecordedClip, sourceBounds: Rect?) -> Unit)? = null
-    /** Called when the recorded clip has finished encoding in the background */
-    var onVideoFinalized: ((RecordedClip) -> Unit)? = null
-    var onVideoFinalizeFailed: (() -> Unit)? = null
-    /** Called with the finalized clip + the circle's source bounds captured at finalize time. */
-    var onVideoReadyForLocalInsertion: ((RecordedClip, Rect?) -> Unit)? = null
+    /** Capture only the visual source before native finalization; no outbox entry yet. */
+    var onFinalizeStarted: (() -> Unit)? = null
+    /** True only when the finalized file and its outbox command have durable ownership. */
+    var onVideoReadyForLocalInsertion: (suspend (RecordedClip, Rect?) -> Boolean)? = null
+    var restoringDraft: Boolean = false
 
-    private var isInstantFlightActive: Boolean = false
+    fun restorePreview(clip: RecordedClip) {
+        if (machineState == MachineState.Idle) presentPreview(clip)
+    }
 
     fun onRecordButtonPress() {
-        if (machineState != MachineState.Idle || _state.value.isActive) return
+        if (machineState != MachineState.Idle || _state.value.isActive || restoringDraft || recorder == null) return
 
         machineState = MachineState.Recording
         pendingPreview = false
@@ -69,11 +69,11 @@ class VideoRecordingStateHolder(
             )
         }
 
+        startRecordingTimer()
         recorder?.startRecording(
             onAudioLevel = ::onAudioLevel,
             onComplete = ::handleFinalize,
         )
-        startRecordingTimer()
     }
 
     fun onSwipeLeft() {
@@ -86,6 +86,7 @@ class VideoRecordingStateHolder(
     }
 
     fun cancelRecording() {
+        if (machineState == MachineState.Sending) return
         val clip = currentPreviewClip
         if (clip != null) {
             recorder?.deleteTempFile(clip.path)
@@ -160,10 +161,7 @@ class VideoRecordingStateHolder(
     fun sendRecordedVideo() {
         val clip = currentPreviewClip
         if (machineState == MachineState.Preview && clip != null) {
-            machineState = MachineState.Sending
-            val sourceBounds = flightSourceBounds
-            onVideoReadyForLocalInsertion?.invoke(clip, sourceBounds)
-            resetToIdle()
+            adoptDraft(clip)
         } else if (machineState == MachineState.Recording || machineState == MachineState.LockedRecording) {
             pendingPreview = false
             finalizeRecording()
@@ -173,6 +171,12 @@ class VideoRecordingStateHolder(
     fun togglePreviewPlayback() {
         if (machineState == MachineState.Preview) {
             _state.update { it.copy(isPreviewPlaying = !it.isPreviewPlaying) }
+        }
+    }
+
+    fun stopPreviewPlayback() {
+        if (machineState == MachineState.Preview) {
+            _state.update { it.copy(isPreviewPlaying = false) }
         }
     }
 
@@ -196,29 +200,13 @@ class VideoRecordingStateHolder(
         machineState = MachineState.Finalizing
         timerJob?.cancel()
 
-        val sourceBounds = flightSourceBounds
-        val filePath = recorder?.currentRecordingFilePath
-        val elapsed = _state.value.elapsedMs
-
-        if (!pendingPreview && filePath != null && onInstantFlightTrigger != null) {
-            isInstantFlightActive = true
-            val placeholderClip = RecordedClip(
-                path = filePath,
-                durationMs = elapsed,
-                width = 720,
-                height = 720,
+        if (!pendingPreview) onFinalizeStarted?.invoke()
+        _state.update {
+            it.copy(
+                mode = VideoRecordingMode.Sending,
+                recordedDurationMs = it.elapsedMs,
+                audioLevel = 0f,
             )
-            onInstantFlightTrigger?.invoke(placeholderClip, sourceBounds)
-            _state.value = VideoRecordingState(maxDurationMs = _state.value.maxDurationMs)
-        } else {
-            isInstantFlightActive = false
-            _state.update {
-                it.copy(
-                    mode = VideoRecordingMode.Sending,
-                    recordedDurationMs = elapsed,
-                    audioLevel = 0f,
-                )
-            }
         }
         recorder?.stopRecording()
     }
@@ -229,57 +217,55 @@ class VideoRecordingStateHolder(
             machineState = MachineState.Finalizing
         }
         if (machineState != MachineState.Finalizing) return
-        val wasInstantFlight = isInstantFlightActive
-        isInstantFlightActive = false
-
         if (clip == null) {
-            if (_state.value.recordedDurationMs < MIN_RECORDING_DURATION_MS && !wasInstantFlight) {
+            if (_state.value.recordedDurationMs < MIN_RECORDING_DURATION_MS) {
                 resetToIdle()
                 return
             }
-            if (wasInstantFlight) {
-                onVideoFinalizeFailed?.invoke()
-                resetToIdle()
-            } else {
-                machineState = MachineState.Failed
-                _state.update { it.copy(mode = VideoRecordingMode.Failed, error = "Ошибка записи") }
-            }
+            machineState = MachineState.Failed
+            _state.update { it.copy(mode = VideoRecordingMode.Failed, error = "Ошибка записи") }
             return
         }
         if (clip.durationMs > 0L && clip.durationMs < MIN_RECORDING_DURATION_MS) {
             recorder?.deleteTempFile(clip.path)
-            if (wasInstantFlight) {
-                onVideoFinalizeFailed?.invoke()
-            }
             resetToIdle()
             return
         }
+        val previewOnly = pendingPreview
+        pendingPreview = false
+        presentPreview(clip)
+        if (!previewOnly) adoptDraft(clip)
+    }
 
-        if (pendingPreview) {
-            pendingPreview = false
-            machineState = MachineState.Preview
-            currentPreviewClip = clip
-            _state.update {
-                it.copy(
-                    mode = VideoRecordingMode.Preview,
-                    recordedDurationMs = clip.durationMs,
-                    previewPath = clip.path,
-                    isPreviewPlaying = true,
-                    audioLevel = 0f,
-                )
-            }
-            return
+    private fun presentPreview(clip: RecordedClip, error: String? = null) {
+        machineState = MachineState.Preview
+        currentPreviewClip = clip
+        _state.update {
+            it.copy(
+                mode = VideoRecordingMode.Preview,
+                recordedDurationMs = clip.durationMs,
+                previewPath = clip.path,
+                isPreviewPlaying = true,
+                audioLevel = 0f,
+                error = error,
+            )
         }
+    }
 
-        if (wasInstantFlight) {
-            onVideoFinalized?.invoke(clip)
-            resetToIdle()
-        } else {
-            machineState = MachineState.Sending
-            // Capture source bounds BEFORE resetting state so consumer sees them.
-            val sourceBounds = flightSourceBounds
-            onVideoReadyForLocalInsertion?.invoke(clip, sourceBounds)
-            resetToIdle()
+    private fun adoptDraft(clip: RecordedClip) {
+        val accept = onVideoReadyForLocalInsertion ?: return
+        val sourceBounds = flightSourceBounds
+        machineState = MachineState.Sending
+        _state.update { it.copy(isPreviewPlaying = false, error = null) }
+        scope.launch {
+            val persisted = try {
+                accept(clip, sourceBounds)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                false
+            }
+            if (persisted) resetToIdle() else presentPreview(clip, "Не удалось сохранить видео. Попробуйте ещё раз.")
         }
     }
 
@@ -288,7 +274,6 @@ class VideoRecordingStateHolder(
         pendingPreview = false
         currentPreviewClip = null
         flightSourceBounds = null
-        isInstantFlightActive = false
         machineState = MachineState.Idle
         _state.value = VideoRecordingState(maxDurationMs = _state.value.maxDurationMs)
     }

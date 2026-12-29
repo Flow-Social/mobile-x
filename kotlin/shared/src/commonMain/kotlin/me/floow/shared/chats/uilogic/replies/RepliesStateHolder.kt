@@ -35,6 +35,9 @@ sealed interface RepliesScreenState {
 		val unreadCount: Int,
 		val unreadBoundaryMessageId: Long? = null,
 		val openAnchorMessageId: Long? = null,
+		val canLoadOlder: Boolean = false,
+		val isLoadingOlder: Boolean = false,
+		val olderLoadFailed: Boolean = false,
 	) : RepliesScreenState
 }
 
@@ -58,11 +61,13 @@ class RepliesStateHolder(
 	private var pendingReadUpToSeq: Long? = null
 	private var pendingOpenAnchorSeq: Long? = null
 	private var loadJob: Job? = null
+	private var olderJob: Job? = null
 
 	fun load(
 		openMode: ChatOpenMode = ChatOpenMode.FROM_UNREAD,
 		anchorSeq: Long? = null,
 	) {
+		olderJob?.cancel()
 		_state.value = RepliesScreenState.Loading
 		loadJob?.cancel()
 		loadJob = scope.launch {
@@ -85,6 +90,7 @@ class RepliesStateHolder(
 							unreadCount = data.unreadCount,
 							unreadBoundaryMessageId = presentation.unreadBoundaryMessageId,
 							openAnchorMessageId = presentation.openAnchorMessageId,
+							canLoadOlder = data.canLoadOlder,
 						)
 					}
 					repository.observe().collect { current ->
@@ -98,6 +104,9 @@ class RepliesStateHolder(
 									current.storedOpenAnchorSeq, openMode, anchorSeq,
 								).unreadBoundaryMessageId,
 								openAnchorMessageId = (previous as? RepliesScreenState.HasData)?.openAnchorMessageId,
+								canLoadOlder = current.canLoadOlder,
+								isLoadingOlder = (previous as? RepliesScreenState.HasData)?.isLoadingOlder == true,
+								olderLoadFailed = (previous as? RepliesScreenState.HasData)?.olderLoadFailed == true,
 							)
 						}
 					}
@@ -110,6 +119,22 @@ class RepliesStateHolder(
 			} catch (error: Exception) {
 				_state.value = RepliesScreenState.Error(error.message ?: "replies load failed")
 			}
+		}
+	}
+
+	fun loadOlder() {
+		val current = _state.value as? RepliesScreenState.HasData ?: return
+		if (!current.canLoadOlder || olderJob?.isActive == true) return
+		_state.update { if (it is RepliesScreenState.HasData) it.copy(isLoadingOlder = true, olderLoadFailed = false) else it }
+		olderJob = scope.launch {
+			val success = try {
+				repository.loadOlder()
+			} catch (cancelled: kotlinx.coroutines.CancellationException) {
+				throw cancelled
+			} catch (_: Exception) {
+				false
+			}
+			_state.update { if (it is RepliesScreenState.HasData) it.copy(isLoadingOlder = false, olderLoadFailed = !success) else it }
 		}
 	}
 
@@ -179,6 +204,9 @@ class RepliesStateHolder(
 	}
 
 	fun dispose() {
+		repository.releaseOlder()
+		olderJob?.cancel()
+		olderJob = null
 		loadJob?.cancel()
 		loadJob = null
 		val pendingRead = pendingReadUpToSeq

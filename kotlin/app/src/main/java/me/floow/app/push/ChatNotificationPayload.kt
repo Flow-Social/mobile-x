@@ -13,7 +13,8 @@ data class ChatNotificationPayload(
 	val isGroup: Boolean,
 	val conversationTitle: String?,
 	val isFallback: Boolean,
-	val source: ChatNotificationSource
+	val source: ChatNotificationSource,
+	val recipientUserId: String? = null
 )
 
 enum class ChatNotificationSource {

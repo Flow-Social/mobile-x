@@ -14,10 +14,15 @@ import kotlinx.cinterop.useContents
 import kotlinx.cinterop.usePinned
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import me.floow.shared.chats.uilogic.direct.newVideoDraftId
+import me.floow.shared.profile.image.IosPendingPostFileStorage
+import me.floow.shared.profile.image.chatOutboxDirectory
 import me.floow.domain.utils.currentTimeMillis
 import me.floow.shared.chats.camera.VideoCirclePreset
 import me.floow.shared.chats.camera.VideoCircleSpec
@@ -25,9 +30,7 @@ import me.floow.shared.chats.uilogic.direct.RecordedClip
 import me.floow.shared.chats.uilogic.direct.RecordedVoiceClip
 import me.floow.shared.chats.uilogic.direct.VideoRecorderBridge
 import platform.AVFAudio.AVAudioRecorder
-import platform.AVFAudio.AVAudioSession
-import platform.AVFAudio.AVAudioSessionCategoryOptionDefaultToSpeaker
-import platform.AVFAudio.AVAudioSessionCategoryPlayAndRecord
+import me.floow.shared.media.IosAudioSessionOwners
 import platform.AVFAudio.AVEncoderBitRateKey
 import platform.AVFAudio.AVFormatIDKey
 import platform.AVFAudio.AVNumberOfChannelsKey
@@ -39,10 +42,14 @@ import platform.AVFoundation.AVAssetWriterStatusCompleted
 import platform.AVFoundation.AVAssetWriterStatusFailed
 import platform.AVFoundation.AVAssetWriterStatusWriting
 import platform.AVFoundation.AVURLAsset
+import platform.AVFoundation.tracksWithMediaType
 import platform.AVFoundation.AVCaptureAudioDataOutput
 import platform.AVFoundation.AVCaptureAudioDataOutputSampleBufferDelegateProtocol
 import platform.AVFoundation.AVCaptureConnection
 import platform.AVFoundation.AVCaptureDevice
+import platform.AVFoundation.videoZoomFactor
+import platform.AVFoundation.minAvailableVideoZoomFactor
+import platform.AVFoundation.maxAvailableVideoZoomFactor
 import platform.AVFoundation.AVCaptureDeviceDiscoverySession
 import platform.AVFoundation.AVCaptureDeviceDiscoverySession.Companion.discoverySessionWithDeviceTypes
 import platform.AVFoundation.AVCaptureDeviceInput
@@ -115,12 +122,7 @@ class IosVoiceRecorder(
         currentFilePath = filePath
         waveformSamples.clear()
 
-        val audioSession = AVAudioSession.sharedInstance()
-        audioSession.setCategory(
-            category = AVAudioSessionCategoryPlayAndRecord,
-            withOptions = AVAudioSessionCategoryOptionDefaultToSpeaker,
-            error = null,
-        )
+        if (!IosAudioSessionOwners.acquire(this, IosAudioSessionOwners.Mode.Recording)) return false
 
         val url = NSURL.fileURLWithPath(filePath)
         val settings: Map<Any?, Any?> = mapOf(
@@ -133,6 +135,7 @@ class IosVoiceRecorder(
         newRecorder.meteringEnabled = true
         val started = newRecorder.record()
         if (!started) {
+            IosAudioSessionOwners.release(this)
             return false
         }
 
@@ -165,9 +168,11 @@ class IosVoiceRecorder(
         recordingJob?.cancel()
         recordingJob = null
 
-        val rec = recorder ?: return null
-        rec.stop()
+        val rec = recorder
+        rec?.stop()
         recorder = null
+        IosAudioSessionOwners.release(this)
+        if (rec == null) return null
 
         val duration = (currentTimeMillis() - startTimeMs).coerceAtLeast(500L)
         val path = currentFilePath ?: return null
@@ -189,6 +194,7 @@ class IosVoiceRecorder(
 
         recorder?.stop()
         recorder = null
+        IosAudioSessionOwners.release(this)
 
         currentFilePath?.let { path ->
             NSFileManager.defaultManager.removeItemAtPath(path, null)
@@ -220,11 +226,14 @@ private fun normalizeWaveformTo48Bars(raw: List<Int>): List<Int> {
 @OptIn(ExperimentalForeignApi::class)
 class IosVideoRecorder(
     override val spec: VideoCircleSpec = VideoCirclePreset.Standard,
+    private val draftScope: String,
 ) : VideoRecorderBridge {
     private val scope = CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.Default)
+    private val draftRoot by lazy { IosPendingPostFileStorage().getBaseDirectory() }
 
     val captureSession = AVCaptureSession().apply {
         sessionPreset = AVCaptureSessionPreset640x480
+        automaticallyConfiguresApplicationAudioSession = false
     }
 
     private var currentCameraPosition = AVCaptureDevicePositionFront
@@ -232,6 +241,7 @@ class IosVideoRecorder(
     private var audioInput: AVCaptureDeviceInput? = null
     private var videoOutput: AVCaptureVideoDataOutput? = null
     private var audioOutput: AVCaptureAudioDataOutput? = null
+    private val cameraQueue = dispatch_queue_create("me.floow.videocircle.camera", null)
     private val recordingQueue = dispatch_queue_create("me.floow.videocircle.recording", null)
     private var sampleBufferDelegate: VideoCircleSampleDelegate? = null
 
@@ -254,18 +264,17 @@ class IosVideoRecorder(
         if (!isSessionConfigured) {
             setupSession()
         }
-        scope.launch(Dispatchers.Default) {
-            if (!captureSession.isRunning()) {
+        dispatch_async(cameraQueue) {
+            if (IosAudioSessionOwners.acquire(this, IosAudioSessionOwners.Mode.Recording) && !captureSession.isRunning()) {
                 captureSession.startRunning()
             }
         }
     }
 
     override fun stopCamera() {
-        scope.launch(Dispatchers.Default) {
-            if (captureSession.isRunning()) {
-                captureSession.stopRunning()
-            }
+        dispatch_async(cameraQueue) {
+            if (captureSession.isRunning()) captureSession.stopRunning()
+            IosAudioSessionOwners.release(this)
         }
     }
 
@@ -343,20 +352,26 @@ class IosVideoRecorder(
         onAudioLevel: (Float) -> Unit,
         onComplete: (RecordedClip?) -> Unit,
     ) {
+        if (!IosAudioSessionOwners.acquire(this, IosAudioSessionOwners.Mode.Recording)) {
+            onComplete(null)
+            return
+        }
         if (!isSessionConfigured) {
             setupSession()
         }
-        scope.launch(Dispatchers.Default) {
-            if (!captureSession.isRunning()) {
+        dispatch_async(cameraQueue) {
+            if (IosAudioSessionOwners.acquire(this, IosAudioSessionOwners.Mode.Recording) && !captureSession.isRunning()) {
                 captureSession.startRunning()
             }
         }
 
-        val fileName = "video_circle_${currentTimeMillis()}.mp4"
-        val filePath = NSTemporaryDirectory() + fileName
+        val draftDir = "$draftRoot/${chatOutboxDirectory(newVideoDraftId(draftScope))}"
+        if (!NSFileManager.defaultManager.createDirectoryAtPath(draftDir, withIntermediateDirectories = true, attributes = null, error = null)) {
+            onComplete(null)
+            return
+        }
+        val filePath = "$draftDir/circle.mp4"
         val fileUrl = NSURL.fileURLWithPath(filePath)
-
-        NSFileManager.defaultManager.removeItemAtPath(filePath, null)
 
         val writer = AVAssetWriter.assetWriterWithURL(fileUrl, AVFileTypeMPEG4, null) ?: run {
             onComplete(null)
@@ -516,11 +531,13 @@ class IosVideoRecorder(
                     width = spec.targetSidePx,
                     height = spec.targetSidePx,
                     thumbnailPath = thumbPath,
+                    draftClientMessageId = path.substringBeforeLast('/').substringAfterLast('/').removePrefix("chat_"),
                 )
                 callback?.invoke(clip)
             } else {
-                runCatching { NSFileManager.defaultManager.removeItemAtPath(path, null) }
-                callback?.invoke(null)
+                // Metadata may be temporarily unreadable after a storage interruption.
+                // Keep the native file for recovery rather than destroying its only copy.
+                callback?.invoke(recoverClip(path))
             }
         }
     }
@@ -566,9 +583,7 @@ class IosVideoRecorder(
             writer.cancelWriting()
         }
 
-        path?.let {
-            NSFileManager.defaultManager.removeItemAtPath(it, null)
-        }
+        path?.let(::deleteTempFile)
         callback?.invoke(null)
     }
 
@@ -627,18 +642,61 @@ class IosVideoRecorder(
         }.getOrNull()
     }
 
-    override fun zoomBy(scaleFactor: Float): Float? = null
-    override fun setZoomRatio(zoomRatio: Float): Float? = null
+    override fun zoomBy(scaleFactor: Float): Float? {
+        val device = videoInput?.device ?: return null
+        return setZoomRatio(device.videoZoomFactor.toFloat() * scaleFactor)
+    }
+
+    override fun setZoomRatio(zoomRatio: Float): Float? {
+        if (!zoomRatio.isFinite()) return null
+        val device = videoInput?.device ?: return null
+        if (!device.lockForConfiguration(null)) return null
+        return try {
+            val min = device.minAvailableVideoZoomFactor
+            val max = device.maxAvailableVideoZoomFactor
+            val target = zoomRatio.toDouble().coerceIn(min, max)
+            device.videoZoomFactor = target
+            target.toFloat()
+        } finally { device.unlockForConfiguration() }
+    }
+
+    override suspend fun recoverDraft(isUnowned: suspend (String) -> Boolean): RecordedClip? = withContext(Dispatchers.IO) {
+        val candidates = NSFileManager.defaultManager.contentsOfDirectoryAtPath(draftRoot, error = null).orEmpty()
+            .filterIsInstance<String>()
+            .filter { it.startsWith("chat_$draftScope") }
+            .sortedDescending()
+        for (dir in candidates) {
+            if (isUnowned(dir.removePrefix("chat_"))) {
+                recoverClip("$draftRoot/$dir/circle.mp4")?.let { return@withContext it }
+            }
+        }
+        null
+    }
+
+    private fun recoverClip(path: String): RecordedClip? = runCatching {
+        val asset = AVURLAsset(uRL = NSURL.fileURLWithPath(path), options = null)
+        val duration = (CMTimeGetSeconds(asset.duration) * 1000).takeIf(Double::isFinite)?.toLong() ?: return null
+        if (duration < 800L || asset.tracksWithMediaType(AVMediaTypeVideo).isEmpty()) return null
+        val thumbnail = path.removeSuffix(".mp4") + "_thumb.jpg"
+        RecordedClip(
+            path, duration, spec.targetSidePx, spec.targetSidePx,
+            thumbnail.takeIf { NSFileManager.defaultManager.fileExistsAtPath(it) },
+            path.substringBeforeLast('/').substringAfterLast('/').removePrefix("chat_"),
+        )
+    }.getOrNull()
 
     override fun deleteTempFile(path: String) {
-        NSFileManager.defaultManager.removeItemAtPath(path, null)
+        val parent = path.substringBeforeLast('/')
+        if (parent.substringBeforeLast('/') == draftRoot && parent.substringAfterLast('/').startsWith("chat_$draftScope") &&
+            path.substringAfterLast('/') == "circle.mp4"
+        ) NSFileManager.defaultManager.removeItemAtPath(parent, null)
     }
 
     fun release() {
-        scope.launch(Dispatchers.Default) {
-            if (captureSession.isRunning()) {
-                captureSession.stopRunning()
-            }
+        dispatch_async(recordingQueue) { internalStopRecording() }
+        dispatch_async(cameraQueue) {
+            if (captureSession.isRunning()) captureSession.stopRunning()
+            IosAudioSessionOwners.release(this)
         }
     }
 
@@ -662,8 +720,10 @@ class IosVideoRecorder(
 @Composable
 actual fun rememberPlatformVideoRecorder(
     spec: VideoCircleSpec,
+    draftScope: String?,
 ): VideoRecorderBridge? {
-    val recorder = remember(spec) { IosVideoRecorder(spec) }
+    if (draftScope == null) return null
+    val recorder = remember(spec, draftScope) { IosVideoRecorder(spec, draftScope) }
     DisposableEffect(recorder) {
         onDispose {
             recorder.release()

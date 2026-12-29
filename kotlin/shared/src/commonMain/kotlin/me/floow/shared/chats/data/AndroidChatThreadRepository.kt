@@ -1,14 +1,18 @@
 package me.floow.shared.chats.data
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.launch
 import me.floow.domain.auth.AuthenticationManager
+import me.floow.domain.cache.DirectChatsLocalStore
 import me.floow.database.dao.DirectChatsDao
 import me.floow.domain.data.GetDataError
 import me.floow.domain.network.NetworkMonitor
@@ -21,7 +25,6 @@ import me.floow.domain.models.DirectChatMessage
 import me.floow.domain.models.DirectChatMessageMedia
 import me.floow.domain.models.DirectChatPeer
 import me.floow.domain.models.MessageDeliveryStatus
-import me.floow.domain.utils.Logger
 import me.floow.domain.utils.currentTimeMillis
 import me.floow.shared.chats.model.ChatDeliveryState
 import me.floow.shared.chats.model.ChatMessageContent
@@ -41,12 +44,11 @@ import me.floow.shared.chats.uilogic.session.SharedChatSessionCache
 class AndroidChatThreadRepository(
 	private val chatsRepository: ChatsRepository,
 	private val authenticationManager: AuthenticationManager,
-	private val directMessagesReadCursorStore: me.floow.domain.data.repos.DirectMessagesReadCursorStore,
     private val sessionCache: SharedChatSessionCache,
     private val progressDao: DirectChatsDao,
     private val networkMonitor: NetworkMonitor,
+    private val directChatsLocalStore: DirectChatsLocalStore,
 	private val backgroundScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
-	private val logger: Logger? = null,
 ) : ChatThreadRepository {
     override val networkOnline get() = networkMonitor.isOnline
 
@@ -55,50 +57,51 @@ class AndroidChatThreadRepository(
     private val progress = DirectChatProgress(progressDao, chatsRepository, authenticationManager, networkMonitor, backgroundScope)
 
     override suspend fun loadCachedInitial(request: DirectChatInitialRequest): Result<ChatThreadSnapshot?> = runCatching {
-        val conversation = resolveCachedConversation(request) ?: return@runCatching null
-        val selfUserId = resolveSelfUserId(request, conversation)
-        val header = conversation.toHeader(request, selfUserId)
-        val viewport = openViewport(conversation.id)
-        val readState = progressDao.getReadState(conversation.id)
-        val target = resolveInitialAnchorMessageId(request, viewport, readState?.firstUnreadId ?: conversation.firstUnreadId)
-        val cachedSession = sessionCache.cachedThreadSnapshot(request)
-        val savedRange = viewport.history?.takeIf {
-            if (target != null) target in it.oldestId..it.newestId else !it.hasNewer
-        }
-        val savedRows = savedRange?.let { chatsRepository.getVerifiedWindow(conversation.id, it.oldestId, it.newestId) }.orEmpty()
-        val verified = savedRange != null && savedRows.isNotEmpty() && (target == null || savedRows.any { it.id == target })
-        val snapshot = when {
-            verified && savedRange != null -> ChatThreadSnapshot(
-                conversationId = conversation.id,
-                header = header,
-                messages = savedRows.map { it.toItemModel(selfUserId) },
-                canLoadMore = savedRange.hasOlder,
-                nextBeforeMessageId = savedRows.first().id.takeIf { savedRange.hasOlder },
-                hasNewerMessages = savedRange.hasNewer,
-                peerLastReadMessageId = conversation.peerLastReadMessageId,
-                openAnchorMessageId = target,
-                openAnchorOffsetPx = if (target == viewport.anchorMessageId && request.anchorMessageId == null) viewport.anchorOffsetPx else 0,
-                keepOpenAnchorLocked = target != null,
-                highlightedMessageId = request.anchorMessageId,
-            )
-            target != null -> {
-                // A single cached target is usable offline. Neighbours in Room can be from disjoint pages.
-                chatsRepository.getCachedMessageAnchor(conversation.id, target)
-                    ?.copy(hasOlderMessages = true, hasNewerMessages = true)
-                    ?.toSnapshot(header, selfUserId, request.anchorMessageId, target,
-                        if (target == viewport.anchorMessageId && request.anchorMessageId == null) viewport.anchorOffsetPx else 0, true)
+        chatsRepository.withAccountWork {
+            val conversation = resolveCachedConversation(request) ?: return@withAccountWork null
+            val selfUserId = resolveSelfUserId(request, conversation)
+            val header = conversation.toHeader(request, selfUserId)
+            val viewport = openViewport(conversation.id)
+            val readState = progressDao.getReadState(conversation.id)
+            val target = resolveInitialAnchorMessageId(request, viewport, readState?.firstUnreadId ?: conversation.firstUnreadId)
+            val cachedSession = sessionCache.cachedThreadSnapshot(request)
+            val savedRange = viewport.history?.takeIf {
+                if (target != null) target in it.oldestId..it.newestId else !it.hasNewer
             }
-            request.openMode == ChatOpenMode.FROM_MESSAGE_LINK -> null
-            cachedSession != null && !cachedSession.hasNewerMessages && !cachedSession.provisionalHistory ->
-                cachedSession.copy(openAnchorMessageId = null, openAnchorOffsetPx = 0,
-                    keepOpenAnchorLocked = false, highlightedMessageId = null)
-            else -> loadLatestCachedSnapshot(conversation.id, header, selfUserId, conversation.peerLastReadMessageId, null)
+            val savedRows = savedRange?.let { chatsRepository.getVerifiedWindow(conversation.id, it.oldestId, it.newestId) }.orEmpty()
+            val verified = savedRange != null && savedRows.isNotEmpty() && (target == null || savedRows.any { it.id == target })
+            val snapshot = when {
+                verified && savedRange != null -> ChatThreadSnapshot(
+                    conversationId = conversation.id,
+                    header = header,
+                    messages = savedRows.map { it.toItemModel(selfUserId) },
+                    canLoadMore = savedRange.hasOlder,
+                    nextBeforeMessageId = savedRows.first().id.takeIf { savedRange.hasOlder },
+                    hasNewerMessages = savedRange.hasNewer,
+                    peerLastReadMessageId = conversation.peerLastReadMessageId,
+                    openAnchorMessageId = target,
+                    openAnchorOffsetPx = if (target == viewport.anchorMessageId && request.anchorMessageId == null) viewport.anchorOffsetPx else 0,
+                    keepOpenAnchorLocked = target != null,
+                    highlightedMessageId = request.anchorMessageId,
+                )
+                target != null -> {
+                    // A single cached target is usable offline. Neighbours in Room can be from disjoint pages.
+                    chatsRepository.getCachedMessageAnchor(conversation.id, target)
+                        ?.toSnapshot(header, selfUserId, request.anchorMessageId, target,
+                            if (target == viewport.anchorMessageId && request.anchorMessageId == null) viewport.anchorOffsetPx else 0, true)
+                }
+                request.openMode == ChatOpenMode.FROM_MESSAGE_LINK -> null
+                cachedSession != null && !cachedSession.hasNewerMessages && !cachedSession.provisionalHistory ->
+                    cachedSession.copy(openAnchorMessageId = null, openAnchorOffsetPx = 0,
+                        keepOpenAnchorLocked = false, highlightedMessageId = null)
+                else -> loadLatestCachedSnapshot(conversation.id, header, selfUserId, conversation.peerLastReadMessageId, null)
+            }
+            snapshot?.copy(
+                provisionalHistory = !verified,
+                firstUnreadMessageId = readState?.firstUnreadId ?: conversation.firstUnreadId,
+                lastReadMessageId = maxOf(conversation.lastReadMessageId, readState?.lastReadMessageId ?: 0L),
+            )
         }
-        snapshot?.copy(
-            provisionalHistory = !verified,
-            firstUnreadMessageId = readState?.firstUnreadId ?: conversation.firstUnreadId,
-            lastReadMessageId = maxOf(conversation.lastReadMessageId, readState?.lastReadMessageId ?: 0L),
-        )
     }
 
 	override suspend fun sendMessage(
@@ -140,49 +143,51 @@ class AndroidChatThreadRepository(
 	}
 
     override suspend fun loadInitial(request: DirectChatInitialRequest): Result<ChatThreadSnapshot> = runCatching {
-        val conversation = resolveConversation(request)
-        val selfUserId = resolveSelfUserId(request, conversation)
-        val header = conversation.toHeader(request, selfUserId)
-        val explicitTarget = request.anchorMessageId?.takeIf { request.openMode == ChatOpenMode.FROM_MESSAGE_LINK }
-        val viewport = openViewport(conversation.id)
-        val localRead = progressDao.getReadState(conversation.id)
-        val target = resolveInitialAnchorMessageId(request, viewport, localRead?.firstUnreadId ?: conversation.firstUnreadId)
-        var snapshot: ChatThreadSnapshot? = null
-        if (target != null) {
-            when (val response = chatsRepository.getMessagesAround(conversation.id, target)) {
-                is GetDataResponse.Success -> snapshot = response.data.toSnapshot(
-                    header, selfUserId, explicitTarget, target,
-                    if (explicitTarget == null && target == viewport.anchorMessageId) viewport.anchorOffsetPx else 0, true,
-                )
-                is GetDataResponse.Error -> {
-                    if (response.error != GetDataError.NoData) error("chat history unavailable")
-                    if (explicitTarget != null) throw ChatMessageUnavailableException()
-                }
-            }
-        }
-        if (snapshot == null) {
-            snapshot = loadLatestSnapshot(conversation.id, header, selfUserId, highlightedMessageId = null)
-            val unread = snapshot.firstUnreadMessageId
-            if (request.openMode != ChatOpenMode.LATEST && target == null && unread != null) {
-                snapshot = if (snapshot.messages.any { it.id == unread }) {
-                    snapshot.copy(openAnchorMessageId = unread, keepOpenAnchorLocked = true)
-                } else {
-                    when (val result = chatsRepository.getMessagesAround(conversation.id, unread)) {
-                        is GetDataResponse.Success -> result.data.toSnapshot(header, selfUserId, null, unread, 0, true)
-                        is GetDataResponse.Error -> snapshot
+        chatsRepository.withAccountWork {
+            val conversation = resolveConversation(request)
+            val selfUserId = resolveSelfUserId(request, conversation)
+            val header = conversation.toHeader(request, selfUserId)
+            val explicitTarget = request.anchorMessageId?.takeIf { request.openMode == ChatOpenMode.FROM_MESSAGE_LINK }
+            val viewport = openViewport(conversation.id)
+            val localRead = progressDao.getReadState(conversation.id)
+            val target = resolveInitialAnchorMessageId(request, viewport, localRead?.firstUnreadId ?: conversation.firstUnreadId)
+            var snapshot: ChatThreadSnapshot? = null
+            if (target != null) {
+                when (val response = chatsRepository.getMessagesAround(conversation.id, target)) {
+                    is GetDataResponse.Success -> snapshot = response.data.toSnapshot(
+                        header, selfUserId, explicitTarget, target,
+                        if (explicitTarget == null && target == viewport.anchorMessageId) viewport.anchorOffsetPx else 0, true,
+                    )
+                    is GetDataResponse.Error -> {
+                        if (response.error != GetDataError.NoData) error("chat history unavailable")
+                        if (explicitTarget != null) throw ChatMessageUnavailableException()
                     }
                 }
             }
-        }
-        val confirmed = progressDao.getReadState(conversation.id)
-        snapshot.copy(
-            firstUnreadMessageId = if (confirmed != null) confirmed.firstUnreadId else snapshot.firstUnreadMessageId ?: conversation.firstUnreadId,
-            lastReadMessageId = maxOf(conversation.lastReadMessageId, confirmed?.lastReadMessageId ?: 0L, snapshot.lastReadMessageId),
-        ).also {
-            sessionCache.cacheThreadSnapshot(it.copy(
-                openAnchorMessageId = null, openAnchorOffsetPx = 0, keepOpenAnchorLocked = false, highlightedMessageId = null,
-            ))
-            launchPendingOutgoingRetry(conversation.id)
+            if (snapshot == null) {
+                snapshot = loadLatestSnapshot(conversation.id, header, selfUserId, highlightedMessageId = null)
+                val unread = snapshot.firstUnreadMessageId
+                if (request.openMode != ChatOpenMode.LATEST && target == null && unread != null) {
+                    snapshot = if (snapshot.messages.any { it.id == unread }) {
+                        snapshot.copy(openAnchorMessageId = unread, keepOpenAnchorLocked = true)
+                    } else {
+                        when (val result = chatsRepository.getMessagesAround(conversation.id, unread)) {
+                            is GetDataResponse.Success -> result.data.toSnapshot(header, selfUserId, null, unread, 0, true)
+                            is GetDataResponse.Error -> snapshot
+                        }
+                    }
+                }
+            }
+            val confirmed = progressDao.getReadState(conversation.id)
+            snapshot.copy(
+                firstUnreadMessageId = if (confirmed != null) confirmed.firstUnreadId else snapshot.firstUnreadMessageId ?: conversation.firstUnreadId,
+                lastReadMessageId = maxOf(conversation.lastReadMessageId, confirmed?.lastReadMessageId ?: 0L, snapshot.lastReadMessageId),
+            ).also {
+                currentCoroutineContext().ensureActive()
+                sessionCache.cacheThreadSnapshot(it.copy(
+                    openAnchorMessageId = null, openAnchorOffsetPx = 0, keepOpenAnchorLocked = false, highlightedMessageId = null,
+                ))
+            }
         }
     }
 
@@ -191,7 +196,7 @@ class AndroidChatThreadRepository(
 
     private suspend fun openViewport(conversationId: Long) =
         progress.viewport(conversationId)?.takeIf { it.isBottomPinned || it.anchorMessageId != null }
-            ?: directMessagesReadCursorStore.getOpenViewportSnapshot(conversationId)
+            ?: me.floow.domain.data.repos.DirectChatViewportSnapshot(null, 0, false)
 
     override suspend fun getOpenViewportSnapshot(conversationId: Long): DirectChatOpenViewportSnapshot {
         val snapshot = openViewport(conversationId)
@@ -240,7 +245,7 @@ class AndroidChatThreadRepository(
         val selfUserId = authenticationManager.getSelfUserIdOrNull()
         return ChatThreadPage(
             items = items.map { it.toItemModel(selfUserId) },
-            nextBeforeMessageId = items.minOfOrNull { it.id }?.takeIf { hasOlderMessages },
+            nextBeforeMessageId = items.minimumConfirmedIdForPage(hasOlderMessages),
             canLoadMore = hasOlderMessages,
             peerLastReadMessageId = peerLastReadMessageId,
             hasNewerMessages = hasNewerMessages,
@@ -270,39 +275,148 @@ class AndroidChatThreadRepository(
 		header: ChatThreadHeaderModel,
 		message: ChatMessageItemModel,
 	): Result<Unit> = runCatching {
-		val outgoingContent = when (val content = message.content) {
-			is ChatMessageContent.Image -> content.copy(localPath = stageOutboxFile(message.clientMessageId, content.localPath))
-			is ChatMessageContent.Voice -> content.copy(localPath = stageOutboxFile(message.clientMessageId, content.localPath))
-			is ChatMessageContent.VideoCircle -> content.copy(localPath = stageOutboxFile(message.clientMessageId, content.localPath))
-			else -> content
-		}
-		chatsRepository.storeOutgoingOptimisticMessage(
-			buildOutgoingLocalMessage(
-				conversationId = conversationId,
-				selfUserId = header.selfUserId,
-				text = message.text,
-				clientMessageId = message.clientMessageId,
-				replyToMessageId = message.replyToMessageId,
-				replyToMessageText = message.replyToMessageText,
-				content = outgoingContent,
-				createdAtMillis = message.createdAtMillis,
-				optimisticId = message.id,
-			)
-		)
-		sessionCache.updateThreadMessages(conversationId, transform = { cachedMessages ->
-			upsertCachedMessage(cachedMessages, message)
-		})
+        chatsRepository.withAccountWork {
+            val owner = authenticationManager.getSelfUserIdOrNull()
+            check(authenticationManager.isSignedIn())
+            val id = message.clientMessageId
+            val previous = id?.let { directChatsLocalStore.getOutgoingCommand(it) }
+            val directory = id?.let { me.floow.shared.profile.image.chatOutboxDirectory(it) }
+            val videoPath = (message.content as? ChatMessageContent.VideoCircle)?.localPath
+            // A native recording already owns this durable directory. It can contain the
+            // only copy; never erase it on failed adoption or caller cancellation.
+            val nativeDraft = id?.startsWith("rv_") == true && directory != null &&
+                videoPath?.endsWith("/$directory/circle.mp4") == true
+            if (nativeDraft) {
+                val expectedOwner = requireNotNull(owner)
+                check(header.selfUserId == expectedOwner &&
+                    requireNotNull(id).startsWith(me.floow.shared.chats.uilogic.direct.videoDraftOwnerPrefix(expectedOwner)))
+                if (previous != null) {
+                    check(previous.conversationId == conversationId && previous.localFilePath == videoPath &&
+                        previous.state != me.floow.domain.models.DirectChatOutboxState.CANCELLED) { "Video draft already resolved" }
+                    return@withAccountWork
+                }
+            }
+            var committed = false
+            try {
+                val outgoingContent = when (val content = message.content) {
+                    is ChatMessageContent.Image -> content.copy(localPath = stageOutboxFile(id, content.localPath))
+                    is ChatMessageContent.Voice -> content.copy(localPath = stageOutboxFile(id, content.localPath))
+                    is ChatMessageContent.VideoCircle -> content.copy(localPath = stageOutboxFile(id, content.localPath))
+                    else -> content
+                }
+                currentCoroutineContext().ensureActive()
+                check(authenticationManager.getSelfUserIdOrNull() == owner && authenticationManager.isSignedIn())
+                val outgoing = buildOutgoingLocalMessage(
+                    conversationId = conversationId,
+                    selfUserId = header.selfUserId,
+                    text = message.text,
+                    clientMessageId = id,
+                    replyToMessageId = message.replyToMessageId,
+                    replyToMessageText = message.replyToMessageText,
+                    content = outgoingContent,
+                    createdAtMillis = message.createdAtMillis,
+                    optimisticId = message.id,
+                )
+                if (nativeDraft) {
+                    val media = requireNotNull(outgoing.media)
+                    val path = requireNotNull(media.localPath)
+                    val size = outboxFiles.getFileSize(path)
+                    check(size > 0) { "Video draft could not be read" }
+                    withContext(NonCancellable) {
+                        check(authenticationManager.isSignedIn() && authenticationManager.getSelfUserIdOrNull() == owner)
+                        // This result comes from the Room transaction itself; a second read must
+                        // not turn a successfully adopted recording into a deletable preview.
+                        committed = directChatsLocalStore.enqueueOutgoingMedia(
+                            message = outgoing.copy(media = media.copy(sizeBytes = size)),
+                            localFilePath = path, mediaMimeType = media.mimeType, mediaSizeBytes = size,
+                            mediaDurationMs = media.durationMs, mediaWidth = media.width, mediaHeight = media.height,
+                            mediaWaveform = null, groupId = null, mediaPosition = 0,
+                        )?.state?.let { it != me.floow.domain.models.DirectChatOutboxState.CANCELLED } == true
+                    }
+                } else {
+                    chatsRepository.storeOutgoingOptimisticMessage(outgoing)
+                    committed = id == null || outgoing.media == null || directChatsLocalStore.getOutgoingCommand(id)?.let {
+                        it.conversationId == conversationId && it.state != me.floow.domain.models.DirectChatOutboxState.CANCELLED
+                    } == true
+                }
+                check(committed) { "Не удалось сохранить сообщение" }
+                currentCoroutineContext().ensureActive()
+                sessionCache.updateThreadMessages(conversationId, transform = { cachedMessages ->
+                    upsertCachedMessage(cachedMessages, message)
+                })
+            } finally {
+                if (!committed && !nativeDraft && previous == null && directory != null) withContext(NonCancellable) {
+                    if (directChatsLocalStore.getOutgoingCommand(requireNotNull(id)) == null) {
+                        runCatching { outboxFiles.deleteCommandFiles(directory) }
+                    }
+                }
+            }
+        }
 	}
 
-	private suspend fun stageOutboxFile(clientMessageId: String?, path: String?): String? {
+    override suspend fun forgetCancelledMedia(conversationId: Long, owner: String?, clientIds: Set<String>) {
+        chatsRepository.withAccountWork {
+            if (authenticationManager.getSelfUserIdOrNull() != owner) return@withAccountWork
+            sessionCache.updateThreadMessages(conversationId, transform = { messages ->
+                messages.filterNot { it.id <= 0L && it.clientMessageId in clientIds }
+            })
+        }
+    }
+
+    override suspend fun storeOutgoingImages(
+        conversationId: Long,
+        header: ChatThreadHeaderModel,
+        messages: List<ChatMessageItemModel>,
+        beforeCommit: () -> Boolean,
+    ): Result<Unit> = runCatching {
+        chatsRepository.withAccountWork {
+        val account = authenticationManager.getSelfUserIdOrNull()
+        check(authenticationManager.isSignedIn())
+        val directories = ArrayList<String>(messages.size)
+        var committed = false
+        try {
+            val staged = messages.map { message ->
+                currentCoroutineContext().ensureActive()
+                val id = requireNotNull(message.clientMessageId)
+                val image = message.content as ChatMessageContent.Image
+                directories.add(me.floow.shared.profile.image.chatOutboxDirectory(id))
+                val source = me.floow.shared.media.pipeline.resolveLocalMediaSource(requireNotNull(image.localPath))
+                val path = requireNotNull(stageOutboxFile(id, source, rawImage = true))
+                val local = buildOutgoingLocalMessage(
+                    conversationId, header.selfUserId, message.text, id, message.replyToMessageId,
+                    message.replyToMessageText, image.copy(localPath = path), message.createdAtMillis, message.id,
+                )
+                local.copy(media = local.media?.copy(sizeBytes = outboxFiles.getFileSize(path)))
+            }
+            currentCoroutineContext().ensureActive()
+            withContext(NonCancellable) {
+                check(beforeCommit() && authenticationManager.isSignedIn() &&
+                    authenticationManager.getSelfUserIdOrNull() == account) { "Media send was cancelled" }
+                // Do not clean up staged files if caller cancellation arrives just after Room commits.
+                committed = directChatsLocalStore.enqueueOutgoingImages(staged)
+            }
+            check(committed) { "Could not save this image selection" }
+        } finally {
+            if (!committed) withContext(NonCancellable) {
+                directories.forEach { directory -> runCatching { outboxFiles.deleteCommandFiles(directory) } }
+            }
+        }
+        }
+    }
+
+	private suspend fun stageOutboxFile(clientMessageId: String?, path: String?, rawImage: Boolean = false): String? {
 		if (path.isNullOrBlank()) return path
 		val id = clientMessageId?.takeIf { it.isNotBlank() } ?: error("Missing media message identifier")
 		val directory = me.floow.shared.profile.image.chatOutboxDirectory(id)
 		val cleanPath = path.removePrefix("file://")
-		if (cleanPath.contains("/$directory/")) return cleanPath
+		if (!rawImage && cleanPath.contains("/$directory/")) {
+            check(outboxFiles.getFileSize(cleanPath) > 0L) { "Recorded media is unavailable" }
+            return cleanPath
+        }
 		val extension = cleanPath.substringBefore('?').substringAfterLast('.', "bin").lowercase()
 			.takeIf { it.length in 1..8 && it.all(Char::isLetterOrDigit) } ?: "bin"
-		val staged = outboxFiles.copyFile(directory, "attachment_${kotlin.random.Random.nextLong().toULong()}.$extension", cleanPath)
+		val prefix = if (rawImage) "source" else "attachment"
+		val staged = outboxFiles.copyFile(directory, "${prefix}_${kotlin.random.Random.nextLong().toULong()}.$extension", cleanPath)
 		check(outboxFiles.getFileSize(staged) > 0L) { "Could not copy media into the outbox" }
 		return staged
 	}
@@ -347,16 +461,16 @@ class AndroidChatThreadRepository(
 		}
 	}
 
-	override suspend fun deleteMessagesBatch(conversationId: Long, messageIds: List<Long>): Result<Unit> = runCatching {
-		val idsSet = messageIds.toSet()
-		when (chatsRepository.deleteMessagesBatch(conversationId, messageIds)) {
-			is UpdateDataResponse.Success -> {
+	override suspend fun deleteMessagesBatch(conversationId: Long, messageIds: List<Long>): Result<List<Long>> = runCatching {
+		when (val result = chatsRepository.deleteMessagesBatch(conversationId, messageIds)) {
+			is GetDataResponse.Success -> {
+				val deleted = result.data.toSet()
 				sessionCache.updateThreadMessages(conversationId, transform = { cachedMessages ->
-					cachedMessages.filterNot { it.id in idsSet }
+					cachedMessages.filterNot { it.id in deleted }
 				})
-				Unit
+				result.data
 			}
-			is UpdateDataResponse.Failure -> error("failed to delete messages batch")
+			is GetDataResponse.Error -> error("failed to delete messages batch")
 		}
 	}
 
@@ -403,9 +517,11 @@ class AndroidChatThreadRepository(
     override suspend fun markReadUpTo(conversationId: Long, messageId: Long): Result<Unit> = runCatching {
         if (conversationId <= 0L || messageId <= 0L) return@runCatching
         val accountId = authenticationManager.getSelfUserIdOrNull() ?: return@runCatching
-        chatsRepository.applyLocalReadUpTo(conversationId, messageId)
         progress.enqueue(accountId, conversationId, messageId)
     }
+
+    override suspend fun flushPendingReads(accountId: String): Boolean = progress.flushPendingReads(accountId)
+    override suspend fun stopAccountWork() = progress.stopAccountWork()
 
 	override suspend fun setTyping(conversationId: Long, isTyping: Boolean, action: String): Result<Unit> = runCatching {
 		when (chatsRepository.sendTyping(conversationId, isTyping, action)) {
@@ -456,42 +572,6 @@ class AndroidChatThreadRepository(
 			.filterNot(DirectChatConversation::isSavedMessages)
 			.filter { conversation -> conversation.peer.id == peerUserId }
 			.maxByOrNull(DirectChatConversation::updatedAt)
-	}
-
-	private fun launchPendingOutgoingRetry(conversationId: Long?) {
-		val resolvedConversationId = conversationId?.takeIf { it > 0L } ?: return
-		backgroundScope.launch {
-			val startedAtMillis = currentTimeMillis()
-			logger?.d(
-				tag = "AndroidChatThreadRepository",
-				message = "retryPending start conversationId=$resolvedConversationId",
-			)
-			runCatching {
-				chatsRepository.retryPendingOutgoingMessages(resolvedConversationId, limit = 80)
-			}.onFailure { throwable ->
-				logger?.d(
-					tag = "AndroidChatThreadRepository",
-					message = "retryPending failed conversationId=$resolvedConversationId reason=${throwable.message ?: "unknown"}",
-				)
-			}.onSuccess {
-				logger?.d(
-					tag = "AndroidChatThreadRepository",
-					message = "retryPending done conversationId=$resolvedConversationId durationMs=${currentTimeMillis() - startedAtMillis}",
-				)
-			}
-		}
-	}
-
-	private fun logLoadStage(
-		stage: String,
-		request: DirectChatInitialRequest,
-		startedAtMillis: Long,
-		extra: String,
-	) {
-		logger?.d(
-			tag = "AndroidChatThreadRepository",
-			message = "load stage=$stage durationMs=${currentTimeMillis() - startedAtMillis} peer=${request.peerUserId} requestConversationId=${request.conversationId} $extra",
-		)
 	}
 
 	private fun resolveSelfUserId(
@@ -678,6 +758,9 @@ private fun DirectChatConversation.toHeader(
 	}
 }
 
+private fun List<DirectChatMessage>.minimumConfirmedIdForPage(hasOlderMessages: Boolean): Long? =
+    if (hasOlderMessages) asSequence().map(DirectChatMessage::id).filter { it > 0L }.minOrNull() else null
+
 private fun DirectChatAnchoredMessagesWindow.toSnapshot(
 	header: ChatThreadHeaderModel,
 	selfUserId: String?,
@@ -691,7 +774,7 @@ private fun DirectChatAnchoredMessagesWindow.toSnapshot(
 		header = header,
 		messages = items.map { it.toItemModel(selfUserId) },
 		canLoadMore = hasOlderMessages,
-		nextBeforeMessageId = items.minOfOrNull(DirectChatMessage::id)?.takeIf { hasOlderMessages },
+		nextBeforeMessageId = items.minimumConfirmedIdForPage(hasOlderMessages),
 		peerLastReadMessageId = peerLastReadMessageId,
 		highlightedMessageId = highlightedMessageId,
 		openAnchorMessageId = openAnchorMessageId,
@@ -795,6 +878,7 @@ internal fun DirectChatMessage.toItemModel(selfUserId: String?): ChatMessageItem
 		replyToMessageId = replyToMessageId,
 		replyToMessageText = replyToMessageText,
 		forwardedFrom = forwardedFrom,
+		forwardedUserId = forwardedUserId,
 		isPinned = isPinned,
 		pinnedAtMillis = pinnedAt,
 		isDeleted = false,

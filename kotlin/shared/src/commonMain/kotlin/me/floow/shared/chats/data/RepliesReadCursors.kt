@@ -11,24 +11,27 @@ internal class RepliesReadCursors(
     private val repository: NotificationsRepository,
 ) : NotificationsReadCursorStore {
     private val store = createCommentsReadCursorStorage()
-    private fun key(channel: String, field: String) = "replies:${auth.getSelfUserIdOrNull()}:$channel:$field"
-    override suspend fun getLocalLastReadSeq(channel: String) = store.get(key(channel, "read"))
-    override suspend fun getOpenAnchorSeq(channel: String) = store.get(key(channel, "anchor"))
-    override suspend fun getPendingReadUpTo(channel: String) = store.get(key(channel, "pending"))
+    private fun key(channel: String, field: String) = auth.getSelfUserIdOrNull()?.let { "replies:$it:$channel:$field" }
+    override suspend fun getLocalLastReadSeq(channel: String) = key(channel, "read")?.let { store.get(it) } ?: 0L
+    override suspend fun getOpenAnchorSeq(channel: String) = key(channel, "anchor")?.let { store.get(it) } ?: 0L
+    override suspend fun getPendingReadUpTo(channel: String) = key(channel, "pending")?.let { store.get(it) } ?: 0L
     override suspend fun setLocalLastReadSeq(channel: String, readSeq: Long) {
-        store.set(key(channel, "read"), maxOf(readSeq, getLocalLastReadSeq(channel)))
+        val read = key(channel, "read") ?: return
+        store.set(read, maxOf(readSeq, store.get(read)))
     }
     override suspend fun setOpenAnchorSeq(channel: String, anchorSeq: Long) {
-        store.set(key(channel, "anchor"), anchorSeq)
+        val anchor = key(channel, "anchor") ?: return
+        store.set(anchor, anchorSeq)
     }
     override suspend fun enqueueReadUpTo(channel: String, readUpToSeq: Long) {
-        val pending = key(channel, "pending")
+        val pending = key(channel, "pending") ?: return
         val target = maxOf(store.get(pending), readUpToSeq)
         store.set(pending, target)
         val result = repository.markNotificationsReadUpTo(target, channel)
         if (result is GetDataResponse.Success && store.get(pending) <= result.data) store.remove(pending)
     }
     override suspend fun markPendingReadUpToApplied(channel: String, appliedReadSeq: Long) {
-        if (getPendingReadUpTo(channel) <= appliedReadSeq) store.remove(key(channel, "pending"))
+        val pending = key(channel, "pending") ?: return
+        if (store.get(pending) <= appliedReadSeq) store.remove(pending)
     }
 }

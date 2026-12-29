@@ -3,6 +3,8 @@ package me.floow.shared.feed.ui
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -28,16 +31,25 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
+import org.jetbrains.compose.resources.stringResource
+import me.floow.uikit.theme.FlowIconSize
+import me.floow.shared.post.ui.PostOverflowMenu
+import flow.shared.generated.resources.profile_post_menu_title
+import flow.shared.generated.resources.Res
 import androidx.compose.ui.zIndex
 import me.floow.domain.models.Post
 import me.floow.domain.models.resolvedImageVariants
 import me.floow.domain.models.viewerImageUrls
+import kotlinx.coroutines.Job
 import me.floow.shared.feed.uilogic.SharedFeedScreenState
 import me.floow.shared.image.PrefetchImageUrlsEffect
 import me.floow.shared.preview.PreviewFixtures
@@ -56,6 +68,8 @@ import me.floow.uikit.components.misc.PostActionsSheetContent
 import me.floow.uikit.util.FlowPreview
 import me.floow.uikit.util.Preview
 
+private const val FeedViewerLayer = 2f
+
 @Composable
 internal expect fun rememberNoMorePostsPainter(): androidx.compose.ui.graphics.painter.Painter
 
@@ -65,8 +79,8 @@ internal fun SharedFeedScreen(
     state: SharedFeedScreenState,
     undoAnimationSignal: Long,
     undoAnimationFrom: SharedUndoAnimationFrom,
-    onSkipClick: () -> Unit,
-    onLikeClick: () -> Unit,
+    onSkipClick: (Long) -> Job?,
+    onLikeClick: (Long) -> Job?,
     onDeletePost: (String) -> Unit,
     onProfileClick: (String) -> Unit,
     onProfileTagClick: (String) -> Unit,
@@ -76,6 +90,8 @@ internal fun SharedFeedScreen(
     onEditPost: (ProfilePostItem) -> Unit,
     contentPadding: PaddingValues = PaddingValues(0.dp),
     onRefreshClick: () -> Unit = {},
+    canRecordExposure: Boolean = false,
+    onCardShown: (Long) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     when (state) {
@@ -125,6 +141,8 @@ internal fun SharedFeedScreen(
             onSharePost = onSharePost,
             onEditPost = onEditPost,
             contentPadding = contentPadding,
+            canRecordExposure = canRecordExposure,
+            onCardShown = onCardShown,
             modifier = modifier,
         )
     }
@@ -161,8 +179,8 @@ private fun SharedFeedSuccessState(
     state: SharedFeedScreenState.Success,
     undoAnimationSignal: Long,
     undoAnimationFrom: SharedUndoAnimationFrom,
-    onSkipClick: () -> Unit,
-    onLikeClick: () -> Unit,
+    onSkipClick: (Long) -> Job?,
+    onLikeClick: (Long) -> Job?,
     onDeletePost: (String) -> Unit,
     onProfileClick: (String) -> Unit,
     onProfileTagClick: (String) -> Unit,
@@ -172,6 +190,8 @@ private fun SharedFeedSuccessState(
     onEditPost: (ProfilePostItem) -> Unit,
     contentPadding: PaddingValues,
     modifier: Modifier = Modifier,
+    canRecordExposure: Boolean,
+    onCardShown: (Long) -> Unit,
 ) {
     val feedPrefetchUrls = remember(state.feedItems) {
         state.feedItems
@@ -184,6 +204,7 @@ private fun SharedFeedSuccessState(
         size = FeedPrefetchImageSize,
     )
 
+    var overflowPostId by remember(state.feedItems.firstOrNull()?.entryId, canRecordExposure) { mutableStateOf<String?>(null) }
     var showPostMenuFor by remember { mutableStateOf<Post?>(null) }
     var postToDelete by remember { mutableStateOf<Post?>(null) }
     var viewerPost by remember { mutableStateOf<Post?>(null) }
@@ -322,6 +343,15 @@ private fun SharedFeedSuccessState(
                     undoAnimationSignal = undoAnimationSignal,
                     undoAnimationFrom = undoAnimationFrom,
                     hapticFeedback = hapticFeedback,
+                    canRecordExposure = canRecordFeedExposure(
+                        routeVisible = canRecordExposure,
+                        viewer = isViewerActive,
+                        imageGrid = overlayState != null,
+                        postActions = showPostMenuFor != null,
+                        confirmation = postToDelete != null,
+                        overflow = overflowPostId != null,
+                    ),
+                    onCardShown = onCardShown,
                     onSwipeLeft = onSkipClick,
                     onSwipeRight = onLikeClick,
                     onProfileClick = onProfileClick,
@@ -329,6 +359,18 @@ private fun SharedFeedSuccessState(
                     onPostLinkClick = onPostLinkClick,
                     onCommentsClick = onCommentsClick,
                     onPostMenuClick = { showPostMenuFor = it },
+                    postOverflow = { post, tint, topCard ->
+                        FeedPostOverflow(
+                            post = post,
+                            tint = tint,
+                            enabled = topCard && !isViewerActive && showPostMenuFor == null,
+                            expanded = topCard && overflowPostId == post.id,
+                            onExpandedChange = { expanded -> overflowPostId = if (expanded) post.id else null },
+                            onShare = { onSharePost(post) },
+                            onEdit = { onEditPost(post.toProfilePostItem()) },
+                            onDelete = { postToDelete = post },
+                        )
+                    },
                     onOpenImageOverlay = { post, launchData ->
                         if (isViewerActive) return@FeedSwipeDeck
                         overlayState = SharedFeedOverlayState(
@@ -371,11 +413,6 @@ private fun SharedFeedSuccessState(
                 FlowInlineLoadingIndicator(modifier = Modifier.align(Alignment.CenterHorizontally))
             }
         }
-
-        SharedFeedAnalysisToast(
-            analysisResult = state.lastAnalysisResult,
-            modifier = Modifier.align(Alignment.TopCenter),
-        )
 
         overlayState?.let { currentOverlay ->
             FeedOverlayDialogHost(
@@ -472,7 +509,7 @@ private fun SharedFeedSuccessState(
                             onAction = hostedViewer.onAction,
                             modifier = Modifier
                                 .fillMaxSize()
-                                .zIndex(100f),
+                                .zIndex(FeedViewerLayer),
                         )
                     }
                 }
@@ -486,7 +523,7 @@ private fun SharedFeedSuccessState(
                 onAction = hostedViewer.onAction,
                 modifier = Modifier
                     .fillMaxSize()
-                    .zIndex(100f),
+                    .zIndex(FeedViewerLayer),
             )
         }
     }
@@ -498,8 +535,8 @@ internal fun SharedFeedContent(
     modifier: Modifier = Modifier,
     undoAnimationSignal: Long = 0L,
     undoAnimationFrom: SharedUndoAnimationFrom = SharedUndoAnimationFrom.LEFT,
-    onSkipClick: () -> Unit = {},
-    onLikeClick: () -> Unit = {},
+    onSkipClick: (Long) -> Job? = { null },
+    onLikeClick: (Long) -> Job? = { null },
     onDeletePost: (String) -> Unit = {},
     onProfileClick: (String) -> Unit = {},
     onProfileTagClick: (String) -> Unit = {},
@@ -579,3 +616,38 @@ private fun SharedFeedContentErrorDarkPreview() {
     }
 }
 
+
+@Composable
+private fun FeedPostOverflow(
+    post: Post,
+    tint: Color,
+    enabled: Boolean,
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    onShare: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    Box {
+        Box(
+            modifier = Modifier.size(32.dp).clip(CircleShape)
+                .clickable(enabled = enabled, role = Role.Button) { onExpandedChange(true) },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = me.floow.assetboard.shared.AssetIconsFilledMoreHoriz,
+                contentDescription = stringResource(Res.string.profile_post_menu_title),
+                tint = tint,
+                modifier = Modifier.size(FlowIconSize.Compact),
+            )
+        }
+        PostOverflowMenu(
+            expanded = expanded,
+            canManage = post.author.id == "me",
+            onDismiss = { onExpandedChange(false) },
+            onShare = onShare,
+            onEdit = onEdit,
+            onDelete = onDelete,
+        )
+    }
+}

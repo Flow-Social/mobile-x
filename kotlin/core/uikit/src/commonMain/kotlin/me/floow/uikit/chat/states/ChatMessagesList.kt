@@ -5,14 +5,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.scrollBy
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -57,7 +52,6 @@ import kotlinx.coroutines.launch
 import me.floow.uikit.chat.components.ChatSendFlight
 import me.floow.uikit.chat.components.ChatSendTail
 import me.floow.uikit.chat.components.LocalChatSendTransitions
-import me.floow.uikit.chat.components.DateSeparator
 import me.floow.uikit.chat.model.ChatContextMenuAction
 import me.floow.uikit.chat.model.ChatJumpAlignment
 import me.floow.uikit.chat.model.ChatMessage
@@ -90,8 +84,6 @@ internal class ChatMessagesPositioningState(
 	val keyboardDismissOnUserScrollConnection: NestedScrollConnection,
 	val rowBoundsRegistry: RowBoundsRegistry,
 	val visibleTimelineKeys: Set<Any>,
-	val dateSeparatorVisible: Boolean,
-	val floatingDateLabel: String,
 	val isAtBottom: Boolean,
 	val hasListLayout: Boolean,
 	val isInitialPlacementPending: Boolean,
@@ -223,8 +215,6 @@ internal fun rememberChatMessagesPositioningState(
         onDispose { detach?.invoke() }
     }
 
-	var dateSeparatorVisible by remember(stableSessionKey) { mutableStateOf(false) }
-	var floatingDateLabel by remember(stableSessionKey) { mutableStateOf("") }
 	val coroutineScope = rememberCoroutineScope()
 	val density = LocalDensity.current
 	val focusManager = LocalFocusManager.current
@@ -381,16 +371,6 @@ internal fun rememberChatMessagesPositioningState(
 		return true
 	}
 
-	// Floating date separator visibility
-	LaunchedEffect(lazyListState.isScrollInProgress) {
-		if (lazyListState.isScrollInProgress) {
-			dateSeparatorVisible = floatingDateLabel.isNotBlank()
-		} else {
-			delay(300L)
-			dateSeparatorVisible = false
-		}
-	}
-
 	val isAtBottom by remember {
 		derivedStateOf {
 			if (isReverseLayout) {
@@ -493,16 +473,6 @@ internal fun rememberChatMessagesPositioningState(
 					lazyListState = lazyListState,
                     messageIdByKey = messageIdByKeySnapshot
 				)
-				val firstVisibleDayStartMillis = visibleItems
-					.asSequence()
-					.mapNotNull { item ->
-						when (val timelineItem = timelineItems.getOrNull(item.index)) {
-							is ChatTimelineItem.DateHeader -> timelineItem.dayStartMillis
-							is ChatTimelineItem.MessageRow -> timelineItem.dayStartMillis
-							else -> null
-						}
-					}
-					.firstOrNull()
 				ChatViewportCoordinatorSnapshot(
 					firstVisibleItemIndex = firstVisibleIndex,
 					firstVisibleItemScrollOffset = firstVisibleOffset,
@@ -513,7 +483,6 @@ internal fun rememberChatMessagesPositioningState(
 					viewportAnchorOffsetPx = viewportAnchor.offsetPx,
 					readableIncomingIds = readableIncomingIds,
 					isAtBottom = atBottom,
-					firstVisibleDayStartMillis = firstVisibleDayStartMillis,
 				)
 			}
 		}
@@ -546,9 +515,6 @@ internal fun rememberChatMessagesPositioningState(
 				if (visibleTimelineKeys != snapshot.visibleItemKeys) {
 					visibleTimelineKeys = snapshot.visibleItemKeys
 				}
-				floatingDateLabel = snapshot.firstVisibleDayStartMillis
-					?.let(::getDateSeparatorText)
-					.orEmpty()
 				val visibleKeySet = snapshot.visibleItemKeys.filterIsInstance<String>().toSet()
 				rowBoundsByMessageKey.keys.retainAll(visibleKeySet)
 				bubbleBoundsByMessageKey.keys.removeAll { key ->
@@ -778,8 +744,6 @@ internal fun rememberChatMessagesPositioningState(
 		keyboardDismissOnUserScrollConnection,
 		rowBoundsRegistry,
 		visibleTimelineKeys,
-		dateSeparatorVisible,
-		floatingDateLabel,
 		isAtBottom,
 		hasListLayout,
 		isInitialPlacementPending,
@@ -792,8 +756,6 @@ internal fun rememberChatMessagesPositioningState(
 			keyboardDismissOnUserScrollConnection = keyboardDismissOnUserScrollConnection,
 			rowBoundsRegistry = rowBoundsRegistry,
 			visibleTimelineKeys = visibleTimelineKeys,
-			dateSeparatorVisible = dateSeparatorVisible,
-			floatingDateLabel = floatingDateLabel,
 			isAtBottom = isAtBottom,
 			hasListLayout = hasListLayout,
 			isInitialPlacementPending = isInitialPlacementPending,
@@ -810,6 +772,7 @@ internal fun rememberChatMessagesPositioningState(
 @Composable
 internal fun ChatMessagesList(
 	positioningState: ChatMessagesPositioningState,
+	stickyDate: ChatStickyDateState,
 	timelineItems: List<ChatTimelineItem>,
 	messageLayoutStates: Map<Any, ChatMessageLayoutState>,
 	state: ChatScreenUiState.HasData,
@@ -828,6 +791,7 @@ internal fun ChatMessagesList(
 	onAvatarClick: (ChatMessage) -> Unit,
 	onReply: (ChatMessage) -> Unit,
 	onReplyClick: (ChatMessage) -> Unit,
+	forwardAuthorAction: (Long) -> (() -> Unit)? = { null },
 	onRetrySendClick: ((ChatMessage) -> Unit)?,
 	onImageRetry: ((String) -> Unit)?,
 	onImageCancel: ((String) -> Unit)?,
@@ -894,18 +858,11 @@ internal fun ChatMessagesList(
 		) { index, timelineItem ->
 			when (timelineItem) {
 				is ChatTimelineItem.DateHeader -> {
-					Column(Modifier.chatSendTailOffset(timelineItem.key, currentSend, lazyListState)) {
-						Spacer(Modifier.height(8.dp))
-						Row(
-							horizontalArrangement = Arrangement.Center,
-							modifier = Modifier
-								.fillMaxWidth()
-								.height(32.dp),
-						) {
-							DateSeparator(text = getDateSeparatorText(timelineItem.dayStartMillis))
-						}
-						Spacer(Modifier.height(8.dp))
-					}
+					ChatInFlowDateHeader(
+						dayStartMillis = timelineItem.dayStartMillis,
+						stickyDate = stickyDate,
+						modifier = Modifier.chatSendTailOffset(timelineItem.key, currentSend, lazyListState),
+					)
 				}
 
 				is ChatTimelineItem.MessageRow -> {
@@ -946,6 +903,7 @@ internal fun ChatMessagesList(
 						onAvatarClick = onAvatarClick,
 						onReply = onReply,
 						onReplyClick = onReplyClick,
+						forwardAuthorAction = forwardAuthorAction,
 						onRetrySendClick = onRetrySendClick,
 						onImageRetry = onImageRetry,
 						onImageCancel = onImageCancel,

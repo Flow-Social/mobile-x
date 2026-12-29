@@ -29,7 +29,7 @@ internal class VoiceMediaCacheProvider(context: Context) {
 
     companion object {
         private const val CacheDirName = "media3_voice_cache"
-        private const val CacheSizeBytes = 128L * 1024L * 1024L
+        private const val CacheSizeBytes = me.floow.domain.media.MediaCacheBudget.STREAMED_VOICE_BYTES
 
         private val cacheLock = Any()
         @Volatile

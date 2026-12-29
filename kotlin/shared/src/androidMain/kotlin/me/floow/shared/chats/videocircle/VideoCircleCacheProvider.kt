@@ -29,7 +29,7 @@ class VideoCircleCacheProvider(context: Context) {
 
     companion object {
         private const val CacheDirName = "video_circle_media_cache"
-        private const val CacheSizeBytes = 256L * 1024L * 1024L
+        private const val CacheSizeBytes = me.floow.domain.media.MediaCacheBudget.STREAMED_VIDEO_BYTES
 
         private val cacheLock = Any()
         @Volatile

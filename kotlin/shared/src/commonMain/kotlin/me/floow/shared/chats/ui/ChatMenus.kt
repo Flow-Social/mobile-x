@@ -1,101 +1,105 @@
 package me.floow.shared.chats.ui
 
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.delay
-import me.floow.domain.data.repos.ChatsRepository
-import me.floow.domain.models.DirectChatMessage
-import me.floow.uikit.components.sheet.FlowModalSheetOverlay
-import org.koin.compose.koinInject
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.*
+import me.floow.uikit.components.avatar.NetworkAvatar
+import me.floow.uikit.components.media.FlowImageSource
+import me.floow.uikit.components.menu.FloatingMenuDivider
+import me.floow.uikit.components.menu.FloatingMenuItem
+import me.floow.uikit.components.menu.FloatingOverflowMenu
 
+/** Place inside a Box whose other child is the overflow button. */
 @Composable
-internal fun ChatActionMenu(
-    id: Long, title: String, onClose: () -> Unit,
-    profile: (() -> Unit)? = null, search: (() -> Unit)? = null,
-    download: (() -> Unit)? = null, forward: (() -> Unit)? = null, delete: (() -> Unit)? = null,
+internal fun ChatActionsPopup(
+	expanded: Boolean,
+	onDismiss: () -> Unit,
+	content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
 ) {
-    FlowModalSheetOverlay(entryId = id, onClose = onClose, canDragToDismiss = true,
-        sheetHeightFraction = .36f, minSheetHeight = 270.dp, containerColor = MaterialTheme.colorScheme.surface) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).navigationBarsPadding()) {
-            Text(title, Modifier.fillMaxWidth().then(dragHandleModifier).padding(16.dp),
-                style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            MenuRow("Профиль", Icons.Outlined.Person, profile)
-            MenuRow("Поиск", Icons.Outlined.Search, search)
-            MenuRow("Скачать", Icons.Outlined.FileDownload, download)
-            MenuRow("Переслать", Icons.Outlined.Forward, forward)
-            MenuRow(if (search == null) "Удалить фото" else "Удалить диалог", Icons.Outlined.Delete, delete, true)
-        }
-    }
+	FloatingOverflowMenu(expanded, onDismiss, title = "Действия", content = content)
 }
 
 @Composable
-private fun MenuRow(label: String, image: ImageVector, action: (() -> Unit)?, destructive: Boolean = false) {
-    if (action == null) return
-    val tint = if (destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
-    Row(Modifier.fillMaxWidth().clickable(onClick = action).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(image, null, tint = tint)
-        Text(label, Modifier.padding(start = 14.dp), color = tint, style = MaterialTheme.typography.bodyLarge)
-    }
+internal fun ChatActionItem(
+	label: String,
+	image: Painter,
+	trailing: (@Composable () -> Unit)? = null,
+	destructive: Boolean = false,
+	mirror: Boolean = false,
+	enabled: Boolean = true,
+	onClick: () -> Unit,
+) {
+	FloatingMenuItem(label, image, trailing = trailing, destructive = destructive, mirrorIcon = mirror, enabled = enabled, onClick = onClick)
 }
 
 @Composable
-internal fun ChatSearchSheet(id: Long, close: () -> Unit, jump: (Long) -> Unit) {
-    val chats = koinInject<ChatsRepository>()
-    var query by remember { mutableStateOf("") }
-    val term = query.trim()
-    var hits by remember(term) { mutableStateOf(emptyList<DirectChatMessage>()) }
-    var cursor by remember(term) { mutableStateOf<Long?>(null) }
-    var next by remember(term) { mutableStateOf<Long?>(null) }
-    var loading by remember(term) { mutableStateOf(false) }
-    var failed by remember(term) { mutableStateOf(false) }
-    var attempt by remember(term) { mutableIntStateOf(0) }
-    LaunchedEffect(term, cursor, attempt) {
-        if (term.isEmpty()) return@LaunchedEffect
-        loading = true
-        failed = false
-        if (cursor == null) delay(300)
-        val page = chats.searchMessages(id, term, cursor)
-        if (page == null) failed = true else {
-            hits = (hits + page.items.asReversed()).distinctBy { it.id }
-            next = page.nextBeforeId
-        }
-        loading = false
-    }
-    FlowModalSheetOverlay(entryId = id, onClose = close, canDragToDismiss = true, avoidIme = true,
-        sheetHeightFraction = .78f, containerColor = MaterialTheme.colorScheme.surface) {
-        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).navigationBarsPadding()) {
-            Text("Поиск в чате", Modifier.fillMaxWidth().then(dragHandleModifier).padding(vertical = 16.dp),
-                style = MaterialTheme.typography.titleLarge)
-            OutlinedTextField(query, { query = it.take(256) }, Modifier.fillMaxWidth(),
-                placeholder = { Text("Текст сообщения") }, singleLine = true, shape = RoundedCornerShape(16.dp))
-            if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-            if (!loading && term.isNotEmpty() && hits.isEmpty() && !failed) Text("Ничего не найдено", Modifier.padding(16.dp))
-            LazyColumn {
-                items(hits, key = { it.id }) { item ->
-                    Column(Modifier.fillMaxWidth().clickable { jump(item.id) }.padding(vertical = 12.dp)) {
-                        Text(item.sender.name ?: item.sender.username ?: "Сообщение",
-                            color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
-                        Text(item.text, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                if (!loading && (failed || next != null)) item {
-                    TextButton(onClick = { if (failed) attempt++ else cursor = next }) {
-                        Text(if (failed) "Ошибка поиска. Повторить" else "Показать ещё")
-                    }
-                }
-            }
-        }
-    }
+internal fun DeleteConversationDialog(
+	conversationId: Long,
+	count: Int = 1,
+	title: String,
+	avatarSource: FlowImageSource,
+	onDismiss: () -> Unit,
+	onConfirm: (Boolean) -> Unit,
+) {
+	var deleteForEveryone by remember(conversationId, count) { mutableStateOf(false) }
+	val multiple = count > 1
+    val label = if (multiple) "Удалить чаты ($count)" else "Удалить чат"
+    AlertDialog(
+        shape = RoundedCornerShape(22.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.97f),
+        tonalElevation = 0.dp,
+		onDismissRequest = onDismiss,
+		title = {
+			Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+				if (!multiple) NetworkAvatar(name = title, imageSource = avatarSource, size = 36.dp, shape = CircleShape)
+				Text(label, style = MaterialTheme.typography.titleLarge)
+			}
+		},
+		text = {
+			Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+				Text(if (multiple) "Удалить выбранные чаты и всю переписку? Это действие нельзя отменить." else "Удалить переписку с «$title»? Это действие нельзя отменить.")
+				Row(
+					modifier = Modifier.fillMaxWidth()
+						.toggleable(deleteForEveryone, role = Role.Checkbox, onValueChange = { deleteForEveryone = it })
+						.padding(vertical = 8.dp),
+					horizontalArrangement = Arrangement.spacedBy(12.dp),
+					verticalAlignment = Alignment.CenterVertically,
+				) {
+					Checkbox(checked = deleteForEveryone, onCheckedChange = null)
+					Text(if (multiple) "Также удалить у собеседников" else "Также удалить у собеседника")
+				}
+			}
+		},
+		dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
+		confirmButton = {
+			TextButton(onClick = { onConfirm(deleteForEveryone) }) {
+				Text(label, color = MaterialTheme.colorScheme.error)
+			}
+		},
+	)
+}
+
+@Composable
+internal fun ChatMenuDivider() {
+	FloatingMenuDivider()
 }

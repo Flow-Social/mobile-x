@@ -2,7 +2,6 @@ package me.floow.shared.profile.ui.segments.content
 
 import me.floow.uikit.theme.FlowIconSize
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -14,8 +13,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -28,18 +25,32 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import flow.shared.generated.resources.Res
 import flow.shared.generated.resources.chats_icon
+import flow.shared.generated.resources.profile_post_menu_title
+import flow.shared.generated.resources.profile_post_open
+import flow.shared.generated.resources.profile_post_retry
 import me.floow.shared.profile.ui.model.ProfilePostItem
 import me.floow.shared.profile.uilogic.ProfilePostPendingMutationType
 import me.floow.shared.profile.uilogic.ProfilePostSyncState
@@ -48,17 +59,26 @@ import me.floow.uikit.chat.components.media.MediaTransferOverlay
 import me.floow.uikit.chat.model.MediaTransferActionIcon
 import me.floow.uikit.chat.model.MediaTransferPhase
 import me.floow.uikit.chat.model.MediaTransferUiState
-import me.floow.uikit.components.buttons.BlurGlassButton
 import me.floow.uikit.components.media.transfer.PainterRef
 import me.floow.uikit.components.media.transfer.PostMediaSourceOwner
 import me.floow.uikit.components.media.transfer.PostMediaSourceSnapshot
+import me.floow.uikit.components.menu.FloatingContextMenuForeground
 import org.jetbrains.compose.resources.painterResource
+import org.jetbrains.compose.resources.stringResource
+
+internal val ProfilePostCardCornerRadius = 24.dp
+
+private class ProfilePostCardPosition {
+    var coordinates: LayoutCoordinates? = null
+    var focused = false
+}
 
 @Composable
-fun ProfilePostCard(
+internal fun ProfilePostCard(
     post: ProfilePostItem,
     onClick: (String, PostMediaSourceSnapshot?) -> Unit = { _, _ -> },
-    onLongClick: (String, PostMediaSourceSnapshot?) -> Unit = { _, _ -> },
+    onLongClick: ((String, PostMediaSourceSnapshot?, ProfilePostMenuAnchor) -> Unit)? = null,
+    activeForeground: FloatingContextMenuForeground? = null,
     onRetry: (String) -> Unit = {},
     onCancel: (String) -> Unit = {},
     modifier: Modifier = Modifier
@@ -69,43 +89,82 @@ fun ProfilePostCard(
     var hasResolvedPainter by remember {
         mutableStateOf(false)
     }
-    val backgroundImageBounds = remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    val backgroundImageBounds = remember { mutableStateOf<Rect?>(null) }
+    val position = remember(post.id) { ProfilePostCardPosition() }
+    val focusRequester = remember(post.id) { FocusRequester() }
+    val elevationLayer = rememberGraphicsLayer()
 
-    val isFailed = post.syncState == ProfilePostSyncState.FAILED || post.optimisticState == "FAILED"
+    val isFailed = post.hasFailedUpload()
     val isInteractiveCard = !post.isOptimistic || isFailed
     val isSendingPost = post.isSendingPost()
     Box(
         modifier = modifier
             .aspectRatio(136f / 153f)
-            .clip(RoundedCornerShape(24.dp))
+            .drawWithContent {
+                if (activeForeground == null) {
+                    drawContent()
+                } else {
+                    // Only record the selected card. The overlay draws it in the same Compose root.
+                    elevationLayer.record { this@drawWithContent.drawContent() }
+                    if (!activeForeground.isInForeground) drawLayer(elevationLayer)
+                }
+            }
+            .clip(RoundedCornerShape(ProfilePostCardCornerRadius))
+            .onGloballyPositioned { position.coordinates = it }
             .then(
                 if (isInteractiveCard) {
-                    Modifier.combinedClickable(
-                        onClick = {
-                            if (isFailed) {
-                                onRetry(post.id)
-                            } else {
-                                onClick(
-                                    post.id,
-                                    buildProfilePostSnapshot(
-                                        post = post,
-                                        selectedPainter = painter.takeIf { hasResolvedPainter },
-                                        imageBounds = backgroundImageBounds.value
+                    Modifier
+                        .focusRequester(focusRequester)
+                        .onFocusChanged { position.focused = it.isFocused }
+                        .combinedClickable(
+                            role = Role.Button,
+                            onClickLabel = stringResource(if (isFailed) Res.string.profile_post_retry else Res.string.profile_post_open),
+                            onLongClickLabel = stringResource(Res.string.profile_post_menu_title),
+                            hapticFeedbackEnabled = false,
+                            onClick = {
+                                if (isFailed) {
+                                    onRetry(post.id)
+                                } else {
+                                    onClick(
+                                        post.id,
+                                        buildProfilePostSnapshot(
+                                            post = post,
+                                            selectedPainter = painter.takeIf { hasResolvedPainter },
+                                            imageBounds = backgroundImageBounds.value
+                                        )
                                     )
-                                )
-                            }
-                        },
-                        onLongClick = {
-                            onLongClick(
-                                post.id,
-                                buildProfilePostSnapshot(
-                                    post = post,
-                                    selectedPainter = painter.takeIf { hasResolvedPainter },
-                                    imageBounds = backgroundImageBounds.value
-                                )
-                            )
-                        }
-                    )
+                                }
+                            },
+                            onLongClick = onLongClick?.let { showMenu ->
+                                openMenu@{
+                                    val coordinates = position.coordinates?.takeIf { it.isAttached } ?: return@openMenu
+                                    val bounds = coordinates.boundsInWindow().takeUnless { it.isEmpty } ?: return@openMenu
+                                    val source = Rect(
+                                        offset = coordinates.positionInWindow(),
+                                        size = Size(coordinates.size.width.toFloat(), coordinates.size.height.toFloat()),
+                                    )
+                                    val restoreFocus: (() -> Unit)? = if (position.focused) {
+                                        {
+                                            if (position.coordinates?.isAttached == true) focusRequester.requestFocus()
+                                        }
+                                    } else null
+                                    showMenu(
+                                        post.id,
+                                        buildProfilePostSnapshot(
+                                            post = post,
+                                            selectedPainter = painter.takeIf { hasResolvedPainter },
+                                            imageBounds = backgroundImageBounds.value,
+                                        ),
+                                        ProfilePostMenuAnchor(
+                                            boundsInWindow = bounds,
+                                            sourceBoundsInWindow = source,
+                                            foreground = FloatingContextMenuForeground(elevationLayer),
+                                            restoreFocus = restoreFocus,
+                                        ),
+                                    )
+                                }
+                            },
+                        )
                 } else {
                     Modifier
                 }
@@ -145,7 +204,7 @@ fun ProfilePostCard(
         pendingMediaTransferState(post)?.let { transferState ->
             MediaTransferOverlay(
                 state = transferState,
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(ProfilePostCardCornerRadius),
                 controlSize = 40.dp,
                 modifier = Modifier.fillMaxSize(),
                 onRetry = if (transferState.canRetry) ({ onRetry(post.id) }) else null,
@@ -289,7 +348,7 @@ private fun pendingMediaTransferState(post: ProfilePostItem): MediaTransferUiSta
 private fun buildProfilePostSnapshot(
     post: ProfilePostItem,
     selectedPainter: Painter?,
-    imageBounds: androidx.compose.ui.geometry.Rect?
+    imageBounds: Rect?
 ): PostMediaSourceSnapshot {
     val paintersByIndex = selectedPainter?.let { painter ->
         mapOf(0 to PainterRef(painter))

@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -36,7 +37,7 @@ fun Modifier.chatMessageTimestampPadding(isOutgoing: Boolean): Modifier = this.p
 fun ChatMessageTimestamp(
 	message: ChatMessage,
 	isOutgoing: Boolean,
-	showUnreadDot: Boolean = false,
+	isReadByPeer: Boolean = false,
 	showMessageStatus: Boolean = true,
 	isOverlay: Boolean = false,
 	onRetryClick: (() -> Unit)? = null,
@@ -48,7 +49,7 @@ fun ChatMessageTimestamp(
 		deliveryStatus = message.deliveryStatus,
 		isPinned = message.isPinned,
 		showMessageStatus = showMessageStatus,
-		showUnreadDot = showUnreadDot,
+		isReadByPeer = isReadByPeer,
 		isOverlay = isOverlay,
 		onRetrySendClick = onRetryClick,
 		modifier = modifier,
@@ -62,17 +63,16 @@ fun MessageTimestampRow(
 	deliveryStatus: ChatMessageDeliveryStatus,
 	isPinned: Boolean = false,
 	showMessageStatus: Boolean = true,
-	showUnreadDot: Boolean = false,
+	isReadByPeer: Boolean = false,
 	isOverlay: Boolean = false,
 	onRetrySendClick: (() -> Unit)? = null,
 	modifier: Modifier = Modifier,
 ) {
-	val isRead = !showUnreadDot
-	val contentColor = if (isOverlay) Color.White else Color(0xFF89898D)
+	val contentColor = if (isOverlay) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
 	val containerModifier = if (isOverlay) {
 		modifier
 			.background(
-				color = Color.Black.copy(alpha = 0.50f),
+				color = ChatTimestampOverlayScrim,
 				shape = CircleShape,
 			)
 			.padding(horizontal = 7.dp, vertical = 2.5.dp)
@@ -109,8 +109,9 @@ fun MessageTimestampRow(
 			if (isOutgoing && showMessageStatus) {
 				MessageDeliveryStatusIcon(
 					status = deliveryStatus,
-					isRead = isRead,
-					tint = contentColor,
+					isRead = isReadByPeer,
+					isOverlay = isOverlay,
+					animateSending = true,
 					onRetryClick = onRetrySendClick
 				)
 			}

@@ -121,7 +121,7 @@ internal fun SelectableMessageRow(
 }
 
 @Composable
-internal fun MessageSelectionIndicator(
+fun MessageSelectionIndicator(
 	selected: Boolean,
 	modifier: Modifier = Modifier
 ) {
@@ -179,7 +179,7 @@ internal fun MessageBubble(
 	onRetrySendClick: ((ChatMessage) -> Unit)?,
 	isHighlighted: Boolean,
 	showAuthorHeaderForInMessages: Boolean,
-	showUnreadDot: Boolean,
+	isReadByPeer: Boolean,
 	config: ChatScreenConfig,
 	onProfileTagClick: ((String) -> Unit)? = null,
 	onPostLinkClick: ((String, String) -> Unit)? = null,
@@ -198,7 +198,7 @@ internal fun MessageBubble(
 			onRetrySendClick = onRetrySendClick,
 			isHighlighted = isHighlighted,
 			showAuthorHeaderForInMessages = showAuthorHeaderForInMessages,
-			showUnreadDot = showUnreadDot,
+			isReadByPeer = isReadByPeer,
 			showMessageStatus = config.showMessageStatusIndicators,
 			showReplyPreview = showReplyPreview,
 			showTail = showTail,
@@ -216,7 +216,7 @@ internal fun MessageBubble(
 			onRetrySendClick = onRetrySendClick,
 			isHighlighted = isHighlighted,
 			showAuthorHeaderForInMessages = showAuthorHeaderForInMessages,
-			showUnreadDot = showUnreadDot,
+			isReadByPeer = isReadByPeer,
 			showMessageStatus = config.showMessageStatusIndicators,
 			showReplyPreview = showReplyPreview,
 			showTail = showTail,

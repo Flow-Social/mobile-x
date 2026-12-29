@@ -17,5 +17,6 @@ data class FeedItem(
 	val likesCount: Int = 0,
 	val commentsCount: Int = 0,
 	val commentersPreview: List<String> = emptyList(),
-	val imageVariants: List<PostImageVariant> = emptyList()
+	val imageVariants: List<PostImageVariant> = emptyList(),
+    val impressionId: String? = null,
 )

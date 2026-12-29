@@ -6,6 +6,15 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.coroutineScope
+import me.floow.domain.auth.AuthenticationManager
+import me.floow.domain.auth.models.AuthState
+import me.floow.domain.auth.models.AuthenticationResult
 import kotlinx.coroutines.launch
 import me.floow.app.push.ChatNotificationPayload
 import me.floow.app.push.NotificationPipeline
@@ -19,52 +28,60 @@ class DirectChatsSyncCoordinator(
 	private val notificationPipeline: NotificationPipeline,
 	private val refreshOrchestrator: DirectChatsRefreshOrchestrator,
 	private val logger: Logger,
-	private val currentUserIdProvider: () -> String?
+	private val authenticationManager: AuthenticationManager
 ) {
 	private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 	private var realtimeJob: Job? = null
 	private var isStarted: Boolean = false
 
+	private fun signedToken(state: AuthState = authenticationManager.authenticationStateFlow.value): String? =
+		((state as? AuthState.HasResult)?.authenticationResult as? AuthenticationResult.Success)
+			?.takeUnless { it.isRegistration }?.token
+
 	fun start() {
 		if (isStarted) return
 		isStarted = true
-		scope.launch {
-			chatsRepository.getConversations(limit = 50, cursor = null)
-		}
 		realtimeJob = scope.launch {
-			chatsRepository.subscribeAllConversations(
-				afterSeq = 0L,
-				replayLimit = 200
-			).collect { event ->
-				when (event) {
-					is DirectChatRealtimeEvent.MessageCreated -> {
-						if (event.isReplay) return@collect
-						refreshOrchestrator.onIncomingMessage(
-							conversationId = event.conversationId,
-							source = "ws",
-						)
-						val currentUserId = currentUserIdProvider()
-						if (!currentUserId.isNullOrBlank() && event.message.sender.id == currentUserId) {
-							return@collect
+			combine(authenticationManager.authenticationStateFlow, chatsRepository.accountSessionGeneration ?: flowOf(0L)) { auth, generation ->
+				signedToken(auth) to generation
+			}.distinctUntilChanged()
+				.collectLatest { (token, generation) ->
+					if (token == null) return@collectLatest
+					fun isCurrentSession(): Boolean = signedToken() == token &&
+						(chatsRepository.accountSessionGeneration?.value ?: 0L) == generation
+					coroutineScope {
+						launch {
+							chatsRepository.withAccountWork {
+								if (isCurrentSession()) chatsRepository.getConversations(limit = 50, cursor = null)
+							}
 						}
-						val payload = buildPayloadFromEvent(event)
-						if (payload != null) {
-							notificationPipeline.process(payload, ChatNotificationSource.WS)
+						chatsRepository.subscribeAllConversations(afterSeq = 0L, replayLimit = 200).collect { event ->
+							chatsRepository.withAccountWork {
+								if (!isCurrentSession()) return@withAccountWork
+								when (event) {
+									is DirectChatRealtimeEvent.MessageCreated -> {
+										if (event.isReplay) return@withAccountWork
+										refreshOrchestrator.onIncomingMessage(event.conversationId, "ws")
+										if (!isCurrentSession()) return@withAccountWork
+										val currentUserId = authenticationManager.getSelfUserIdOrNull()
+										if (currentUserId.isNullOrBlank() || event.message.sender.id == currentUserId || event.isMuted) {
+											return@withAccountWork
+										}
+										buildPayloadFromEvent(event)?.let { notificationPipeline.process(it, ChatNotificationSource.WS) }
+									}
+									is DirectChatRealtimeEvent.ResyncRequired -> {
+										logger.d("DirectChatsSyncCoordinator", "realtime_resync_required conversation_id=${event.conversationId}")
+										refreshOrchestrator.onResyncRequired(
+											conversationId = event.conversationId.takeIf { it > 0L },
+											source = "ws_resync",
+										)
+									}
+									else -> Unit
+								}
+							}
 						}
 					}
-					is DirectChatRealtimeEvent.ResyncRequired -> {
-						logger.d(
-							"DirectChatsSyncCoordinator",
-							"realtime_resync_required conversation_id=${event.conversationId}"
-						)
-						refreshOrchestrator.onResyncRequired(
-							conversationId = event.conversationId.takeIf { it > 0L },
-							source = "ws_resync",
-						)
-					}
-					else -> Unit
 				}
-			}
 		}
 	}
 
@@ -95,7 +112,8 @@ class DirectChatsSyncCoordinator(
 			isGroup = false,
 			conversationTitle = null,
 			isFallback = false,
-			source = ChatNotificationSource.WS
+			source = ChatNotificationSource.WS,
+			recipientUserId = authenticationManager.getSelfUserIdOrNull()
 		)
 	}
 

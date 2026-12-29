@@ -227,7 +227,11 @@ class ChatScrollAnchorController(
 		messageId.toLongOrNull()?.let { jumpToMessage(it) }
 	}
 
-    fun jumpToMessage(messageId: Long) {
+    fun jumpToMessage(messageId: Long) = placeMessage(messageId, restoreOffsetPx = null)
+
+    fun restoreViewportAnchor(messageId: Long, offsetPx: Int) = placeMessage(messageId, restoreOffsetPx = offsetPx)
+
+    private fun placeMessage(messageId: Long, restoreOffsetPx: Int?) {
         if (messageId <= 0L) return
         val current = stateFlow.value as? DirectChatScreenState.HasData ?: return
         val generation = invalidateWindow()
@@ -235,12 +239,15 @@ class ChatScrollAnchorController(
         val nextToken = nextAnchorRequestToken()
         if (!current.provisionalHistory && current.messages.any { it.id == messageId }) {
             stateFlow.update { state ->
-                (state as? DirectChatScreenState.HasData)?.copy(
-                    highlightedMessageId = messageId,
+                val data = state as? DirectChatScreenState.HasData ?: return@update state
+                data.copy(
+                    highlightedMessageId = messageId.takeIf { restoreOffsetPx == null },
+                    anchorRequestMessageId = if (restoreOffsetPx != null) messageId else data.anchorRequestMessageId,
+                    anchorRequestOffsetPx = restoreOffsetPx ?: data.anchorRequestOffsetPx,
                     anchorRequestToken = nextToken,
-                    keepAnchorRequest = false,
+                    keepAnchorRequest = restoreOffsetPx != null,
                     isLoadingMore = false,
-                ) ?: state
+                )
             }
             return
         }
@@ -266,9 +273,9 @@ class ChatScrollAnchorController(
                             provisionalHistory = false,
                             isLoadingMore = false,
                             peerLastReadMessageId = maxOf(page.peerLastReadMessageId ?: 0L, state.peerLastReadMessageId),
-                            highlightedMessageId = messageId,
+                            highlightedMessageId = messageId.takeIf { restoreOffsetPx == null },
                             anchorRequestMessageId = messageId,
-                            anchorRequestOffsetPx = 0,
+                            anchorRequestOffsetPx = restoreOffsetPx ?: 0,
                             anchorRequestToken = nextToken,
                             keepAnchorRequest = true,
                         )

@@ -18,6 +18,11 @@ import me.floow.domain.api.models.ChatsUnpinMessageResponse
 import me.floow.domain.api.models.ChatsUpdateMessageResponse
 
 interface ChatsApi {
+    suspend fun forwardBatch(
+        conversationId: Long,
+        units: List<me.floow.domain.models.ChatForwardUnit>,
+        key: String,
+    ): me.floow.domain.api.models.ChatsForwardBatchResponse = me.floow.domain.api.models.ChatsForwardBatchResponse.Unsupported
     suspend fun forwardMessage(conversationId: Long, sourceId: Long, comment: Boolean, hideAuthor: Boolean, key: String): ChatsSendMessageResponse = ChatsSendMessageResponse.Error
     suspend fun searchMessages(conversationId: Long, query: String, beforeId: Long?): ChatsGetMessagesResponse = ChatsGetMessagesResponse.Error
 
@@ -38,6 +43,11 @@ interface ChatsApi {
 		conversationId: Long,
 		forEveryone: Boolean = false
 	): ChatsDeleteConversationResponse
+
+	suspend fun setConversationMuted(
+		conversationId: Long,
+		isMuted: Boolean
+	): ChatsGetConversationResponse
 
 	suspend fun setConversationPinned(
 		conversationId: Long,

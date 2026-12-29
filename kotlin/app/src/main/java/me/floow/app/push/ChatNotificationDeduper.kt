@@ -6,43 +6,24 @@ class ChatNotificationDeduper(
 	private val context: Context
 ) {
 	private val lock = Any()
-	private val recentByConversation = mutableMapOf<Long, MessageMeta>()
+	private val recent = RecipientNotificationIndex()
 
-	fun shouldRender(payload: ChatNotificationPayload): Boolean {
-		synchronized(lock) {
-			if (payload.isFallback && wasSeen(payload.notificationId)) return false
-			val meta = recentByConversation[payload.conversationId] ?: return true
-			val incomingTimestamp = payload.messageTimestampMs
-			if (incomingTimestamp < meta.timestampMs) return false
-			if (incomingTimestamp == meta.timestampMs) {
-				if (payload.messageId < meta.messageId) return false
-				if (payload.messageId == meta.messageId && payload.messageText.hashCode() == meta.textHash) {
-					return false
-				}
-			}
-			return true
-		}
+	fun shouldRender(payload: ChatNotificationPayload): Boolean = synchronized(lock) {
+		val key = recent.seenKey(payload) ?: return@synchronized false
+		if (payload.isFallback && wasSeen(key)) return@synchronized false
+		recent.shouldRender(payload)
 	}
 
 	fun markRendered(payload: ChatNotificationPayload) {
 		synchronized(lock) {
-			val timestamp = payload.messageTimestampMs.takeIf { it > 0L } ?: System.currentTimeMillis()
-			recentByConversation[payload.conversationId] = MessageMeta(
-				messageId = payload.messageId,
-				textHash = payload.messageText.hashCode(),
-				timestampMs = timestamp
-			)
-			storeSeen(payload.notificationId)
+			val key = recent.seenKey(payload) ?: return
+			recent.markRendered(payload)
+			storeSeen(key)
 		}
 	}
 
-	fun wasSeen(notificationId: String): Boolean {
-		synchronized(lock) {
-			val now = System.currentTimeMillis()
-			val entries = readAndPruneEntries(now)
-			return entries.containsKey(notificationId)
-		}
-	}
+	private fun wasSeen(scopedKey: String): Boolean =
+		readAndPruneEntries(System.currentTimeMillis()).containsKey(scopedKey)
 
 	private fun storeSeen(notificationId: String) {
 		val normalized = notificationId.trim()
@@ -100,16 +81,47 @@ class ChatNotificationDeduper(
 		prefs.edit().putString(RECENT_IDS_KEY, packed).apply()
 	}
 
-	private data class MessageMeta(
-		val messageId: Long,
-		val textHash: Int,
-		val timestampMs: Long
-	)
-
 	private companion object {
 		const val PREFS_NAME = "chat_notification_dedup"
-		const val RECENT_IDS_KEY = "recent_notification_ids"
+		const val RECENT_IDS_KEY = "recipient_notification_ids_v2"
 		const val MAX_IDS = 400
 		const val WINDOW_MS = 5 * 60 * 1000L
 	}
+}
+
+/** Pure in-memory part of the production deduper. Caller serializes access with persistence. */
+internal class RecipientNotificationIndex {
+    private data class Conversation(val recipient: String, val id: Long)
+    private data class MessageMeta(val messageId: Long, val textHash: Int, val timestampMs: Long)
+    private val recent = linkedMapOf<Conversation, MessageMeta>()
+
+    fun seenKey(payload: ChatNotificationPayload): String? {
+        val recipient = payload.recipientUserId?.takeIf(String::isNotBlank) ?: return null
+        // Encode delimiter characters used by the legacy preference container.
+        val encoded = java.net.URLEncoder.encode(recipient, "UTF-8")
+        val id = java.net.URLEncoder.encode(payload.notificationId, "UTF-8")
+        return "$encoded:$id"
+    }
+
+    private fun conversation(payload: ChatNotificationPayload): Conversation? =
+        payload.recipientUserId?.takeIf(String::isNotBlank)?.let { Conversation(it, payload.conversationId) }
+
+    fun shouldRender(payload: ChatNotificationPayload): Boolean {
+        val key = conversation(payload) ?: return false
+        val meta = recent[key] ?: return true
+        val incomingTimestamp = payload.messageTimestampMs
+        if (incomingTimestamp < meta.timestampMs) return false
+        if (incomingTimestamp == meta.timestampMs) {
+            if (payload.messageId < meta.messageId) return false
+            if (payload.messageId == meta.messageId && payload.messageText.hashCode() == meta.textHash) return false
+        }
+        return true
+    }
+
+    fun markRendered(payload: ChatNotificationPayload) {
+        val key = conversation(payload) ?: return
+        recent.remove(key)
+        recent[key] = MessageMeta(payload.messageId, payload.messageText.hashCode(), payload.messageTimestampMs)
+        while (recent.size > 400) recent.remove(recent.keys.first())
+    }
 }

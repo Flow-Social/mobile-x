@@ -1,32 +1,25 @@
 package me.floow.shared.chats.ui
 
+import me.floow.uikit.components.media.FlowImageSource
+import me.floow.uikit.chat.common.SelectionTopBar
+import androidx.compose.runtime.LaunchedEffect
 import me.floow.uikit.theme.FlowIconSize
 
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.PushPin
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Checkbox
+import me.floow.uikit.chat.common.chatActionIcon
+import me.floow.uikit.chat.model.ChatContextMenuAction
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -36,18 +29,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import flow.shared.generated.resources.Res
 import flow.shared.generated.resources.blank_girl
 import flow.shared.generated.resources.but_it_will_be_soon_we_promise
 import flow.shared.generated.resources.chat_muted_icon
-import flow.shared.generated.resources.chat_read_icon
-import flow.shared.generated.resources.chat_sent_icon
 import flow.shared.generated.resources.chats_error_generic
 import flow.shared.generated.resources.chats_outgoing_prefix
 import flow.shared.generated.resources.chats_title
@@ -59,7 +48,6 @@ import me.floow.shared.chats.model.ChatListItemVisualType
 import me.floow.shared.chats.uilogic.ChatsScreenState
 import me.floow.shared.preview.PreviewFixtures
 import me.floow.uikit.components.loading.FlowLoadingIndicator
-import me.floow.uikit.components.sheet.FlowModalSheetOverlay
 import me.floow.uikit.components.buttons.SolidOvalIconButton
 import me.floow.uikit.components.topbar.TitleTopBarWithActionButton
 import me.floow.uikit.theme.LocalTypography
@@ -75,124 +63,90 @@ fun SharedChatsScreen(
 	state: ChatsScreenState,
 	onChatClick: (ChatListItemModel) -> Unit,
 	onChatLongClick: (ChatListItemModel) -> Unit = {},
-	onDeleteConversation: (ChatListItemModel, Boolean) -> Unit = { _, _ -> },
+	onDeleteConversation: (List<ChatListItemModel>, Boolean) -> Unit = { _, _ -> },
 	onLoadMore: () -> Unit = {},
 	onVisiblePeerIdsChanged: (List<String>) -> Unit = {},
 	modifier: Modifier = Modifier,
 	playbackBar: @Composable () -> Unit = {},
 	floatingVideo: @Composable () -> Unit = {},
+	destinationHeader: (@Composable () -> Unit)? = null,
+	snackbarHost: @Composable () -> Unit = {},
 ) {
 	val outgoingPrefix = stringResource(Res.string.chats_outgoing_prefix)
-	var actionDialogTarget by remember { mutableStateOf<ChatListItemModel?>(null) }
-	var deleteDialogTarget by remember { mutableStateOf<ChatListItemModel?>(null) }
-
-	actionDialogTarget?.let { target ->
-		FlowModalSheetOverlay(
-			entryId = target.id.hashCode().toLong(),
-			onClose = { actionDialogTarget = null },
-			canDragToDismiss = true,
-			sheetHeightFraction = 0.32f,
-			minSheetHeight = 220.dp,
-			containerColor = MaterialTheme.colorScheme.surface,
-			sheetShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-		) {
-			Column(
-				modifier = Modifier
-					.fillMaxWidth()
-					.padding(horizontal = 20.dp, vertical = 12.dp),
-			) {
-				Box(
-					modifier = Modifier
-						.fillMaxWidth()
-						.then(dragHandleModifier)
-						.padding(bottom = 16.dp),
-					contentAlignment = Alignment.Center,
-				) {
-					Box(
-						modifier = Modifier
-							.width(36.dp)
-							.height(4.dp)
-							.clip(RoundedCornerShape(2.dp))
-							.background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f)),
-					)
-				}
-
-				Text(
-					text = target.title,
-					style = LocalTypography.current.titleMedium.copy(
-						fontSize = 18.sp,
-						fontWeight = FontWeight.SemiBold,
-					),
-					color = MaterialTheme.colorScheme.onSurface,
-					maxLines = 1,
-					overflow = TextOverflow.Ellipsis,
-					modifier = Modifier.padding(bottom = 12.dp),
-				)
-
-				Row(
-					verticalAlignment = Alignment.CenterVertically,
-					modifier = Modifier
-						.fillMaxWidth()
-						.clip(RoundedCornerShape(14.dp))
-						.clickable {
-							actionDialogTarget = null
-							onChatLongClick(target)
-						}
-						.padding(vertical = 12.dp, horizontal = 8.dp),
-				) {
-					Icon(
-						imageVector = me.floow.assetboard.shared.AssetIconsFilledPushPin,
-						contentDescription = null,
-						tint = MaterialTheme.colorScheme.primary,
-						modifier = Modifier.size(FlowIconSize.Default),
-					)
-					Spacer(Modifier.width(14.dp))
-					Text(
-						text = if (target.isPinned) "Открепить диалог" else "Закрепить диалог",
-						style = LocalTypography.current.titleMedium.copy(fontSize = 16.sp, fontWeight = FontWeight.Normal),
-						color = MaterialTheme.colorScheme.onSurface,
-					)
-				}
-
-				Row(
-					verticalAlignment = Alignment.CenterVertically,
-					modifier = Modifier
-						.fillMaxWidth()
-						.clip(RoundedCornerShape(14.dp))
-						.clickable {
-							val toDelete = target
-							actionDialogTarget = null
-							deleteDialogTarget = toDelete
-						}
-						.padding(vertical = 12.dp, horizontal = 8.dp),
-				) {
-					Icon(
-						imageVector = me.floow.assetboard.shared.AssetIconsOutlinedDelete,
-						contentDescription = null,
-						tint = MaterialTheme.colorScheme.error,
-						modifier = Modifier.size(FlowIconSize.Default),
-					)
-					Spacer(Modifier.width(14.dp))
-					Text(
-						text = "Удалить диалог",
-						style = LocalTypography.current.titleMedium.copy(fontSize = 16.sp, fontWeight = FontWeight.Normal),
-						color = MaterialTheme.colorScheme.error,
-					)
-				}
-			}
+	var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+	var pinMenuOpen by remember { mutableStateOf(false) }
+	var deleteTargets by remember { mutableStateOf<List<ChatListItemModel>>(emptyList()) }
+	val selectableChats = (state as? ChatsScreenState.HasData)?.chats.orEmpty()
+		.filter { it.canSelectConversation() }
+	val selectedChats = selectableChats.filter { it.id in selectedIds }
+	val selectionMode = selectedChats.isNotEmpty()
+	val selectedChat = selectedChats.singleOrNull()
+	fun closeSelection() {
+		selectedIds = emptySet()
+		pinMenuOpen = false
+	}
+	fun toggleSelection(chat: ChatListItemModel) {
+		if (!chat.canSelectConversation()) return
+		selectedIds = if (chat.id in selectedIds) selectedIds - chat.id else selectedIds + chat.id
+		pinMenuOpen = false
+	}
+	LaunchedEffect(state, selectedIds) {
+		if (state is ChatsScreenState.HasData || state is ChatsScreenState.NoChats) {
+			val visibleIds = selectableChats.mapTo(hashSetOf()) { it.id }
+			selectedIds = selectedIds.intersect(visibleIds)
 		}
 	}
-
-	deleteDialogTarget?.let { target ->
-        DeleteConversationSheet(target.conversationId ?: return@let, target.title, { deleteDialogTarget = null }) { both ->
-            deleteDialogTarget = null
-            onDeleteConversation(target, both)
-        }
-    }
+	PlatformBackHandler(enabled = selectionMode && deleteTargets.isEmpty() && !pinMenuOpen) {
+		closeSelection()
+	}
+	deleteTargets.firstOrNull()?.let { target ->
+		DeleteConversationDialog(
+			conversationId = target.conversationId ?: return@let,
+			count = deleteTargets.size,
+			title = target.title,
+			avatarSource = FlowImageSource.of(target.avatarUrl, target.avatarThumb),
+			onDismiss = { deleteTargets = emptyList() },
+			onConfirm = { both ->
+				val targets = deleteTargets
+				deleteTargets = emptyList()
+				closeSelection()
+				onDeleteConversation(targets, both)
+			},
+		)
+	}
 	Scaffold(
+		snackbarHost = snackbarHost,
 		containerColor = Color.Transparent,
-		topBar = {
-			TitleTopBarWithActionButton(
+		topBar = destinationHeader ?: {
+			if (selectionMode) {
+				SelectionTopBar(
+					countLabel = selectedChats.size.toString(),
+					onCloseClick = ::closeSelection,
+					modifier = Modifier.semantics { contentDescription = "Выбрано чатов: " + selectedChats.size },
+				) {
+					SolidOvalIconButton(onClick = { deleteTargets = selectedChats }) {
+						Icon(
+							painterResource(chatActionIcon(ChatContextMenuAction.Delete)),
+							if (selectedChat != null) "Удалить чат" else "Удалить выбранные чаты",
+							modifier = Modifier.size(FlowIconSize.TopBar),
+						)
+					}
+					if (selectedChat != null) Box {
+						SolidOvalIconButton(onClick = { pinMenuOpen = true }) {
+							Icon(me.floow.assetboard.shared.AssetIconsFilledMoreVert, "Действия с чатом", modifier = Modifier.size(FlowIconSize.TopBar))
+						}
+						ChatActionsPopup(expanded = pinMenuOpen, onDismiss = { pinMenuOpen = false }) {
+								ChatActionItem(
+									label = if (selectedChat.isPinned) "Открепить чат" else "Закрепить чат",
+									image = androidx.compose.ui.graphics.vector.rememberVectorPainter(me.floow.assetboard.shared.AssetIconsFilledPushPin),
+								) {
+									closeSelection()
+									onChatLongClick(selectedChat)
+								}
+						}
+					}
+				}
+			} else TitleTopBarWithActionButton(
 				titleText = stringResource(Res.string.chats_title),
 				titleTextStyle = LocalTypography.current.titleMedium.copy(
 					fontSize = 18.sp,
@@ -238,17 +192,15 @@ fun SharedChatsScreen(
 						outgoingPrefix = outgoingPrefix,
 						repliesInboxAvatar = painterResource(Res.drawable.replyplz),
 						mutedIcon = painterResource(Res.drawable.chat_muted_icon),
-						sentIcon = painterResource(Res.drawable.chat_sent_icon),
-						readIcon = painterResource(Res.drawable.chat_read_icon),
-						onChatClick = onChatClick,
-						onChatLongClick = { clicked ->
-							if (clicked.visualType == ChatListItemVisualType.Regular) {
-								actionDialogTarget = clicked
-							}
-						},
+						onChatClick = { chat -> if (selectionMode) toggleSelection(chat) else onChatClick(chat) },
+						onChatLongClick = ::toggleSelection,
+						enableLongPress = destinationHeader == null,
+						selectedConversationIds = selectedIds,
+						isConversationSelectionMode = selectionMode,
 						onLoadMore = onLoadMore,
 							onVisiblePeerIdsChanged = onVisiblePeerIdsChanged,
 						isLoadingMore = state.isLoadingMore,
+						showPagingIndicator = destinationHeader == null,
 						hasMore = state.hasMore,
 						loadMoreError = state.loadMoreError,
 						modifier = commonModifier,
@@ -294,7 +246,7 @@ fun SharedChatsContent(
 	onSearchClick: () -> Unit = {},
 	onChatClick: (ChatListItemModel) -> Unit = {},
 	onChatLongClick: (ChatListItemModel) -> Unit = {},
-	onDeleteConversation: (ChatListItemModel, Boolean) -> Unit = { _, _ -> },
+	onDeleteConversation: (List<ChatListItemModel>, Boolean) -> Unit = { _, _ -> },
 	onLoadMore: () -> Unit = {},
 	onVisiblePeerIdsChanged: (List<String>) -> Unit = {},
 	modifier: Modifier = Modifier,
@@ -365,125 +317,5 @@ private fun SharedChatsContentErrorDarkPreview() {
 	}
 }
 
-
-
-@Composable
-internal fun DeleteConversationSheet(conversationId: Long, title: String, onDismiss: () -> Unit, onConfirm: (Boolean) -> Unit) {
-    var deleteForEveryone by remember(conversationId) { mutableStateOf(false) }
-	FlowModalSheetOverlay(
-		entryId = conversationId,
-		onClose = onDismiss,
-		canDragToDismiss = true,
-		sheetHeightFraction = 0.44f,
-		minSheetHeight = 330.dp,
-		containerColor = MaterialTheme.colorScheme.surface,
-		sheetShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-	) {
-		Column(
-			modifier = Modifier
-				.fillMaxWidth()
-				.padding(horizontal = 20.dp, vertical = 12.dp),
-		) {
-			Box(
-				modifier = Modifier
-					.fillMaxWidth()
-					.then(dragHandleModifier)
-					.padding(bottom = 16.dp),
-				contentAlignment = Alignment.Center,
-			) {
-				Box(
-					modifier = Modifier
-						.width(36.dp)
-						.height(4.dp)
-						.clip(RoundedCornerShape(2.dp))
-						.background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f)),
-				)
-			}
-
-			Text(
-				text = "Удалить диалог?",
-				style = LocalTypography.current.titleLarge.copy(
-					fontSize = 20.sp,
-					fontWeight = FontWeight.Bold,
-				),
-				color = MaterialTheme.colorScheme.onSurface,
-			)
-
-			Spacer(Modifier.height(8.dp))
-
-			Text(
-				text = "Вы действительно хотите удалить переписку с «${title}»? Это действие нельзя отменить.",
-				style = LocalTypography.current.bodyMedium.copy(
-					fontSize = 14.sp,
-					lineHeight = 20.sp,
-				),
-				color = MaterialTheme.colorScheme.onSurfaceVariant,
-			)
-
-			Spacer(Modifier.height(14.dp))
-
-			Row(
-				verticalAlignment = Alignment.CenterVertically,
-				modifier = Modifier
-					.fillMaxWidth()
-					.clip(RoundedCornerShape(12.dp))
-					.clickable { deleteForEveryone = !deleteForEveryone }
-					.padding(vertical = 4.dp),
-			) {
-				Checkbox(
-					checked = deleteForEveryone,
-					onCheckedChange = { deleteForEveryone = it },
-				)
-				Spacer(Modifier.width(8.dp))
-				Text(
-					text = "Также удалить у собеседника",
-					style = LocalTypography.current.bodyMedium.copy(fontSize = 15.sp),
-					color = MaterialTheme.colorScheme.onSurface,
-				)
-			}
-
-			Spacer(Modifier.height(16.dp))
-
-			Row(
-				modifier = Modifier.fillMaxWidth(),
-				horizontalArrangement = Arrangement.spacedBy(12.dp),
-			) {
-				Button(
-					onClick = onDismiss,
-					modifier = Modifier
-						.weight(1f)
-						.height(48.dp),
-					shape = RoundedCornerShape(14.dp),
-					colors = ButtonDefaults.buttonColors(
-						containerColor = MaterialTheme.colorScheme.surfaceVariant,
-						contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-					),
-				) {
-					Text(
-						text = "Отмена",
-						style = LocalTypography.current.titleMedium.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
-					)
-				}
-
-				Button(
-					onClick = {
-						onConfirm(deleteForEveryone)
-					},
-					modifier = Modifier
-						.weight(1f)
-						.height(48.dp),
-					shape = RoundedCornerShape(14.dp),
-					colors = ButtonDefaults.buttonColors(
-						containerColor = MaterialTheme.colorScheme.error,
-						contentColor = MaterialTheme.colorScheme.onError,
-					),
-				) {
-					Text(
-						text = "Удалить",
-						style = LocalTypography.current.titleMedium.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold),
-					)
-				}
-			}
-		}
-	}
-}
+internal fun ChatListItemModel.canSelectConversation(): Boolean =
+	visualType == ChatListItemVisualType.Regular && (conversationId ?: 0L) > 0L

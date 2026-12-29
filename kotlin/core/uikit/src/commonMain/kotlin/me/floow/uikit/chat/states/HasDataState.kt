@@ -84,6 +84,7 @@ fun HasDataState(
 	onAvatarClick: (ChatMessage) -> Unit = {},
 	onReply: (ChatMessage) -> Unit,
 	onReplyClick: (ChatMessage) -> Unit,
+	forwardAuthorAction: (Long) -> (() -> Unit)? = { null },
 	onRetrySendClick: ((ChatMessage) -> Unit)? = null,
 	onImageRetry: ((String) -> Unit)? = null,
 	onImageCancel: ((String) -> Unit)? = null,
@@ -169,6 +170,8 @@ fun HasDataState(
 		onLoadNewer = onLoadNewer
 	)
 
+	val stickyDate = rememberChatStickyDateState(positioningState.lazyListState, timelineItems, isReverseLayout)
+
 	Column(
 		modifier = modifier,
 		horizontalAlignment = Alignment.CenterHorizontally
@@ -183,6 +186,7 @@ fun HasDataState(
 		) {
 			ChatMessagesList(
 				positioningState = positioningState,
+				stickyDate = stickyDate,
 				timelineItems = timelineItems,
 				messageLayoutStates = messageLayoutStates,
 				state = state,
@@ -201,6 +205,7 @@ fun HasDataState(
 				onAvatarClick = onAvatarClick,
 				onReply = onReply,
 				onReplyClick = onReplyClick,
+				forwardAuthorAction = forwardAuthorAction,
 				onRetrySendClick = onRetrySendClick,
 				onImageRetry = onImageRetry,
 				onImageCancel = onImageCancel,
@@ -230,10 +235,7 @@ fun HasDataState(
 				)
 			}
 
-			ChatStickyDateHeader(
-				visible = positioningState.dateSeparatorVisible,
-				dateText = positioningState.floatingDateLabel,
-			)
+			ChatStickyDateHeader(stickyDate, modifier = Modifier.matchParentSize())
 
 			val scrollBadgeCount = state.scrollToBottomBadgeCount.coerceAtLeast(0)
 			val shouldForceShowScrollToBottom = config.scrollPolicy.alwaysShowScrollToBottomWhenNotAtBottom &&

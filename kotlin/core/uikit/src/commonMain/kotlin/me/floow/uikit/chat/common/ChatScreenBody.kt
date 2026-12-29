@@ -22,13 +22,11 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
@@ -54,6 +52,7 @@ fun ChatScreenBody(
 	title: String?,
 	subtitle: String?,
 	avatarSource: FlowImageSource = FlowImageSource.Empty,
+	showHeaderAvatar: Boolean = true,
 	avatarUrl: String? = null,
 	avatarThumb: String? = null,
 	isSavedMessages: Boolean,
@@ -107,6 +106,9 @@ fun ChatScreenBody(
 	onComposerReplyClose: (() -> Unit)? = null,
 	onComposerReplyClick: (() -> Unit)? = null,
 	onHeaderClick: (() -> Unit)? = null,
+	headerAvatarModifier: Modifier = Modifier,
+	headerNameModifier: Modifier = Modifier,
+	headerStatusModifier: Modifier = Modifier,
 	onTrailingClick: (() -> Unit)? = null,
 	onForwardSelectionClick: (() -> Unit)? = null,
 	headerAvatarPainter: Painter? = null,
@@ -120,11 +122,13 @@ fun ChatScreenBody(
 	screenOverlay: @Composable ((Modifier) -> Unit)? = null,
 	emojiPanel: @Composable BoxScope.() -> Unit = {},
 	contextMenuOverlay: @Composable (Rect?) -> Unit = {},
+	trailingMenu: (@Composable () -> Unit)? = null,
+	composerAccessory: (@Composable () -> Unit)? = null,
+	alternateHeader: (@Composable () -> Unit)? = null,
+	alternateBottomBar: (@Composable () -> Unit)? = null,
+	timelineOverlay: (@Composable BoxScope.() -> Unit)? = null,
 ) {
 	val density = LocalDensity.current
-	val isVoiceRecording by remember(voiceRecordingState) {
-		derivedStateOf(structuralEqualityPolicy()) { voiceRecordingState().isRecording }
-	}
 	val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
 	val chatBg = if (isDark) Color(0xFF121217) else Color(0xFFF6F6F6)
 
@@ -132,7 +136,9 @@ fun ChatScreenBody(
 	val bottomSpacerHeightDp = with(density) { bottomSpacerHeightPx.toDp() }
 	val navBarsBottomDp = with(density) { WindowInsets.navigationBars.getBottom(density).toDp() }
 	val imeBottomDp = with(density) { WindowInsets.ime.getBottom(density).toDp() }
-	val contentBottomLiftDp = if (bottomSpacerHeightPx > 0) {
+	val contentBottomLiftDp = if (alternateBottomBar != null) {
+		maxOf(navBarsBottomDp, imeBottomDp, with(density) { actualImeHeightPx.toDp() })
+	} else if (bottomSpacerHeightPx > 0) {
 		maxOf(bottomSpacerHeightDp + navBarsBottomDp, imeBottomDp)
 	} else {
 		0.dp
@@ -144,8 +150,8 @@ fun ChatScreenBody(
 	} else {
 		0.dp
 	}
-	val timelineBottomInset = (navBarsBottomDp + bottomSpacerHeightDp + composerHeight - contentBottomLiftDp)
-		.coerceAtLeast(0.dp)
+	val timelineBottomInset = if (alternateBottomBar != null) 0.dp else
+		(navBarsBottomDp + bottomSpacerHeightDp + composerHeight - contentBottomLiftDp).coerceAtLeast(0.dp)
 	val replyHeader = composerReplyTitle?.takeUnless(String::isBlank)?.let { it to composerReplySubtitle.orEmpty() }
 	var timelineBounds by remember { mutableStateOf<Rect?>(null) }
 
@@ -183,23 +189,30 @@ fun ChatScreenBody(
 						dividerColor = dividerColor,
 						modifier = Modifier.fillMaxWidth(),
 					)
+				} else if (alternateHeader != null) {
+					alternateHeader()
 				} else if (title != null) {
 					val effectiveAvatarSource = if (!avatarSource.isEmpty) avatarSource else FlowImageSource.of(avatarUrl, avatarThumb)
 					ChatHeaderBar(
 						title = title,
 						subtitle = subtitle,
 						avatarSource = effectiveAvatarSource,
+						showAvatar = showHeaderAvatar,
 						isSavedMessages = isSavedMessages,
 						onBackClick = onBackClick,
 						onHeaderClick = onHeaderClick,
 						onTrailingClick = onTrailingClick,
+						trailingMenu = trailingMenu,
 						avatarPainter = headerAvatarPainter,
+						avatarModifier = headerAvatarModifier,
+						nameModifier = headerNameModifier,
+						statusModifier = headerStatusModifier,
 						dividerColor = dividerColor,
 						modifier = Modifier.fillMaxWidth(),
 					)
 				}
 			}
-			pinnedMessages?.invoke()
+			if (alternateHeader == null) pinnedMessages?.invoke()
 			Box(
 				modifier = Modifier
 					.fillMaxWidth()
@@ -208,15 +221,18 @@ fun ChatScreenBody(
 					.onGloballyPositioned { timelineBounds = it.boundsInRoot() },
 			) {
 				content(Modifier.fillMaxSize(), timelineBottomInset, !showComposer || composerHeightPx > 0)
-				if (!isSelectionMode) playbackBar()
+				if (!isSelectionMode && alternateHeader == null) playbackBar()
+				timelineOverlay?.invoke(this)
 			}
+			alternateBottomBar?.invoke()
 		}
 
 		screenOverlay?.invoke(
 			Modifier.fillMaxSize(),
 		)
 
-		AnimatedVisibility(
+		// Do not keep the dismissed composer's keyboard callbacks alive during search autofocus.
+		if (alternateHeader == null) AnimatedVisibility(
 			visible = showComposer,
 			modifier = Modifier.align(Alignment.BottomCenter),
 			enter = fadeIn(tween(150)),
@@ -225,7 +241,6 @@ fun ChatScreenBody(
 			ChatBottomHost(
 				controller = inputController,
 				actualImeHeightPx = actualImeHeightPx,
-				isRecording = recordingState.isActive || isVoiceRecording,
 				onComposerHeightChanged = { if (showComposer) composerHeightPx = it },
 				modifier = Modifier.fillMaxWidth(),
 				composer = {
@@ -279,8 +294,8 @@ fun ChatScreenBody(
 						onImageDraftReorder = onImageDraftReorder,
 						onAttachClick = onAttachClick,
 						modifier = Modifier.fillMaxWidth(),
-						expanded = replyHeader != null,
-						header = {
+						expanded = replyHeader != null || composerAccessory != null,
+						header = composerAccessory ?: {
 							AnimatedContent(
 								targetState = replyHeader,
 								contentKey = { it != null },
@@ -308,7 +323,11 @@ fun ChatScreenBody(
 			)
 		}
 
-		snackbarHost?.invoke()
+		if (snackbarHost != null) {
+			Box(Modifier.align(Alignment.BottomCenter).padding(bottom = contentBottomLiftDp + timelineBottomInset + 8.dp)) {
+				snackbarHost()
+			}
+		}
 		contextMenuOverlay(timelineBounds?.let { bounds ->
 			bounds.copy(bottom = (bounds.bottom - with(density) { timelineBottomInset.toPx() }).coerceAtLeast(bounds.top))
 		})

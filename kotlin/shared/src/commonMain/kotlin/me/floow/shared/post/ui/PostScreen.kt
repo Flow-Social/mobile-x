@@ -5,7 +5,6 @@ import me.floow.uikit.util.FlowPreview
 import me.floow.uikit.util.Preview
 import me.floow.uikit.theme.FlowIconSize
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -23,8 +22,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -61,6 +58,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import flow.shared.generated.resources.Res
 import flow.shared.generated.resources.share_icon
+import flow.shared.generated.resources.profile_post_menu_title
 import kotlinx.coroutines.launch
 import me.floow.uikit.components.media.transfer.PainterRef
 import me.floow.uikit.components.media.transfer.PostMediaSourceOwner
@@ -75,7 +73,9 @@ import me.floow.uikit.components.media.viewer2.reduce
 import me.floow.uikit.components.media.viewer2.rememberFullscreenImageViewerState
 import me.floow.uikit.components.media.viewer2.viewerSourceRevealProgress
 import me.floow.uikit.components.topbar.ModalSheetTopBar
+import me.floow.uikit.components.buttons.SolidOvalIconButton
 import org.jetbrains.compose.resources.painterResource
+import org.jetbrains.compose.resources.stringResource
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -135,7 +135,7 @@ fun PostScreen(
     var hiddenSourceKey by remember(model.postId) { mutableStateOf<String?>(null) }
     var pendingClosePage by remember(model.postId) { mutableStateOf<Int?>(null) }
     var showDeleteDialog by remember { mutableStateOf(false) }
-    var showProfileActionsMenu by remember { mutableStateOf(false) }
+    var showProfileActionsMenu by remember(model.postId, presentation) { mutableStateOf(false) }
     var viewerOpeningPainter by remember(model.postId) { mutableStateOf<Painter?>(null) }
     val viewerModelProvider = {
         FullscreenImageViewerModel(
@@ -326,49 +326,23 @@ fun PostScreen(
                         }
                     },
                     action = {
+                        val menuTitle = stringResource(Res.string.profile_post_menu_title)
                         Box {
-                            OutlinedButton(
-                                onClick = { showProfileActionsMenu = !showProfileActionsMenu },
-                                modifier = Modifier.size(width = 54.dp, height = 32.dp),
-                                shape = RoundedCornerShape(100.dp),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)
-                            ) {
+                            SolidOvalIconButton(onClick = { showProfileActionsMenu = true }) {
                                 Icon(
                                     imageVector = me.floow.assetboard.shared.AssetIconsFilledMoreHoriz,
-                                    contentDescription = "Действия",
-                                    tint = MaterialTheme.colorScheme.onBackground,
-                                    modifier = Modifier.size(FlowIconSize.Compact)
+                                    contentDescription = menuTitle,
+                                    modifier = Modifier.size(FlowIconSize.Compact),
                                 )
                             }
-                            DropdownMenu(
+                            PostOverflowMenu(
                                 expanded = showProfileActionsMenu,
-                                onDismissRequest = { showProfileActionsMenu = false }
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text("Поделиться") },
-                                    onClick = {
-                                        showProfileActionsMenu = false
-                                        onShareClick()
-                                    }
-                                )
-                                if (model.isSelf) {
-                                    DropdownMenuItem(
-                                        text = { Text("Редактировать") },
-                                        onClick = {
-                                            showProfileActionsMenu = false
-                                            onEditPost(currentMediaSnapshot)
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("Удалить") },
-                                        onClick = {
-                                            showProfileActionsMenu = false
-                                            showDeleteDialog = true
-                                        }
-                                    )
-                                }
-                            }
+                                canManage = model.isSelf,
+                                onDismiss = { showProfileActionsMenu = false },
+                                onShare = onShareClick,
+                                onEdit = { onEditPost(currentMediaSnapshot) },
+                                onDelete = { showDeleteDialog = true },
+                            )
                         }
                     }
                 )

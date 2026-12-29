@@ -85,7 +85,7 @@ fun ProfileScreenTopBar(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(24.dp)
+                        .size(FlowIconSize.TopBar)
                         .clickable(onClick = onBackClick)
                 ) {
                     Icon(

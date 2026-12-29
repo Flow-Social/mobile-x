@@ -45,4 +45,6 @@ object ChatMediaDraftStore {
 	fun clear(key: String) {
 		drafts.remove(key)
 	}
+
+	fun clearAccount() = drafts.clear()
 }

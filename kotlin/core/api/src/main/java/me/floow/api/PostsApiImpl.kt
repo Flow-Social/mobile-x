@@ -86,7 +86,7 @@ class PostsApiImpl(
 
 	private data class CachedUserPostsPage(
 		val etag: String,
-		val posts: List<PostItem>
+		val page: GetUserPostsResponse.Success,
 	)
 
 	// Posts are frequently mutated (create/edit/delete); using HTTP cache here can
@@ -153,7 +153,8 @@ class PostsApiImpl(
 		userId: String,
 		forceNetwork: Boolean,
 		limit: Int,
-		offset: Int
+		offset: Int,
+		before: String?,
 	): GetUserPostsResponse {
 		return safeApiCall(errorResponse = GetUserPostsResponse.Error) {
 			val authToken = authenticationManager.getAuthTokenOrNull()
@@ -165,7 +166,8 @@ class PostsApiImpl(
 				scopeKey = scopeKey,
 				userId = userId,
 				limit = normalizedLimit,
-				offset = normalizedOffset
+				offset = normalizedOffset,
+				before = before,
 			)
 			val cached = cacheMutex.withLock { userPostsCache[cacheKey] }
 
@@ -175,12 +177,20 @@ class PostsApiImpl(
 				forceNetwork = forceNetwork,
 				limit = normalizedLimit,
 				offset = normalizedOffset,
+				before = before,
 				ifNoneMatch = cached?.etag
 			)
 
 			if (response.status == HttpStatusCode.NotModified) {
 				if (cached != null) {
-					return@safeApiCall GetUserPostsResponse.Success(posts = cached.posts)
+					val nextOffset = if (response.headers["X-Total-Count"] != null || response.headers["X-Next-Offset"] != null) {
+                        response.headers["X-Next-Offset"]?.toIntOrNull()?.takeIf { it > normalizedOffset }
+                    } else cached.page.nextOffset
+                    return@safeApiCall cached.page.copy(
+                        nextOffset = nextOffset,
+                        nextCursor = response.headers["X-Next-Cursor"].takeIf { response.headers["X-Posts-Pagination"] == "keyset" }
+                            ?: cached.page.nextCursor.takeIf { response.headers["X-Posts-Pagination"] == null },
+                    )
 				}
 				response = requestUserPosts(
 					authToken = authToken,
@@ -188,6 +198,7 @@ class PostsApiImpl(
 					forceNetwork = forceNetwork,
 					limit = normalizedLimit,
 					offset = normalizedOffset,
+					before = before,
 					ifNoneMatch = null
 				)
 			}
@@ -201,10 +212,15 @@ class PostsApiImpl(
 			}
 
 			val items = parsePostsList(bodyText) ?: return@safeApiCall GetUserPostsResponse.Error
+			val nextHeader = response.headers["X-Next-Offset"]
+			val totalHeader = response.headers["X-Total-Count"]
+			val nextOffset = nextHeader?.toIntOrNull()?.takeIf { it > normalizedOffset }
+				?: (normalizedOffset + items.size).takeIf { before == null && nextHeader == null && totalHeader == null && items.size >= normalizedLimit }
+			val page = GetUserPostsResponse.Success(items, nextOffset, response.headers["X-Next-Cursor"])
 			val etag = response.headers[HttpHeaders.ETag]?.trim()
 			if (!etag.isNullOrBlank()) {
 				cacheMutex.withLock {
-					userPostsCache[cacheKey] = CachedUserPostsPage(etag = etag, posts = items)
+					userPostsCache[cacheKey] = CachedUserPostsPage(etag = etag, page = page)
 					while (userPostsCache.size > MAX_USER_POSTS_CACHE_ENTRIES) {
 						val firstKey = userPostsCache.keys.firstOrNull() ?: break
 						userPostsCache.remove(firstKey)
@@ -212,7 +228,7 @@ class PostsApiImpl(
 				}
 			}
 
-			return@safeApiCall GetUserPostsResponse.Success(posts = items)
+			return@safeApiCall page
 		}
 	}
 
@@ -364,12 +380,13 @@ class PostsApiImpl(
 		forceNetwork: Boolean,
 		limit: Int,
 		offset: Int,
+		before: String?,
 		ifNoneMatch: String?
 	): HttpResponse {
 		return httpClient.get("${config.apiUrl}/users/$userId/posts") {
 			addAuthTokenHeader(authToken)
 			parameter("limit", limit)
-			parameter("offset", offset)
+			if (before != null) parameter("before", before) else parameter("offset", offset)
 			if (forceNetwork) {
 				header(HttpHeaders.CacheControl, "no-cache")
 				header(HttpHeaders.Pragma, "no-cache")
@@ -399,8 +416,8 @@ class PostsApiImpl(
 		return "$scopeKey|post|$postId"
 	}
 
-	private fun buildUserPostsCacheKey(scopeKey: String, userId: String, limit: Int, offset: Int): String {
-		return "$scopeKey|user|$userId|$limit|$offset"
+	private fun buildUserPostsCacheKey(scopeKey: String, userId: String, limit: Int, offset: Int, before: String?): String {
+		return "$scopeKey|user|$userId|$limit|$offset|${before.orEmpty()}"
 	}
 
 	private suspend fun invalidatePostCachesForScope(scopeKey: String) {

@@ -16,6 +16,7 @@ import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.usePinned
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -31,6 +32,8 @@ import org.koin.mp.KoinPlatformTools
 import platform.CoreCrypto.CC_SHA256
 import platform.Foundation.NSData
 import platform.Foundation.NSUserDefaults
+import platform.Foundation.NSURLComponents
+import platform.Foundation.NSURLQueryItem
 import platform.Foundation.base64EncodedStringWithOptions
 import platform.Foundation.dataWithBytes
 
@@ -50,6 +53,13 @@ class IosGoogleOAuth(
         private var activeOAuthInstance: IosGoogleOAuth? = null
 
         fun handleCallbackUrl(url: String): Boolean {
+            if (!url.substringBefore(':').equals(AppBuildConfig.GOOGLE_REDIRECT_URI.substringBefore(':'), ignoreCase = true)) {
+                return false
+            }
+            // The external browser can reopen Flow before the sign-in screen is composed.
+            if (activeOAuthInstance == null) {
+                KoinPlatformTools.defaultContext().getOrNull()?.getOrNull<AuthenticationManager>()
+            }
             return activeOAuthInstance?.onCallbackReceived(url) ?: false
         }
     }
@@ -66,11 +76,17 @@ class IosGoogleOAuth(
         activeOAuthInstance = this
     }
 
-    fun onCallbackReceived(callbackUrl: String): Boolean {
-        if (!callbackUrl.contains("code=")) return false
-        val code = callbackUrl.substringAfter("code=").substringBefore("&")
-        if (code.isBlank() || code == callbackUrl) return false
-        println("[IosGoogleOAuth] onCallbackReceived code=$code")
+    private fun authorizationCode(callbackUrl: String): String? {
+        val components = NSURLComponents.componentsWithString(callbackUrl) ?: return null
+        if (!components.scheme.equals(redirectUri.substringBefore(':'), ignoreCase = true)) return null
+        return components.queryItems
+            ?.filterIsInstance<NSURLQueryItem>()
+            ?.firstOrNull { it.name == "code" }
+            ?.value?.takeIf(String::isNotBlank)
+    }
+
+    private fun onCallbackReceived(callbackUrl: String): Boolean {
+        val code = authorizationCode(callbackUrl) ?: return false
         isSigningIn = false
         val koin = KoinPlatformTools.defaultContext().getOrNull()
         val authManager = koin?.getOrNull<AuthenticationManager>()
@@ -144,24 +160,13 @@ class IosGoogleOAuth(
             "code_challenge_method=S256&" +
             "response_type=code"
 
-        println("[IosGoogleOAuth] Starting sign-in. Challenge: $challenge, verifier: $verifier")
         launcher.launch(
             authUrl = authUrl,
             callbackScheme = callbackScheme,
         ) { callbackUrl, error ->
             isSigningIn = false
-            println("[IosGoogleOAuth] Launcher finished: callbackUrl=$callbackUrl, error=${error?.message}")
             if (callbackUrl != null) {
-                val code = callbackUrl.substringAfter("code=").substringBefore("&")
-                println("[IosGoogleOAuth] Extracted code: $code")
-                if (code.isNotBlank() && code != callbackUrl) {
-                    val koin = KoinPlatformTools.defaultContext().getOrNull()
-                    val authManager = koin?.getOrNull<AuthenticationManager>()
-                    println("[IosGoogleOAuth] authManager found: ${authManager != null}")
-                    CoroutineScope(Dispatchers.Main).launch {
-                        authManager?.handleGoogleOAuthCode(code)
-                    }
-                }
+                onCallbackReceived(callbackUrl)
             } else if (error != null) {
                 val koin = KoinPlatformTools.defaultContext().getOrNull()
                 val authManager = koin?.getOrNull<AuthenticationManager>()
@@ -173,8 +178,7 @@ class IosGoogleOAuth(
     }
 
     override suspend fun handleGoogleOAuthCode(code: String): GoogleOAuthResult {
-        val verifier = getSavedVerifier() ?: generateCodeVerifier()
-        println("[IosGoogleOAuth] Exchanging code for token with verifier=$verifier")
+        val verifier = getSavedVerifier() ?: return GoogleOAuthResult.Failure
         return try {
             val response = httpClient.post("https://oauth2.googleapis.com/token") {
                 contentType(ContentType.Application.FormUrlEncoded)
@@ -197,12 +201,13 @@ class IosGoogleOAuth(
                 println("[IosGoogleOAuth] Received ID token successfully")
                 GoogleOAuthResult.Success(idToken = tokenResponse.idToken)
             } else {
-                println("[IosGoogleOAuth] Token exchange failed: ${response.status} -> $body")
+                println("[IosGoogleOAuth] Token exchange failed: ${response.status}")
                 GoogleOAuthResult.Failure
             }
-        } catch (e: Throwable) {
-            println("[IosGoogleOAuth] Token exchange error: ${e.message}")
-            e.printStackTrace()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            println("[IosGoogleOAuth] Token exchange failed")
             GoogleOAuthResult.Failure
         }
     }

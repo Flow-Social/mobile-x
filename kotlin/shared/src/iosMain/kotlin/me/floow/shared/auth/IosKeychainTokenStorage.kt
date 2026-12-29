@@ -12,9 +12,15 @@ import kotlinx.cinterop.ptr
 import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import platform.Foundation.NSUserDefaults
 import platform.CoreFoundation.CFDataCreate
 import platform.CoreFoundation.CFDataGetBytePtr
 import platform.CoreFoundation.CFDataGetLength
@@ -52,7 +58,9 @@ actual fun createTokenStorage(): TokenStorage {
  * Securely stores access and refresh tokens in the iOS Keychain.
  */
 class IosKeychainTokenStorage : TokenStorage {
-    private val _authState = MutableStateFlow<AuthTokenState>(AuthTokenState.Unauthenticated)
+    private val initialized = CompletableDeferred<Unit>()
+    private val _authState = MutableStateFlow<AuthTokenState>(AuthTokenState.Loading)
+    private val cachedUserId = MutableStateFlow<String?>(null)
     override val authState: StateFlow<AuthTokenState> = _authState.asStateFlow()
 
     private companion object {
@@ -63,124 +71,116 @@ class IosKeychainTokenStorage : TokenStorage {
 
         private const val PREF_ACCESS_TOKEN = "flow_auth_access_token"
         private const val PREF_REFRESH_TOKEN = "flow_auth_refresh_token"
+        private const val PREF_CLEANUP_PENDING = "flow_account_cleanup_pending"
         private const val PREF_USER_ID = "flow_auth_user_id"
     }
 
     init {
-        val initialAccess = readValue(ACCOUNT_ACCESS_TOKEN, PREF_ACCESS_TOKEN)
-        val initialRefresh = readValue(ACCOUNT_REFRESH_TOKEN, PREF_REFRESH_TOKEN)
-        var userId = readValue(ACCOUNT_USER_ID, PREF_USER_ID)
-        if (userId.isNullOrBlank() && !initialAccess.isNullOrBlank()) {
-            userId = JwtPayloadParser.extractUserId(initialAccess)
-            if (!userId.isNullOrBlank()) {
-                saveValue(ACCOUNT_USER_ID, PREF_USER_ID, userId)
+        CoroutineScope(Dispatchers.Default).launch {
+            try {
+                val access = readValue(ACCOUNT_ACCESS_TOKEN, PREF_ACCESS_TOKEN)
+                if (!access.isNullOrBlank()) {
+                    cachedUserId.value = JwtPayloadParser.extractUserId(access) ?: readValue(ACCOUNT_USER_ID, PREF_USER_ID)
+                    _authState.value = AuthTokenState.Authenticated(
+                        AuthTokens(access, readValue(ACCOUNT_REFRESH_TOKEN, PREF_REFRESH_TOKEN))
+                    )
+                } else {
+                    _authState.value = AuthTokenState.Unauthenticated
+                }
+            } catch (_: Exception) {
+                println("[AuthStorage] Unable to restore session from Keychain")
+                _authState.value = AuthTokenState.Unauthenticated
+            } finally {
+                initialized.complete(Unit)
             }
-        }
-        if (initialAccess != null) {
-            _authState.value = AuthTokenState.Authenticated(
-                AuthTokens(accessToken = initialAccess, refreshToken = initialRefresh)
-            )
-        } else {
-            _authState.value = AuthTokenState.Unauthenticated
         }
     }
 
-    override suspend fun getAccessToken(): String? = readValue(ACCOUNT_ACCESS_TOKEN, PREF_ACCESS_TOKEN)
-    override fun getSyncAccessTokenOrNull(): String? = readValue(ACCOUNT_ACCESS_TOKEN, PREF_ACCESS_TOKEN)
+    override suspend fun getAccessToken(): String? {
+        initialized.await()
+        return getSyncAccessTokenOrNull()
+    }
 
-    override suspend fun getRefreshToken(): String? = readValue(ACCOUNT_REFRESH_TOKEN, PREF_REFRESH_TOKEN)
+    override fun getSyncAccessTokenOrNull(): String? =
+        (authState.value as? AuthTokenState.Authenticated)?.tokens?.accessToken
+
+    override suspend fun getRefreshToken(): String? {
+        initialized.await()
+        return (authState.value as? AuthTokenState.Authenticated)?.tokens?.refreshToken
+    }
 
     override suspend fun saveTokens(accessToken: String, refreshToken: String?) {
-        if (!saveValue(ACCOUNT_ACCESS_TOKEN, PREF_ACCESS_TOKEN, accessToken)) {
-            println("[IosKeychainTokenStorage] Aborting saveTokens: failed to persist access token")
-            return
+        initialized.await()
+        withContext(Dispatchers.Default) {
+            require(accessToken.isNotBlank())
+            val userId = JwtPayloadParser.extractUserId(accessToken)
+            // Commit the required access token last. An optional write failure must not
+            // leave a new session restorable behind a failed sign-in result.
+            writeValue(ACCOUNT_USER_ID, PREF_USER_ID, userId)
+            writeValue(ACCOUNT_REFRESH_TOKEN, PREF_REFRESH_TOKEN, refreshToken)
+            writeValue(ACCOUNT_ACCESS_TOKEN, PREF_ACCESS_TOKEN, accessToken)
+            cachedUserId.value = userId
+            _authState.value = AuthTokenState.Authenticated(AuthTokens(accessToken, refreshToken))
         }
-        if (refreshToken != null) {
-            if (!saveValue(ACCOUNT_REFRESH_TOKEN, PREF_REFRESH_TOKEN, refreshToken)) {
-                println("[IosKeychainTokenStorage] Failed to persist refresh token")
-                return
-            }
-        } else {
-            deleteValue(ACCOUNT_REFRESH_TOKEN, PREF_REFRESH_TOKEN)
-        }
-        val extractedUserId = JwtPayloadParser.extractUserId(accessToken)
-        if (!extractedUserId.isNullOrBlank()) {
-            saveValue(ACCOUNT_USER_ID, PREF_USER_ID, extractedUserId)
-        }
-        _authState.value = AuthTokenState.Authenticated(
-            AuthTokens(accessToken = accessToken, refreshToken = refreshToken)
-        )
+    }
+
+    override fun hasPendingAccountCleanup(): Boolean = NSUserDefaults.standardUserDefaults.boolForKey(PREF_CLEANUP_PENDING)
+
+    override suspend fun setPendingAccountCleanup(pending: Boolean) {
+        val defaults = NSUserDefaults.standardUserDefaults
+        defaults.setBool(pending, forKey = PREF_CLEANUP_PENDING)
+        check(defaults.synchronize()) { "Unable to persist account cleanup state" }
     }
 
     override suspend fun clearTokens() {
-        deleteValue(ACCOUNT_ACCESS_TOKEN, PREF_ACCESS_TOKEN)
-        deleteValue(ACCOUNT_REFRESH_TOKEN, PREF_REFRESH_TOKEN)
-        deleteValue(ACCOUNT_USER_ID, PREF_USER_ID)
-        _authState.value = AuthTokenState.Unauthenticated
+        initialized.await()
+        withContext(Dispatchers.Default) {
+            _authState.value = AuthTokenState.Unauthenticated
+            cachedUserId.value = null
+            val failures = listOf(
+                ACCOUNT_ACCESS_TOKEN to PREF_ACCESS_TOKEN,
+                ACCOUNT_REFRESH_TOKEN to PREF_REFRESH_TOKEN,
+                ACCOUNT_USER_ID to PREF_USER_ID,
+            ).mapNotNull { (account, key) ->
+                runCatching { writeValue(account, key, null) }.exceptionOrNull()
+            }
+            failures.firstOrNull()?.let { throw it }
+        }
     }
 
     override suspend fun getUserId(): String? {
-        val saved = readValue(ACCOUNT_USER_ID, PREF_USER_ID)
-        if (!saved.isNullOrBlank()) return saved
-        val access = readValue(ACCOUNT_ACCESS_TOKEN, PREF_ACCESS_TOKEN)
-        val extracted = access?.let { JwtPayloadParser.extractUserId(it) }
-        if (!extracted.isNullOrBlank()) {
-            saveValue(ACCOUNT_USER_ID, PREF_USER_ID, extracted)
-            return extracted
-        }
-        return null
+        initialized.await()
+        return getSyncUserIdOrNull()
     }
 
-    override fun getSyncUserIdOrNull(): String? {
-        val saved = readValue(ACCOUNT_USER_ID, PREF_USER_ID)
-        if (!saved.isNullOrBlank()) return saved
-        val access = readValue(ACCOUNT_ACCESS_TOKEN, PREF_ACCESS_TOKEN)
-        val extracted = access?.let { JwtPayloadParser.extractUserId(it) }
-        if (!extracted.isNullOrBlank()) {
-            saveValue(ACCOUNT_USER_ID, PREF_USER_ID, extracted)
-            return extracted
-        }
-        return null
-    }
+    override fun getSyncUserIdOrNull(): String? = cachedUserId.value.takeIf { getSyncAccessTokenOrNull() != null }
 
     override suspend fun saveUserId(userId: String) {
-        if (userId.isNotBlank()) {
-            saveValue(ACCOUNT_USER_ID, PREF_USER_ID, userId)
-        } else {
-            deleteValue(ACCOUNT_USER_ID, PREF_USER_ID)
+        initialized.await()
+        withContext(Dispatchers.Default) {
+            if (getSyncAccessTokenOrNull() != null) {
+                val normalized = userId.takeIf(String::isNotBlank)
+                writeValue(ACCOUNT_USER_ID, PREF_USER_ID, normalized)
+                cachedUserId.value = normalized
+            }
         }
     }
 
     private fun readValue(account: String, prefKey: String): String? {
-        val fromKeychain = readKeychain(account)
-        if (!fromKeychain.isNullOrBlank()) {
-            return fromKeychain
-        }
-        val fromPrefs = platform.Foundation.NSUserDefaults.standardUserDefaults.stringForKey(prefKey)
-        if (!fromPrefs.isNullOrBlank()) {
-            // One-time migration from legacy unencrypted NSUserDefaults to Apple Keychain
-            if (saveKeychain(account, fromPrefs) && readKeychain(account) == fromPrefs) {
-                platform.Foundation.NSUserDefaults.standardUserDefaults.removeObjectForKey(prefKey)
-                platform.Foundation.NSUserDefaults.standardUserDefaults.synchronize()
-            }
-            return fromPrefs
-        }
-        return null
+        readKeychain(account)?.let { return it }
+        val fromPrefs = NSUserDefaults.standardUserDefaults.stringForKey(prefKey)?.takeIf(String::isNotBlank) ?: return null
+        writeValue(account, prefKey, fromPrefs)
+        return fromPrefs
     }
 
-    private fun saveValue(account: String, prefKey: String, value: String): Boolean {
-        if (!saveKeychain(account, value) || readKeychain(account) != value) {
-            return false
+    private fun writeValue(account: String, prefKey: String, value: String?) {
+        if (value == null) {
+            NSUserDefaults.standardUserDefaults.removeObjectForKey(prefKey)
+            check(deleteKeychain(account)) { "Unable to delete Keychain item" }
+        } else {
+            check(saveKeychain(account, value)) { "Unable to save Keychain item" }
+            NSUserDefaults.standardUserDefaults.removeObjectForKey(prefKey)
         }
-        platform.Foundation.NSUserDefaults.standardUserDefaults.removeObjectForKey(prefKey)
-        platform.Foundation.NSUserDefaults.standardUserDefaults.synchronize()
-        return true
-    }
-
-    private fun deleteValue(account: String, prefKey: String) {
-        deleteKeychain(account)
-        platform.Foundation.NSUserDefaults.standardUserDefaults.removeObjectForKey(prefKey)
-        platform.Foundation.NSUserDefaults.standardUserDefaults.synchronize()
     }
 
     @OptIn(ExperimentalForeignApi::class)
@@ -268,11 +268,8 @@ class IosKeychainTokenStorage : TokenStorage {
                     return byteArray.decodeToString()
                 }
                 CFRelease(cfData)
-            } else if (status != errSecSuccess) {
-                // Not found (-25300) is normal when unauthenticated, other errors are logged
-                if (status != platform.Security.errSecItemNotFound) {
-                    println("[IosKeychainTokenStorage] SecItemCopyMatching status=$status for $account")
-                }
+            } else if (status != errSecSuccess && status != errSecItemNotFound) {
+                error("Unable to read Keychain item (status $status)")
             }
             return null
         }

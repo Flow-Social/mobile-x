@@ -54,7 +54,6 @@ import flow.shared.generated.resources.chats_icon
 import flow.shared.generated.resources.feed_bottom_nav_back_label
 import flow.shared.generated.resources.feed_bottom_nav_label
 import flow.shared.generated.resources.feed_icon
-import flow.shared.generated.resources.feed_icon_active
 import flow.shared.generated.resources.profile_bottom_nav_label
 import flow.shared.generated.resources.profile_icon
 import flow.shared.generated.resources.undo_icon
@@ -151,7 +150,7 @@ fun FlowBottomBar(
                                     selected = selected,
                                     showUndo = canUseUndo,
                                     defaultIconRes = item.icon,
-                                    activeIconRes = Res.drawable.feed_icon_active,
+                                    activeIconRes = Res.drawable.feed_icon,
                                     undoIconRes = Res.drawable.undo_icon,
                                     iconSize = iconSize
                                 )
@@ -160,7 +159,7 @@ fun FlowBottomBar(
                                     selected = selected,
                                     showUndo = false,
                                     defaultIconRes = item.icon,
-                                    activeIconRes = Res.drawable.feed_icon_active,
+                                    activeIconRes = Res.drawable.feed_icon,
                                     undoIconRes = Res.drawable.undo_icon,
                                     iconSize = iconSize
                                 )

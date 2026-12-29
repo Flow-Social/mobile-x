@@ -18,5 +18,7 @@ data class RepliesInboxMetaEntity(
 	@ColumnInfo(name = "max_seq")
 	val maxSeq: Long,
 	@ColumnInfo(name = "updated_at")
-	val updatedAt: Long
+	val updatedAt: Long,
+	@ColumnInfo(name = "next_cursor")
+	val nextCursor: String? = null
 )

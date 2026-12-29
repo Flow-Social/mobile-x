@@ -1,10 +1,14 @@
 package me.floow.shared.profile.uilogic
 
+import me.floow.domain.data.repos.PostsPage
+
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import me.floow.domain.models.UserPresence
 import me.floow.shared.profile.ui.model.ProfilePostItem
@@ -16,6 +20,44 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ProfileStateHolderTest {
+
+    @Test
+    fun serverCursorAdvancesAcrossPagesHiddenByOptimisticDeletion() = runTest {
+        val offsets = mutableListOf<Int>()
+        val pending = ProfilePost(
+            id = "pending", description = null, imageVariants = emptyList(), imageUrls = emptyList(),
+            likesCount = 0, commentsCount = 0, pendingMutationType = ProfilePostPendingMutationType.CREATE, isOptimistic = true,
+        )
+        val holder = ProfileStateHolder(
+            repository = object : ProfileRepository {
+                override suspend fun getProfile(userId: String?) = ProfilePayload(
+                    id = "123", shortUsername = null, avatarUrl = null, backgroundUrl = null,
+                    displayName = null, description = null, totalLikesReceived = 0, isSelf = false,
+                    isOnline = false, lastSeenAtMillis = null, posts = listOf(pending),
+                    canLoadMorePosts = true, nextPostsOffset = 37,
+                )
+                override suspend fun getMorePosts(userId: String?, offset: Int, limit: Int): PostsPage<ProfilePost> {
+                    offsets += offset
+                    return if (offset == 37) PostsPage(emptyList(), 57)
+                    else PostsPage(listOf(pending.copy(id = "remote", isOptimistic = false, pendingMutationType = null)), null)
+                }
+                override suspend fun deletePost(postId: String) = Result.success(Unit)
+            },
+            userId = "123",
+            scope = this,
+        )
+        advanceUntilIdle()
+        holder.loadMorePosts()
+        advanceUntilIdle()
+        assertTrue(assertIs<ProfileScreenState.Success>(holder.state.value).canLoadMorePosts)
+        holder.loadMorePosts()
+        advanceUntilIdle()
+        val state = assertIs<ProfileScreenState.Success>(holder.state.value)
+        assertFalse(state.canLoadMorePosts)
+        assertEquals(listOf(37, 57), offsets)
+        assertEquals(listOf("pending", "remote"), state.posts.map { it.id })
+        holder.dispose()
+    }
 
     @Test
     fun `resolved presence overrides payload values for foreign profile`() {
@@ -113,6 +155,65 @@ class ProfileStateHolderTest {
     }
 
     @Test
+    fun `confirmed deletion updates the visible owner state and invokes repository only once`() = runTest {
+        val deletedIds = mutableListOf<String>()
+        val completed = CompletableDeferred<Unit>()
+        fun post(id: String, likes: Int) = ProfilePost(
+            id = id,
+            description = id,
+            imageVariants = emptyList(),
+            imageUrls = emptyList(),
+            likesCount = likes,
+            commentsCount = 0,
+        )
+        val holder = ProfileStateHolder(
+            repository = object : ProfileRepository {
+                override suspend fun getProfile(userId: String?) = ProfilePayload(
+                    id = "owner",
+                    shortUsername = "owner",
+                    avatarUrl = null,
+                    backgroundUrl = null,
+                    displayName = "Owner",
+                    description = null,
+                    totalLikesReceived = 10,
+                    isSelf = true,
+                    isOnline = false,
+                    lastSeenAtMillis = null,
+                    posts = listOf(post("first", 4), post("other", 6)),
+                    arePostsError = false,
+                    canLoadMorePosts = false,
+                )
+
+                override suspend fun getMorePosts(userId: String?, offset: Int, limit: Int): PostsPage<ProfilePost> = PostsPage(emptyList(), null)
+
+                override suspend fun deletePost(postId: String): Result<Unit> {
+                    deletedIds.add(postId)
+                    completed.await()
+                    return Result.success(Unit)
+                }
+            },
+            userId = null,
+            scope = this,
+        )
+        holder.loadIfNeeded()
+        advanceUntilIdle()
+
+        val deletion = async { holder.deletePost("first") }
+        runCurrent()
+        val visible = assertIs<ProfileScreenState.Success>(holder.state.value)
+        assertEquals(listOf("other"), visible.posts.map { it.id })
+        assertEquals(6, visible.totalLikesReceived)
+        assertEquals(listOf("first"), deletedIds)
+
+        // A stale repeat cannot send a second request once the visible post has been removed.
+        assertTrue(holder.deletePost("first").isFailure)
+        completed.complete(Unit)
+        assertTrue(deletion.await().isSuccess)
+        assertEquals(listOf("first"), deletedIds)
+        coroutineContext.cancelChildren()
+    }
+
+    @Test
     fun `load keeps profile header visible when initial posts load failed`() = runTest {
         val holder = ProfileStateHolder(
             repository = object : ProfileRepository {
@@ -134,8 +235,8 @@ class ProfileStateHolderTest {
                     )
                 }
 
-                override suspend fun getMorePosts(userId: String?, offset: Int, limit: Int): List<ProfilePost> {
-                    return emptyList()
+                override suspend fun getMorePosts(userId: String?, offset: Int, limit: Int): PostsPage<ProfilePost> {
+                    return PostsPage(emptyList(), null)
                 }
 
                 override suspend fun deletePost(postId: String): Result<Unit> {
@@ -210,8 +311,8 @@ class ProfileStateHolderTest {
                     )
                 }
 
-                override suspend fun getMorePosts(userId: String?, offset: Int, limit: Int): List<ProfilePost> {
-                    return emptyList()
+                override suspend fun getMorePosts(userId: String?, offset: Int, limit: Int): PostsPage<ProfilePost> {
+                    return PostsPage(emptyList(), null)
                 }
 
                 override suspend fun deletePost(postId: String): Result<Unit> {
@@ -264,8 +365,8 @@ class ProfileStateHolderTest {
                     )
                 }
 
-                override suspend fun getMorePosts(userId: String?, offset: Int, limit: Int): List<ProfilePost> {
-                    return emptyList()
+                override suspend fun getMorePosts(userId: String?, offset: Int, limit: Int): PostsPage<ProfilePost> {
+                    return PostsPage(emptyList(), null)
                 }
 
                 override suspend fun deletePost(postId: String): Result<Unit> {
@@ -308,7 +409,7 @@ class ProfileStateHolderTest {
             repository = object : ProfileRepository {
                 override fun observeSelfProfile() = MutableStateFlow<ProfilePayload?>(hotPayload)
                 override suspend fun getProfile(userId: String?): ProfilePayload = hotPayload
-                override suspend fun getMorePosts(userId: String?, offset: Int, limit: Int): List<ProfilePost> = emptyList()
+                override suspend fun getMorePosts(userId: String?, offset: Int, limit: Int): PostsPage<ProfilePost> = PostsPage(emptyList(), null)
                 override suspend fun deletePost(postId: String): Result<Unit> = Result.success(Unit)
             },
             userId = null,
@@ -325,36 +426,41 @@ class ProfileStateHolderTest {
     }
 
     @Test
-    fun `foreign profile state is initialized synchronously from header seed`() = runTest {
+    fun `chat header remains usable when foreign profile cache only has posts`() = runTest {
         val seed = ProfileHeaderSeed(
             userId = "bob-id",
             displayName = "Bob",
             username = "bob123",
             avatarUrl = "https://example.com/bob.jpg",
             avatarThumb = "https://example.com/bob_thumb.jpg",
+            isOnline = true,
+            lastSeenAtMillis = 150L,
         )
+        val cached = ProfilePayload(
+            id = "bob-id",
+            shortUsername = null,
+            avatarUrl = null,
+            avatarThumb = null,
+            backgroundUrl = null,
+            displayName = null,
+            description = "Cached bio",
+            totalLikesReceived = 10,
+            isSelf = false,
+            isOnline = false,
+            lastSeenAtMillis = null,
+            posts = emptyList(),
+            canLoadMorePosts = false,
+        )
+        val remoteGate = CompletableDeferred<Unit>()
         val holder = ProfileStateHolder(
             repository = object : ProfileRepository {
                 override fun getHeaderSeed(userId: String): ProfileHeaderSeed? = if (userId == "bob-id") seed else null
+                override suspend fun loadCachedInitial(userId: String?): ProfilePayload = cached
                 override suspend fun getProfile(userId: String?): ProfilePayload {
-                    return ProfilePayload(
-                        id = "bob-id",
-                        shortUsername = "bob123",
-                        avatarUrl = "https://example.com/bob.jpg",
-                        avatarThumb = "https://example.com/bob_thumb.jpg",
-                        backgroundUrl = null,
-                        displayName = "Bob",
-                        description = "Full bio",
-                        totalLikesReceived = 10,
-                        isSelf = false,
-                        isOnline = true,
-                        lastSeenAtMillis = null,
-                        posts = emptyList(),
-                        arePostsError = false,
-                        canLoadMorePosts = false,
-                    )
+                    remoteGate.await()
+                    return cached.copy(description = "Full bio", lastSeenAtMillis = 200L)
                 }
-                override suspend fun getMorePosts(userId: String?, offset: Int, limit: Int): List<ProfilePost> = emptyList()
+                override suspend fun getMorePosts(userId: String?, offset: Int, limit: Int): PostsPage<ProfilePost> = PostsPage(emptyList(), null)
                 override suspend fun deletePost(postId: String): Result<Unit> = Result.success(Unit)
             },
             userId = "bob-id",
@@ -368,8 +474,24 @@ class ProfileStateHolderTest {
         assertEquals("bob123", immediateState.shortUsername)
         assertEquals("https://example.com/bob.jpg", immediateState.avatarUri)
         assertEquals("https://example.com/bob_thumb.jpg", immediateState.avatarThumb)
+        assertTrue(immediateState.isOnline)
+        assertEquals(150L, immediateState.lastSeenAtMillis)
         assertTrue(immediateState.arePostsLoading) // Header is rendered, posts section is loading
         assertFalse(immediateState.isSelf)
-        coroutineContext.cancelChildren()
+        runCurrent()
+        val cachedState = assertIs<ProfileScreenState.Success>(holder.state.value)
+        assertEquals("Cached bio", cachedState.description)
+        assertEquals("Bob", cachedState.displayName)
+        assertEquals(seed.avatarUrl, cachedState.avatarUri)
+        assertEquals(seed.avatarThumb, cachedState.avatarThumb)
+        assertTrue(cachedState.isOnline)
+        assertEquals(150L, cachedState.lastSeenAtMillis)
+        remoteGate.complete(Unit)
+        advanceUntilIdle()
+        val updated = assertIs<ProfileScreenState.Success>(holder.state.value)
+        assertEquals("Full bio", updated.description)
+        assertFalse(updated.isOnline)
+        assertEquals(200L, updated.lastSeenAtMillis)
+        holder.dispose()
     }
 }

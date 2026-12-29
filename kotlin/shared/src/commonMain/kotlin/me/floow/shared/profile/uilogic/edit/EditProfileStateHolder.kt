@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.isActive
 import me.floow.shared.media.pipeline.deletePreparedTempFile
 import me.floow.shared.profile.image.LocalImageFileReader
 import me.floow.shared.profile.image.LocalImageReadError
@@ -38,11 +39,13 @@ private data class EditProfileInternalState(
     val bio: ValidatedField = ValidatedField.Valid(""),
     val avatarPreviewUri: String? = null,
     val avatarHandleId: String? = null,
+    val stagedAvatarUrl: String? = null,
     val avatarRemoteUrl: String? = null,
     val avatarThumb: String? = null,
     val avatarErrorMessage: String? = null,
     val backgroundPreviewUri: String? = null,
     val backgroundHandleId: String? = null,
+    val stagedBackgroundUrl: String? = null,
     val backgroundRemoteUrl: String? = null,
     val backgroundThumb: String? = null,
     val backgroundErrorMessage: String? = null,
@@ -63,6 +66,7 @@ class EditProfileStateHolder(
     }
 
     private val original = initialData
+    private var confirmedText: Triple<String, String, String>? = null
     private val _internalState = MutableStateFlow(
         EditProfileInternalState(
             name = ValidatedField.Valid(initialData.name),
@@ -81,40 +85,45 @@ class EditProfileStateHolder(
     val events: SharedFlow<Event> = _events.asSharedFlow()
 
     fun updateName(value: String) {
+        if (_internalState.value.isSubmitting) return
         _internalState.update { it.copy(name = validateName(value)) }
         syncState()
     }
 
+    private var usernameCheck: kotlinx.coroutines.Job? = null
+
     fun updateUsername(value: String) {
-        _internalState.update { it.copy(username = validateUsername(value)) }
+        if (_internalState.value.isSubmitting) return
+        usernameCheck?.cancel()
+        val field = validateUsername(value)
+        _internalState.update { it.copy(username = field) }
         syncState()
-        if (value.length in 3..32 && value != original.username) {
-            scope.launch {
-                val available = repository.checkUsernameAvailability(value)
-                if (!available) {
-                    _internalState.update {
-                        it.copy(
-                            username = ValidatedField.Invalid(
-                                value = value,
-                                errorType = ValidationErrorType.UsernameAlreadyExists,
-                            )
-                        )
-                    }
-                    syncState()
+        if (field !is ValidatedField.Valid || value == (confirmedText?.second ?: original.username)) return
+        usernameCheck = scope.launch {
+            kotlinx.coroutines.delay(320)
+            val available = repository.checkUsernameAvailability(value)
+            if (!available && isActive) {
+                _internalState.update {
+                    if (it.username != field || it.isSubmitting) it
+                    else it.copy(username = ValidatedField.Invalid(value, ValidationErrorType.UsernameAlreadyExists))
                 }
+                syncState()
             }
         }
     }
 
     fun updateBio(value: String) {
+        if (_internalState.value.isSubmitting) return
         _internalState.update { it.copy(bio = validateBio(value)) }
         syncState()
     }
 
     fun setAvatar(uri: String) {
+        if (_internalState.value.isSubmitting) return
         _internalState.update {
             it.copy(
                 avatarHandleId = uri,
+                stagedAvatarUrl = null,
                 avatarPreviewUri = uri,
                 avatarErrorMessage = null,
             )
@@ -123,9 +132,11 @@ class EditProfileStateHolder(
     }
 
     fun setBackground(uri: String) {
+        if (_internalState.value.isSubmitting) return
         _internalState.update {
             it.copy(
                 backgroundHandleId = uri,
+                stagedBackgroundUrl = null,
                 backgroundPreviewUri = uri,
                 backgroundErrorMessage = null,
             )
@@ -149,75 +160,44 @@ class EditProfileStateHolder(
 
     fun save() {
         val snapshot = _internalState.value
-        if (snapshot.name is ValidatedField.Invalid || snapshot.username is ValidatedField.Invalid || snapshot.bio is ValidatedField.Invalid) {
+        if (snapshot.isSubmitting || snapshot.name is ValidatedField.Invalid || snapshot.username is ValidatedField.Invalid || snapshot.bio is ValidatedField.Invalid) {
             return
         }
+        if (!_internalState.compareAndSet(snapshot, snapshot.copy(isSubmitting = true))) return
+        usernameCheck?.cancel()
+        syncState()
         scope.launch {
-            _internalState.update { it.copy(isSubmitting = true) }
-            syncState()
-
             try {
-
-            val avatarUrl = uploadIfNeeded(
-                handleId = snapshot.avatarHandleId,
-                kind = UploadKind.Avatar,
-                read = { imageFileReader.readAvatar(it) },
-                currentUrl = snapshot.avatarRemoteUrl,
-                onFailure = { message ->
-                    _internalState.update { state -> state.copy(avatarErrorMessage = message, isSubmitting = false) }
-                    syncState()
+                val text = Triple(snapshot.name.value.trim(), snapshot.username.value.trim(), snapshot.bio.value.trim())
+                if (confirmedText != text) {
+                    repository.updateProfile(text.first, text.second, text.third).onFailure {
+                        failSave("Не удалось сохранить профиль")
+                        return@launch
+                    }
+                    confirmedText = text
                 }
-            ).getOrElse { return@launch }
 
-            val backgroundUrl = uploadIfNeeded(
-                handleId = snapshot.backgroundHandleId,
-                kind = UploadKind.Background,
-                read = { imageFileReader.readBackground(it) },
-                currentUrl = snapshot.backgroundRemoteUrl,
-                onFailure = { message ->
-                    _internalState.update { state -> state.copy(backgroundErrorMessage = message, isSubmitting = false) }
-                    syncState()
-                }
-            ).getOrElse { return@launch }
-
-            repository.updateProfile(
-                name = snapshot.name.value.trim(),
-                username = snapshot.username.value.trim(),
-                bio = snapshot.bio.value.trim(),
-            ).onFailure {
-                failSave("Не удалось сохранить профиль")
-                return@launch
-            }
-            if (avatarUrl != snapshot.avatarRemoteUrl && !avatarUrl.isNullOrBlank()) {
-                repository.updateProfileMedia("avatar", avatarUrl).onFailure {
-                    failSave("Не удалось обновить аватар")
+                val avatarFailed = !saveMedia(UploadKind.Avatar, snapshot.avatarHandleId, snapshot.stagedAvatarUrl)
+                val backgroundFailed = !saveMedia(UploadKind.Background, snapshot.backgroundHandleId, snapshot.stagedBackgroundUrl)
+                _internalState.update { it.copy(isSubmitting = false) }
+                syncState()
+                if (avatarFailed || backgroundFailed) {
+                    val failed = when {
+                        avatarFailed && backgroundFailed -> "аватар и фон не обновлены"
+                        avatarFailed -> "аватар не обновлён"
+                        else -> "фон не обновлён"
+                    }
+                    _events.emit(Event.ShowMessage("Профиль сохранён, но $failed"))
                     return@launch
                 }
-            }
-            if (backgroundUrl != snapshot.backgroundRemoteUrl && !backgroundUrl.isNullOrBlank()) {
-                repository.updateProfileMedia("background", backgroundUrl).onFailure {
-                    failSave("Не удалось обновить фон")
-                    return@launch
-                }
-            }
-            val updated = UpdatedProfileData(
-                name = snapshot.name.value.trim(),
-                username = snapshot.username.value.trim(),
-                bio = snapshot.bio.value.trim(),
-                avatarUrl = avatarUrl,
-                backgroundUrl = backgroundUrl,
-            )
-            _internalState.update { state ->
-                state.copy(
-                    isSubmitting = false,
-                    avatarRemoteUrl = avatarUrl,
-                    backgroundRemoteUrl = backgroundUrl,
-                    avatarHandleId = null,
-                    backgroundHandleId = null,
-                )
-            }
-            syncState()
-            _events.emit(Event.Saved(updated))
+                val saved = _internalState.value
+                _events.emit(Event.Saved(UpdatedProfileData(
+                    name = text.first,
+                    username = text.second,
+                    bio = text.third,
+                    avatarUrl = saved.avatarRemoteUrl,
+                    backgroundUrl = saved.backgroundRemoteUrl,
+                )))
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -226,33 +206,47 @@ class EditProfileStateHolder(
         }
     }
 
-    private suspend fun uploadIfNeeded(
-        handleId: String?,
-        kind: UploadKind,
-        read: suspend (String) -> LocalImageReadResult,
-        currentUrl: String?,
-        onFailure: suspend (String) -> Unit,
-    ): Result<String?> {
-        if (handleId == null) return Result.success(currentUrl)
-        val file = when (val result = read(handleId)) {
-            is LocalImageReadResult.Success -> result.file
-            is LocalImageReadResult.Failure -> {
-                onFailure(result.error.toProfileImageMessage(kind))
-                return Result.failure(IllegalStateException("Local image read error"))
-            }
+    private suspend fun saveMedia(kind: UploadKind, handleId: String?, previousUpload: String?): Boolean {
+        if (handleId == null) return true
+        val avatar = kind == UploadKind.Avatar
+        fun mediaError(message: String): Boolean {
+            _internalState.update { if (avatar) it.copy(avatarErrorMessage = message) else it.copy(backgroundErrorMessage = message) }
+            syncState()
+            return false
         }
-        val uploadedUrl = uploadsRepository.uploadImages(
-            files = listOf(file),
-            kind = kind,
-            onProgress = { _, _ -> },
-        ).getOrElse {
-            file.filePath?.let(::deletePreparedTempFile)
-            onFailure("Не удалось загрузить изображение")
-            return Result.failure(it)
-        }.firstOrNull()
 
-        file.filePath?.let(::deletePreparedTempFile)
-        return Result.success(uploadedUrl)
+        val url = previousUpload ?: run {
+            val result = if (avatar) imageFileReader.readAvatar(handleId) else imageFileReader.readBackground(handleId)
+            val file = when (result) {
+                is LocalImageReadResult.Success -> result.file
+                is LocalImageReadResult.Failure -> return mediaError(result.error.toProfileImageMessage(kind))
+            }
+            val uploaded = try {
+                uploadsRepository.uploadImages(files = listOf(file), kind = kind, onProgress = { _, _ -> }).getOrNull()?.firstOrNull()
+            } finally {
+                file.filePath?.let(::deletePreparedTempFile)
+            }
+            if (uploaded.isNullOrBlank()) return mediaError("Не удалось загрузить изображение")
+            // Reuse the same immutable URL after an unknown PATCH outcome instead
+            // of uploading a new object (which would denote a different operation).
+            _internalState.update { if (avatar) it.copy(stagedAvatarUrl = uploaded) else it.copy(stagedBackgroundUrl = uploaded) }
+            uploaded
+        }
+
+        val applied = repository.applyProfileMedia(if (avatar) "avatar" else "background", url).getOrElse {
+            return mediaError(if (avatar) "Не удалось обновить аватар" else "Не удалось обновить фон")
+        }
+        _internalState.update {
+            if (avatar) it.copy(
+                avatarRemoteUrl = applied.url, avatarHandleId = null, stagedAvatarUrl = null,
+                avatarPreviewUri = null, avatarThumb = applied.thumb, avatarErrorMessage = null,
+            ) else it.copy(
+                backgroundRemoteUrl = applied.url, backgroundHandleId = null, stagedBackgroundUrl = null,
+                backgroundPreviewUri = null, backgroundThumb = applied.thumb, backgroundErrorMessage = null,
+            )
+        }
+        syncState()
+        return true
     }
 
     private suspend fun failSave(message: String) {

@@ -2,6 +2,7 @@ package me.floow.database.localstore
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import me.floow.database.AppDatabase
 import me.floow.database.withTransaction
 import me.floow.domain.utils.currentTimeMillis
@@ -15,7 +16,7 @@ import me.floow.domain.models.UserNotificationActor
 import me.floow.domain.models.UserNotificationsPage
 
 private const val REPLIES_CHANNEL = "replies"
-private const val MAX_CACHED_REPLIES = 500
+internal const val MAX_CACHED_REPLIES = 750
 
 class RepliesInboxLocalStoreImpl(
 	private val database: AppDatabase,
@@ -25,38 +26,39 @@ class RepliesInboxLocalStoreImpl(
 		return combine(
 			dao.observeReplies(),
 			dao.observeMeta(REPLIES_CHANNEL)
-		) { replies, meta ->
-			replies.toDomainPage(meta)
-		}
+		) { _, _ ->
+			// Independently invalidated DAO flows can emit at different times; read one snapshot.
+			getRepliesPage()
+		}.distinctUntilChanged()
 	}
 
-	override suspend fun getRepliesPage(): UserNotificationsPage {
+	override suspend fun getRepliesPage(): UserNotificationsPage = database.withTransaction {
 		val replies = dao.getReplies()
 		val meta = dao.getMeta(REPLIES_CHANNEL)
-		return replies.toDomainPage(meta)
+		replies.toDomainPage(meta)
 	}
 
-	override suspend fun replaceRepliesPage(page: UserNotificationsPage) {
-		val normalizedItems = page.items
-			.sortedBy(UserNotification::seq)
-			.distinctBy(UserNotification::seq)
-			.toList()
-			.takeLast(MAX_CACHED_REPLIES)
-
+	override suspend fun mergeRepliesPage(page: UserNotificationsPage, requestedCursor: String?) {
+		val normalizedItems = page.items.distinctBy(UserNotification::seq)
 		database.withTransaction {
 			val currentMeta = dao.getMeta(REPLIES_CHANNEL)
-			dao.clearReplies()
-			if (normalizedItems.isNotEmpty()) {
-				dao.upsertReplies(normalizedItems.map { notification -> notification.toEntity() })
-			}
-			val incomingMaxSeq = maxOf(page.maxSeq, normalizedItems.maxOfOrNull(UserNotification::seq) ?: 0L)
-			dao.upsertMeta(
-				recomputeMeta(
-					currentMeta = currentMeta,
-					incomingLastReadSeq = page.lastReadSeq,
-					incomingMaxSeq = incomingMaxSeq
-				)
+			val ids = normalizedItems.map(UserNotification::seq)
+			val previous = decodeRepliesBoundary(currentMeta?.nextCursor)
+			val intersects = requestedCursor == null && ids.isNotEmpty() && previous?.oldestVerifiedMillis?.let { floor ->
+				dao.intersectsVerifiedRange(ids, floor)
+			} == true
+			if (normalizedItems.isNotEmpty()) dao.upsertReplies(normalizedItems.map { it.toEntity() })
+			val trimmed = dao.trimToLatest(MAX_CACHED_REPLIES) > 0
+			val boundary = updateRepliesBoundary(
+				previous = previous,
+				requestedCursor = requestedCursor,
+				incomingCursor = page.nextCursor,
+				incomingOldestMillis = normalizedItems.minOfOrNull(UserNotification::createdAt),
+				headIntersectsVerifiedHistory = intersects,
+				trimmedToOldestMillis = if (trimmed) dao.oldestCreatedAt() else null,
 			)
+			val next = boundary?.encode()
+			dao.upsertMeta(recomputeMeta(currentMeta, page.lastReadSeq, null).copy(nextCursor = next))
 		}
 	}
 
@@ -64,13 +66,15 @@ class RepliesInboxLocalStoreImpl(
 		database.withTransaction {
 			val currentMeta = dao.getMeta(REPLIES_CHANNEL)
 			dao.upsertReply(notification.toEntity())
-			dao.trimToLatest(MAX_CACHED_REPLIES)
+			val trimmed = dao.trimToLatest(MAX_CACHED_REPLIES) > 0
+			val next = decodeRepliesBoundary(currentMeta?.nextCursor)
+				?.clipToRetained(if (trimmed) dao.oldestCreatedAt() else null)?.encode()
 			dao.upsertMeta(
 				recomputeMeta(
 					currentMeta = currentMeta,
 					incomingLastReadSeq = meta.lastReadSeq,
-					incomingMaxSeq = maxOf(meta.maxSeq, notification.seq)
-				)
+					incomingMaxSeq = notification.seq
+				).copy(nextCursor = next)
 			)
 		}
 	}
@@ -81,7 +85,7 @@ class RepliesInboxLocalStoreImpl(
 				recomputeMeta(
 					currentMeta = dao.getMeta(REPLIES_CHANNEL),
 					incomingLastReadSeq = meta.lastReadSeq,
-					incomingMaxSeq = meta.maxSeq
+					incomingMaxSeq = null
 				)
 			)
 		}
@@ -128,7 +132,7 @@ class RepliesInboxLocalStoreImpl(
 		val maxSeq = maxOf(meta?.maxSeq ?: 0L, items.maxOfOrNull(UserNotification::seq) ?: 0L)
 		return UserNotificationsPage(
 			items = items,
-			nextCursor = null,
+			nextCursor = displayedRepliesBoundary(meta?.nextCursor, maxOfOrNull { it.createdAt }),
 			unreadCount = unreadCount.coerceAtLeast(0),
 			lastReadSeq = effectiveLastReadSeq,
 			firstUnreadSeq = firstUnreadSeq,

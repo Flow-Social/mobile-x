@@ -12,8 +12,9 @@ interface PostsRepository {
 		userId: String,
 		forceNetwork: Boolean = false,
 		limit: Int = 50,
-		offset: Int = 0
-	): GetDataResponse<List<Post>>
+		offset: Int = 0,
+		before: String? = null,
+	): GetDataResponse<PostsPage<Post>>
 
 	suspend fun createPost(data: CreatePostData): UpdateDataResponse
 
@@ -26,3 +27,5 @@ interface PostsRepository {
 		category: String? = null,
 	): UpdateDataResponse
 }
+
+data class PostsPage<T>(val posts: List<T>, val nextOffset: Int?, val nextCursor: String? = null)

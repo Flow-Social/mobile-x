@@ -100,6 +100,7 @@ fun ChatAttachmentPickerSheet(
         canDragToDismiss = true,
         shouldClose = { true },
         scrimMaxAlpha = 0.32f,
+        statusBarSheetSurface = attachmentGalleryBackground(),
         containerColor = Color.Transparent,
         sheetShape = RectangleShape,
         bottomPadding = 0.dp,
@@ -127,6 +128,10 @@ fun ChatAttachmentPickerSheet(
 }
 
 @Composable
+private fun attachmentGalleryBackground(): Color =
+    if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) Color(0xFF050506) else Color.White
+
+@Composable
 internal fun ChatAttachmentPickerSheetContent(
     galleryState: CreatePostGalleryState,
     onDismissRequest: () -> Unit,
@@ -142,8 +147,7 @@ internal fun ChatAttachmentPickerSheetContent(
         mutableStateListOf<String>().apply { addAll(initialSelectedUris) }
     }
 
-    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val galleryBackground = if (isDark) Color(0xFF050506) else Color.White
+    val galleryBackground = attachmentGalleryBackground()
     val textColor = MaterialTheme.colorScheme.onSurface
     val secondaryTextColor = MaterialTheme.colorScheme.onSurfaceVariant
     val handleColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)

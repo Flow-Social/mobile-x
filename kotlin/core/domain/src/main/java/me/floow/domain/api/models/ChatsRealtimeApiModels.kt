@@ -32,6 +32,7 @@ sealed interface ChatsRealtimeEvent {
 		override val firstUnreadId: Long?,
 		override val maxMessageId: Long,
 		override val readStateVersion: Long = 0L,
+		val isMuted: Boolean = false,
 		val isReplay: Boolean
 	) : ChatsRealtimeEvent
 

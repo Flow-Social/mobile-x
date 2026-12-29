@@ -4,7 +4,6 @@ import android.app.Activity
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import androidx.compose.material3.ColorScheme
-import androidx.compose.material3.NavigationBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
@@ -24,6 +23,10 @@ actual fun PlatformSystemAppearance(
     if (view.isInEditMode) return
 
     val activity = view.context as? Activity ?: return
+    @Suppress("DEPRECATION")
+    val defaultStatusBarContrastEnforced = remember(view) {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && activity.window.isStatusBarContrastEnforced
+    }
     val defaultNavigationBarContrastEnforced = remember(view) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             activity.window.isNavigationBarContrastEnforced
@@ -44,6 +47,10 @@ actual fun PlatformSystemAppearance(
         window.statusBarColor = appliedStatusBarColor.toArgb()
         window.navigationBarColor = appliedNavigationBarColor.toArgb()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            // Explicitly transparent screens are already choosing ink against their real canvas.
+            // Don't let Android insert a second, rectangular scrim over that content.
+            window.isStatusBarContrastEnforced =
+                (systemBarStyle.statusBarColor?.alpha != 0f) && defaultStatusBarContrastEnforced
             window.isNavigationBarContrastEnforced =
                 systemBarStyle.isNavigationBarContrastEnforced ?: defaultNavigationBarContrastEnforced
         }

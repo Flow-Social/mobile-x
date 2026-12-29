@@ -1,5 +1,8 @@
 package me.floow.shared.feed.ui
 
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.collect
 import me.floow.uikit.theme.FlowIconSize
 
 import androidx.compose.foundation.background
@@ -17,10 +20,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -33,6 +34,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,12 +49,18 @@ import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFontFamilyResolver
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontSynthesis
+import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -69,6 +78,50 @@ import me.floow.uikit.components.misc.textwrap.TextWrap
 import me.floow.uikit.components.misc.textwrap.TextWrapObstacleAlignment
 import me.floow.uikit.components.misc.textwrap.buildFlowAnnotatedText
 import kotlin.math.abs
+
+// Keep cheap coordinate handles during layout; read/transform window rectangles only for
+// the tapped card or the single active flight. Coalesce multiple placements by frame.
+private class GalleryFlightGeometry(cardCount: Int) {
+    private var gallery: LayoutCoordinates? = null
+    private val cards = arrayOfNulls<LayoutCoordinates>(cardCount)
+    val placed = MutableSharedFlow<Unit>(replay = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    fun recordGallery(coordinates: LayoutCoordinates, inFlight: Boolean) {
+        gallery = coordinates
+        if (inFlight) placed.tryEmit(Unit)
+    }
+
+    fun recordCard(index: Int, coordinates: LayoutCoordinates, inFlight: Boolean) {
+        cards[index] = coordinates
+        if (inFlight) placed.tryEmit(Unit)
+    }
+
+    fun galleryRect(): Rect? = gallery?.takeIf { it.isAttached }?.boundsInWindow()
+    fun cardRects(): List<Rect?> = cards.map { it?.takeIf(LayoutCoordinates::isAttached)?.boundsInWindow() }
+}
+
+@Composable
+private fun ObserveGalleryFlight(
+    inFlight: Boolean,
+    geometry: GalleryFlightGeometry,
+    build: () -> SharedFeedOverlayLaunchData,
+    onSnapshot: (SharedFeedOverlayLaunchData) -> Unit,
+) {
+    val publish by rememberUpdatedState(onSnapshot)
+    LaunchedEffect(inFlight, geometry, build) {
+        if (!inFlight) return@LaunchedEffect
+        var previous = build()
+        publish(previous)
+        geometry.placed.collect {
+            withFrameNanos { }
+            val next = build()
+            if (next != previous) {
+                previous = next
+                publish(next)
+            }
+        }
+    }
+}
 
 internal val SharedPostCardShape = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp, bottomEnd = 14.dp, bottomStart = 0.dp)
 internal val SharedStackCardShape = RoundedCornerShape(14.dp)
@@ -106,7 +159,7 @@ internal fun SharedFeedPostCard(
     onProfileTagClick: (String) -> Unit,
     onPostLinkClick: (String, String) -> Unit,
     onCommentsClick: (Post) -> Unit,
-    onMoreClick: (Post) -> Unit,
+    postOverflow: @Composable (Color) -> Unit,
     onOpenImageOverlay: (SharedFeedOverlayLaunchData) -> Unit,
     onOverlaySourceSnapshot: (SharedFeedOverlayLaunchData) -> Unit,
     isViewerActive: Boolean,
@@ -131,7 +184,7 @@ internal fun SharedFeedPostCard(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            SharedPostHeader(post, recommendationReason, onProfileClick, onMoreClick, topCardColors)
+            SharedPostHeader(post, recommendationReason, onProfileClick, topCardColors, postOverflow)
             val imageVariants = remember(post.content) { post.content.resolvedImageVariants() }
             SharedImageGallery(
                 imageVariants = imageVariants,
@@ -168,8 +221,8 @@ internal fun SharedPostHeader(
     post: Post,
     recommendationReason: String?,
     onProfileClick: (String) -> Unit,
-    onMoreClick: (Post) -> Unit,
     colors: SharedFeedTopCardColors,
+    postOverflow: @Composable (Color) -> Unit,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -195,22 +248,7 @@ internal fun SharedPostHeader(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        Box(
-            modifier = Modifier
-                .size(32.dp)
-                .clip(CircleShape)
-                .clickable { onMoreClick(post) },
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                me.floow.assetboard.shared.AssetIconsFilledMoreVert,
-                contentDescription = "Меню",
-                tint = colors.content,
-                modifier = Modifier
-                    .size(FlowIconSize.Compact)
-                    .graphicsLayer { rotationZ = 90f },
-            )
-        }
+        postOverflow(colors.content)
     }
 }
 
@@ -248,15 +286,9 @@ internal fun SharedImageGallery(
     var leftPainter by remember(left) { mutableStateOf<Painter?>(null) }
     var rightPainter by remember(right) { mutableStateOf<Painter?>(null) }
     var backPainter by remember(back) { mutableStateOf<Painter?>(null) }
-    val frontBounds = remember { mutableStateOf<Rect?>(null) }
-    val galleryBounds = remember { mutableStateOf<Rect?>(null) }
-    val buttonBounds = remember { mutableStateOf<Rect?>(null) }
-    val leftBounds = remember { mutableStateOf<Rect?>(null) }
-    val rightBounds = remember { mutableStateOf<Rect?>(null) }
-    val backBounds = remember { mutableStateOf<Rect?>(null) }
+    val geometry = remember(front, left, right, back) { GalleryFlightGeometry(4) }
     val density = LocalDensity.current
     val isTwoImageLayout = items.size == 2
-    val isFourImageLayout = items.size == 4
 
     val frontCardWidthDp = 172.dp
     val frontCardHeightDp = 214.dp
@@ -335,12 +367,7 @@ internal fun SharedImageGallery(
         }
     }
     val buildLaunchData = remember(
-        frontBounds.value,
-        leftBounds.value,
-        rightBounds.value,
-        backBounds.value,
-        buttonBounds.value,
-        galleryBounds.value,
+        geometry,
         frontWidthPx,
         frontHeightPx,
         sideWidthPx,
@@ -366,7 +393,9 @@ internal fun SharedImageGallery(
         backPainter,
     ) {
         {
-            val anchorCenter = frontBounds.value?.center ?: galleryBounds.value?.center
+            val rects = geometry.cardRects()
+            val galleryRect = geometry.galleryRect()
+            val anchorCenter = rects[0]?.center ?: galleryRect?.center
             fun poseOrFallback(rect: Rect?, width: Float, height: Float, rotation: Float, shiftX: Float = 0f, shiftY: Float = 0f): SharedFeedCardPose? {
                 return if (rect != null) {
                     SharedFeedCardPose(
@@ -389,30 +418,24 @@ internal fun SharedImageGallery(
                 }
             }
             SharedFeedOverlayLaunchData(
-                buttonRect = buttonBounds.value ?: galleryBounds.value,
-                cardRects = listOf(frontBounds.value, leftBounds.value, rightBounds.value, backBounds.value),
+                buttonRect = galleryRect,
+                cardRects = rects,
                 cardPoses = listOf(
-                    poseOrFallback(frontBounds.value, frontWidthPx, frontHeightPx, 0f, shiftX = frontShiftXPx, shiftY = frontShiftYPx),
-                    poseOrFallback(leftBounds.value, sideWidthPx, sideHeightPx, 0f, shiftX = leftShiftXPx, shiftY = leftShiftYPx),
-                    poseOrFallback(rightBounds.value, sideWidthPx, sideHeightPx, 0f, shiftX = rightShiftXPx, shiftY = rightShiftYPx),
-                    poseOrFallback(backBounds.value, backWidthPx, backHeightPx, 0f, shiftX = backShiftXPx, shiftY = backShiftYPx),
+                    poseOrFallback(rects[0], frontWidthPx, frontHeightPx, 0f, shiftX = frontShiftXPx, shiftY = frontShiftYPx),
+                    poseOrFallback(rects[1], sideWidthPx, sideHeightPx, 0f, shiftX = leftShiftXPx, shiftY = leftShiftYPx),
+                    poseOrFallback(rects[2], sideWidthPx, sideHeightPx, 0f, shiftX = rightShiftXPx, shiftY = rightShiftYPx),
+                    poseOrFallback(rects[3], backWidthPx, backHeightPx, 0f, shiftX = backShiftXPx, shiftY = backShiftYPx),
                 ),
                 cardContents = listOf(frontContent, leftContent, rightContent, backContent),
                 cardPainters = listOf(frontPainter, leftPainter, rightPainter, backPainter),
             )
         }
     }
-    LaunchedEffect(isOverlayActive, frontBounds.value, leftBounds.value, rightBounds.value, backBounds.value) {
-        if (isOverlayActive) {
-            onOverlaySourceSnapshot(buildLaunchData())
-        }
-    }
-    Box(modifier = modifier, contentAlignment = Alignment.Center) {
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .onGloballyPositioned { galleryBounds.value = it.boundsInWindow() },
-        )
+    ObserveGalleryFlight(isOverlayActive, geometry, buildLaunchData, onOverlaySourceSnapshot)
+    Box(
+        modifier = modifier.onGloballyPositioned { geometry.recordGallery(it, isOverlayActive) },
+        contentAlignment = Alignment.Center,
+    ) {
         back?.let {
             LayeredImageCard(
                 it,
@@ -427,7 +450,7 @@ internal fun SharedImageGallery(
                         hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onViewClick(buildLaunchData())
                     }
-                    .onGloballyPositioned { coordinates -> backBounds.value = coordinates.boundsInWindow() },
+                    .onGloballyPositioned { geometry.recordCard(3, it, isOverlayActive) },
                 0.5f,
                 movableContent = backContent,
             )
@@ -446,7 +469,7 @@ internal fun SharedImageGallery(
                         hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onViewClick(buildLaunchData())
                     }
-                    .onGloballyPositioned { coordinates -> leftBounds.value = coordinates.boundsInWindow() },
+                    .onGloballyPositioned { geometry.recordCard(1, it, isOverlayActive) },
                 0.34f,
                 movableContent = leftContent,
             )
@@ -465,8 +488,8 @@ internal fun SharedImageGallery(
                         hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onViewClick(buildLaunchData())
                     }
-                    .onGloballyPositioned { coordinates -> rightBounds.value = coordinates.boundsInWindow() },
-                if (isFourImageLayout) 0.5f else 0.5f,
+                    .onGloballyPositioned { geometry.recordCard(2, it, isOverlayActive) },
+                0.5f,
                 movableContent = rightContent,
             )
         }
@@ -483,7 +506,7 @@ internal fun SharedImageGallery(
                         hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onViewClick(buildLaunchData())
                     }
-                    .onGloballyPositioned { frontBounds.value = it.boundsInWindow() }
+                    .onGloballyPositioned { geometry.recordCard(0, it, isOverlayActive) }
                     .clip(RoundedCornerShape(14.dp)),
             ) {
                 frontContent()
@@ -532,8 +555,7 @@ internal fun SharedSingleImageGallery(
     val density = LocalDensity.current
     val defaultCardWidthPx = with(density) { 220.dp.toPx() }
     val defaultCardHeightPx = with(density) { 280.dp.toPx() }
-    val galleryBounds = remember { mutableStateOf<Rect?>(null) }
-    val frontBounds = remember { mutableStateOf<Rect?>(null) }
+    val geometry = remember(variant) { GalleryFlightGeometry(1) }
     var frontPainter by remember(variant) { mutableStateOf<Painter?>(null) }
     val frontContent = remember(variant) {
         movableContentOf {
@@ -547,12 +569,13 @@ internal fun SharedSingleImageGallery(
             )
         }
     }
-    val buildLaunchData = remember(frontBounds.value, galleryBounds.value, frontContent, defaultCardWidthPx, defaultCardHeightPx, frontPainter) {
+    val buildLaunchData = remember(geometry, frontContent, defaultCardWidthPx, defaultCardHeightPx, frontPainter) {
         {
-            val rect = frontBounds.value
-            val fallbackCenter = galleryBounds.value?.center
+            val rect = geometry.cardRects().first()
+            val galleryRect = geometry.galleryRect()
+            val fallbackCenter = galleryRect?.center
             SharedFeedOverlayLaunchData(
-                buttonRect = rect ?: galleryBounds.value,
+                buttonRect = rect ?: galleryRect,
                 cardRects = listOf(rect),
                 cardPoses = listOf(
                     if (rect != null) {
@@ -580,20 +603,14 @@ internal fun SharedSingleImageGallery(
             )
         }
     }
-    LaunchedEffect(isOverlayActive, frontBounds.value) {
-        if (isOverlayActive) {
-            onOverlaySourceSnapshot(buildLaunchData())
-        }
-    }
-    BoxWithConstraints(modifier = modifier, contentAlignment = Alignment.Center) {
+    ObserveGalleryFlight(isOverlayActive, geometry, buildLaunchData, onOverlaySourceSnapshot)
+    BoxWithConstraints(
+        modifier = modifier.onGloballyPositioned { geometry.recordGallery(it, isOverlayActive) },
+        contentAlignment = Alignment.Center,
+    ) {
         val widthByDesign = maxWidth * 0.6f
         val widthByHeight = maxHeight * SingleImageAspectRatio
         val cardWidth = if (widthByDesign < widthByHeight) widthByDesign else widthByHeight
-        Box(
-            Modifier
-                .matchParentSize()
-                .onGloballyPositioned { galleryBounds.value = it.boundsInWindow() },
-        )
         Box(
             Modifier
                 .width(cardWidth)
@@ -606,7 +623,7 @@ internal fun SharedSingleImageGallery(
                     hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onViewClick(buildLaunchData())
                 }
-                .onGloballyPositioned { frontBounds.value = it.boundsInWindow() }
+                .onGloballyPositioned { geometry.recordCard(0, it, isOverlayActive) }
                 .clip(RoundedCornerShape(18.dp)),
         ) {
             frontContent()
@@ -657,18 +674,33 @@ internal fun SharedTextContent(
                         BoxWithConstraints(Modifier.fillMaxWidth()) {
                             val maxLines = 3
                             val readMoreText = "читать дальше"
-                            val textMeasurer = rememberTextMeasurer()
+                            val textMeasurer = rememberTextMeasurer(cacheSize = 0)
                             val density = LocalDensity.current
-                            val bodyStyle = MaterialTheme.typography.bodyMedium.copy(fontSize = 16.sp, color = colors.content)
+                            val layoutDirection = LocalLayoutDirection.current
+                            val resolver = LocalFontFamilyResolver.current
+                            val typography = MaterialTheme.typography.bodyMedium
+                            val bodyStyle = typography.copy(
+                                fontSize = 16.sp, color = colors.content,
+                                localeList = typography.localeList ?: LocaleList.current,
+                            )
+                            // Font resolution can update in-place when an asynchronous font arrives.
+                            val resolvedFont by resolver.resolve(
+                                bodyStyle.fontFamily, bodyStyle.fontWeight ?: FontWeight.Normal,
+                                bodyStyle.fontStyle ?: FontStyle.Normal, bodyStyle.fontSynthesis ?: FontSynthesis.All,
+                            )
                             val maxWidthPx = with(density) { maxWidth.roundToPx() }.coerceAtLeast(0)
 
-                            val trimResult = remember(body, maxWidthPx, bodyStyle) {
+                            val measureStyle = bodyStyle.copy(color = Color.Unspecified)
+                            val trimResult = remember(
+                                body, maxWidthPx, measureStyle, readMoreText, textMeasurer,
+                                density.density, density.fontScale, layoutDirection, resolvedFont,
+                            ) {
                                 if (maxWidthPx == 0) {
                                     SharedTrimResult(body = body, isTruncated = false)
                                 } else {
                                     val fullLayout = textMeasurer.measure(
                                         text = body,
-                                        style = bodyStyle,
+                                        style = measureStyle,
                                         maxLines = maxLines,
                                         overflow = TextOverflow.Ellipsis,
                                         constraints = Constraints(maxWidth = maxWidthPx),
@@ -677,19 +709,12 @@ internal fun SharedTextContent(
                                         SharedTrimResult(body = body, isTruncated = false)
                                     } else {
                                         val suffix = "… $readMoreText"
-                                        var cutIndex = fullLayout.getLineEnd(maxLines - 1, visibleEnd = true)
-                                        var candidate = body.take(cutIndex).trimEnd()
-                                        while (candidate.isNotEmpty()) {
-                                            val layout = textMeasurer.measure(
-                                                text = candidate + suffix,
-                                                style = bodyStyle,
-                                                maxLines = maxLines,
-                                                overflow = TextOverflow.Clip,
-                                                constraints = Constraints(maxWidth = maxWidthPx),
-                                            )
-                                            if (!layout.hasVisualOverflow) break
-                                            cutIndex -= 1
-                                            candidate = body.take(cutIndex.coerceAtLeast(0)).trimEnd()
+                                        val high = fullLayout.getLineEnd(maxLines - 1, visibleEnd = true)
+                                        val candidate = fittingFeedTextPrefix(body, high) { prefix ->
+                                            !textMeasurer.measure(
+                                                text = prefix + suffix, style = measureStyle, maxLines = maxLines,
+                                                overflow = TextOverflow.Clip, constraints = Constraints(maxWidth = maxWidthPx),
+                                            ).hasVisualOverflow
                                         }
                                         SharedTrimResult(body = candidate, isTruncated = true)
                                     }
@@ -780,3 +805,26 @@ internal data class SharedTrimResult(
     val body: String,
     val isTruncated: Boolean,
 )
+
+/** Search stable source offsets, avoiding duplicate whitespace-adjusted measurements. */
+internal fun fittingFeedTextPrefix(text: String, end: Int, fits: (String) -> Boolean): String {
+    var low = 0
+    var high = end.coerceIn(0, text.length)
+    var candidate = ""
+    val measured = mutableMapOf<Int, Boolean>()
+    while (low <= high) {
+        val mid = low + (high - low) / 2
+        var safeEnd = mid
+        if (safeEnd in 1 until text.length && text[safeEnd - 1].isHighSurrogate() && text[safeEnd].isLowSurrogate()) {
+            safeEnd--
+        }
+        while (safeEnd > 0 && text[safeEnd - 1].isWhitespace()) safeEnd--
+        if (measured.getOrPut(safeEnd) { fits(text.substring(0, safeEnd)) }) {
+            if (safeEnd > candidate.length) candidate = text.substring(0, safeEnd)
+            low = mid + 1
+        } else {
+            high = mid - 1
+        }
+    }
+    return candidate
+}

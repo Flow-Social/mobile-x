@@ -16,7 +16,7 @@ interface RepliesInboxLocalStore {
 
 	suspend fun getRepliesPage(): UserNotificationsPage
 
-	suspend fun replaceRepliesPage(page: UserNotificationsPage)
+	suspend fun mergeRepliesPage(page: UserNotificationsPage, requestedCursor: String?)
 
 	suspend fun upsertReplyNotification(
 		notification: UserNotification,

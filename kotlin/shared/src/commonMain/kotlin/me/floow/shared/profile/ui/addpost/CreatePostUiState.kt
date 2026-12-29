@@ -10,19 +10,9 @@ data class CreatePostImageItem(
 )
 
 @Immutable
-data class CreatePostCategoryItem(
-    val code: String,
-    val title: String,
-)
-
-@Immutable
 data class CreatePostUiState(
     val description: String,
     val selectedImages: List<CreatePostImageItem>,
-    val categories: List<CreatePostCategoryItem>,
-    val selectedCategoryCode: String?,
-    val isCategoriesLoading: Boolean,
-    val isCategoriesError: Boolean,
     val isPublishing: Boolean,
     val publishingStage: String?,
     val uploadProgress: Int,
@@ -40,7 +30,4 @@ data class CreatePostUiState(
 
     val hasDraft: Boolean
         get() = description.isNotBlank() || hasImages || hasManualUrlsInDraft
-
-    val selectedCategoryTitle: String?
-        get() = categories.firstOrNull { it.code == selectedCategoryCode }?.title
 }

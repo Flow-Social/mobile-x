@@ -32,6 +32,7 @@ interface CommentsRouteComponent {
 		fallbackTargetCommentId: CommentId?
 	)
 
+	fun setScreenVisible(visible: Boolean) {}
 	fun onInitialTargetSearchStateChanged()
 	fun loadInitial(anchorCommentId: CommentId? = null)
 	fun loadMore()

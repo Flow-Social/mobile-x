@@ -13,7 +13,8 @@ val commentsModule = module {
 			commentsReadCursorStore = get(),
 			pendingCommentStore = getOrNull(),
 			authenticationManager = get(),
-			logger = get()
+			logger = get(),
+			accountWork = getOrNull()
 		)
 	}
 	viewModelOf(::CommentsViewModel)

@@ -205,6 +205,7 @@ class ChatNotificationRenderer(
 			action = ChatNotificationActionReceiver.ACTION_REPLY
 			putExtra(ChatNotificationActionReceiver.EXTRA_CONVERSATION_ID, payload.conversationId)
 			putExtra(ChatNotificationActionReceiver.EXTRA_MESSAGE_ID, payload.messageId)
+			putExtra(ChatNotificationActionReceiver.EXTRA_RECIPIENT_USER_ID, payload.recipientUserId)
 		}
 		val pendingIntent = PendingIntent.getBroadcast(
 			context,
@@ -230,6 +231,7 @@ class ChatNotificationRenderer(
 			action = ChatNotificationActionReceiver.ACTION_MARK_READ
 			putExtra(ChatNotificationActionReceiver.EXTRA_CONVERSATION_ID, payload.conversationId)
 			putExtra(ChatNotificationActionReceiver.EXTRA_MESSAGE_ID, payload.messageId)
+			putExtra(ChatNotificationActionReceiver.EXTRA_RECIPIENT_USER_ID, payload.recipientUserId)
 		}
 		val pendingIntent = PendingIntent.getBroadcast(
 			context,

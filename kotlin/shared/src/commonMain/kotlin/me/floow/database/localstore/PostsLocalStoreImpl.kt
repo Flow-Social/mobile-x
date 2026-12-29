@@ -36,20 +36,7 @@ class PostsLocalStoreImpl(
 	override suspend fun replacePosts(userId: String, posts: List<Post>, updatedAt: Long) {
 		val existing = postsDao.getPosts(userId)
 		val existingById = existing.associateBy { it.postId }
-		val entities = posts.map { post ->
-			val prev = existingById[post.id]
-			val resolvedAuthorAvatarThumb = resolveMergedThumb(
-				newUrl = post.author.avatarUrl,
-				newThumb = post.author.avatarThumb,
-				cachedUrl = prev?.authorAvatarUrl,
-				cachedThumb = prev?.authorAvatarThumb,
-			)
-			val mergedAuthor = post.author.copy(
-				avatarThumb = resolvedAuthorAvatarThumb,
-				avatarUrl = post.author.avatarUrl,
-			)
-			post.copy(author = mergedAuthor).toEntity(userId, updatedAt)
-		}
+		val entities = posts.map { it.toMergedEntity(existingById[it.id], userId, updatedAt) }
 		if (hasSameSnapshot(existing, entities)) {
 			return
 		}
@@ -57,20 +44,23 @@ class PostsLocalStoreImpl(
 	}
 
     override suspend fun upsertPost(userId: String, post: Post, updatedAt: Long) {
-        val existing = postsDao.getPost(userId, post.id)
-        val resolvedAuthorAvatarThumb = resolveMergedThumb(
-            newUrl = post.author.avatarUrl,
-            newThumb = post.author.avatarThumb,
+        postsDao.insert(post.toMergedEntity(postsDao.getPost(userId, post.id), userId, updatedAt))
+    }
+
+    override suspend fun upsertPosts(userId: String, posts: List<Post>, updatedAt: Long) {
+        if (posts.isEmpty()) return
+        val existing = postsDao.getPosts(userId).associateBy { it.postId }
+        postsDao.insertAll(posts.map { it.toMergedEntity(existing[it.id], userId, updatedAt) })
+    }
+
+    private fun Post.toMergedEntity(existing: PostEntity?, userId: String, updatedAt: Long): PostEntity {
+        val thumb = resolveMergedThumb(
+            newUrl = author.avatarUrl,
+            newThumb = author.avatarThumb,
             cachedUrl = existing?.authorAvatarUrl,
             cachedThumb = existing?.authorAvatarThumb,
         )
-        val merged = post.copy(
-            author = post.author.copy(
-                avatarThumb = resolvedAuthorAvatarThumb,
-                avatarUrl = post.author.avatarUrl,
-            )
-        )
-        postsDao.insert(merged.toEntity(userId, updatedAt))
+        return copy(author = author.copy(avatarThumb = thumb)).toEntity(userId, updatedAt)
     }
 
     override suspend fun deletePost(userId: String, postId: String) {

@@ -3,6 +3,8 @@ package me.floow.shared.profile.uilogic
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -19,8 +21,14 @@ class ProfileStateHolder(
     private val userId: String?,
     initialState: ProfileScreenState = ProfileScreenState.Loading,
     private val networkMonitor: NetworkMonitor? = null,
-    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    scope: CoroutineScope? = null,
 ) {
+    private val screenScope = CoroutineScope(
+        (scope?.coroutineContext ?: Dispatchers.Default) + SupervisorJob(scope?.coroutineContext?.get(Job))
+    )
+
+    fun dispose() = screenScope.cancel()
+
     private companion object {
         const val POSTS_PAGE_SIZE = 20
         private const val REMOTE_REVALIDATE_TTL_MS = 60_000L
@@ -35,7 +43,8 @@ class ProfileStateHolder(
 
     private var didLoad = _state.value is ProfileScreenState.Success && !(_state.value as ProfileScreenState.Success).arePostsLoading
     private var isLoading = false
-    private var nextOffset = (_state.value as? ProfileScreenState.Success)?.posts?.size ?: 0
+    private var nextOffset = 0
+    private var nextCursor: String? = null
     private var lastRemoteRefreshAtMs = 0L
 
     private fun resolveInitialState(passedInitial: ProfileScreenState): ProfileScreenState {
@@ -65,8 +74,8 @@ class ProfileStateHolder(
                     description = null,
                     totalLikesReceived = 0,
                     isSelf = false,
-                    isOnline = false,
-                    lastSeenAtMillis = null,
+                    isOnline = seed.isOnline ?: false,
+                    lastSeenAtMillis = seed.lastSeenAtMillis,
                     posts = emptyList(),
                     arePostsLoading = true,
                     arePostsError = false,
@@ -80,21 +89,27 @@ class ProfileStateHolder(
 
     init {
         if (isSelf) {
-            scope.launch {
+            screenScope.launch {
                 repository.observeSelfProfile().collectLatest { payload ->
                     payload ?: return@collectLatest
                     val current = _state.value
                     if (current !is ProfileScreenState.Success || current.isSelf) {
                         didLoad = true
-                        _state.value = payload.toUiState(
+                        val updated = payload.toUiState(
                             arePostsLoading = false,
                             arePostsError = payload.arePostsError,
                             isLoadingMorePosts = false,
                         )
+                        _state.value = if (current is ProfileScreenState.Success) updated.copy(
+                            posts = current.posts,
+                            canLoadMorePosts = current.canLoadMorePosts,
+                            isLoadingMorePosts = current.isLoadingMorePosts,
+                            arePostsError = current.arePostsError,
+                        ) else updated
                     }
                 }
             }
-            scope.launch {
+            screenScope.launch {
                 repository.observeSelfPosts().collectLatest { posts ->
                     val current = _state.value as? ProfileScreenState.Success ?: return@collectLatest
                     if (!current.isSelf) return@collectLatest
@@ -103,7 +118,7 @@ class ProfileStateHolder(
             }
         }
         networkMonitor?.let { monitor ->
-            scope.launch {
+            screenScope.launch {
                 monitor.isOnline
                     .filter { it }
                     .collect {
@@ -135,16 +150,33 @@ class ProfileStateHolder(
     fun load(force: Boolean = false) {
         if (isLoading && !force) return
         isLoading = true
-        scope.launch {
+        screenScope.launch {
             val cachedInitial = runCatching { repository.loadCachedInitial(userId) }.getOrNull()
             if (cachedInitial != null) {
                 didLoad = true
-                nextOffset = countRemotePosts(cachedInitial.posts)
-                _state.value = cachedInitial.toUiState(
+                nextOffset = cachedInitial.nextPostsOffset ?: countRemotePosts(cachedInitial.posts)
+                nextCursor = cachedInitial.nextPostsCursor
+                val cachedState = cachedInitial.toUiState(
                     arePostsLoading = false,
                     arePostsError = cachedInitial.arePostsError,
                     isLoadingMorePosts = false,
                 )
+                val openingHeader = _state.value as? ProfileScreenState.Success
+                // A foreign profile can have cached posts but no cached header yet. Preserve
+                // the avatar/name from the chat while the authoritative profile is being fetched.
+                _state.value = if (!cachedState.isSelf && openingHeader != null && openingHeader.id == cachedState.id) {
+                    val hasCachedPresence = cachedState.isOnline || cachedState.lastSeenAtMillis != null
+                    cachedState.copy(
+                        shortUsername = cachedState.shortUsername ?: openingHeader.shortUsername,
+                        displayName = cachedState.displayName ?: openingHeader.displayName,
+                        avatarUri = cachedState.avatarUri ?: openingHeader.avatarUri,
+                        avatarThumb = cachedState.avatarThumb ?: openingHeader.avatarThumb.takeIf {
+                            cachedState.avatarUri == null || cachedState.avatarUri == openingHeader.avatarUri
+                        },
+                        isOnline = if (hasCachedPresence) cachedState.isOnline else openingHeader.isOnline,
+                        lastSeenAtMillis = if (hasCachedPresence) cachedState.lastSeenAtMillis else openingHeader.lastSeenAtMillis,
+                    )
+                } else cachedState
             } else if (!didLoad && _state.value !is ProfileScreenState.Success) {
                 _state.value = ProfileScreenState.Loading
             }
@@ -153,7 +185,8 @@ class ProfileStateHolder(
                 .onSuccess { payload ->
                     didLoad = true
                     lastRemoteRefreshAtMs = currentTimeMillis()
-                    nextOffset = countRemotePosts(payload.posts)
+                    nextOffset = payload.nextPostsOffset ?: countRemotePosts(payload.posts)
+                    nextCursor = payload.nextPostsCursor
                     _state.value = payload.toUiState(
                         arePostsLoading = false,
                         arePostsError = payload.arePostsError,
@@ -186,20 +219,24 @@ class ProfileStateHolder(
 
         isLoading = true
         _state.value = current.copy(isLoadingMorePosts = true, arePostsError = false)
-        scope.launch {
+        screenScope.launch {
             runCatching {
                 repository.getMorePosts(
                     userId = userId,
                     offset = nextOffset,
                     limit = POSTS_PAGE_SIZE,
+                    before = nextCursor,
                 )
-            }.onSuccess { posts ->
-                nextOffset += countRemotePosts(posts)
+            }.onSuccess { page ->
+                val followingCursor = page.nextCursor?.takeIf { it != nextCursor }
+                val followingOffset = page.nextOffset?.takeIf { nextCursor == null && it > nextOffset }
+                nextCursor = followingCursor
+                if (followingOffset != null) nextOffset = followingOffset
                 val updatedState = (_state.value as? ProfileScreenState.Success) ?: current
-                val combinedPosts = (updatedState.posts + posts.map(::profilePostToUiModel)).distinctBy { it.id }
+                val combinedPosts = (updatedState.posts + page.posts.map(::profilePostToUiModel)).distinctBy { it.id }
                 _state.value = updatedState.copy(
                     posts = combinedPosts,
-                    canLoadMorePosts = posts.size >= POSTS_PAGE_SIZE,
+                    canLoadMorePosts = followingCursor != null || followingOffset != null,
                     isLoadingMorePosts = false,
                     arePostsError = false,
                 )

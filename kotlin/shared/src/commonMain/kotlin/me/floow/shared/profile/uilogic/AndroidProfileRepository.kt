@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import me.floow.domain.auth.AccountWork
 import me.floow.shared.chats.uilogic.ChatsListRepository
 import kotlinx.serialization.Serializable
 import me.floow.shared.media.outbox.postJson
@@ -33,6 +34,7 @@ import me.floow.domain.data.repos.PendingPostImagePayload
 import me.floow.domain.data.repos.PendingPostMediaStore
 import me.floow.domain.data.repos.PendingPostStagedMedia
 import me.floow.domain.data.repos.PostsRepository
+import me.floow.domain.data.repos.PostsPage
 import me.floow.domain.data.repos.PresenceRepository
 import me.floow.domain.models.Post
 import me.floow.domain.models.PostContent
@@ -58,6 +60,7 @@ class AndroidProfileRepository(
     private val postOutbox: PostOutbox,
     private val chatsListRepository: ChatsListRepository? = null,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    private val accountWork: AccountWork = AccountWork(authenticationManager),
 ) : ProfileRepository {
     private val headerSeeds = mutableMapOf<String, ProfileHeaderSeed>()
 
@@ -85,6 +88,7 @@ class AndroidProfileRepository(
                     posts = selfPosts.take(MAX_CACHED_POSTS),
                     arePostsError = false,
                     canLoadMorePosts = selfPosts.size >= POSTS_PAGE_SIZE,
+                    nextPostsOffset = 0,
                 )
             }
         }.stateIn(
@@ -141,7 +145,7 @@ class AndroidProfileRepository(
         }
     }
 
-    override suspend fun loadCachedInitial(userId: String?): ProfilePayload? {
+    override suspend fun loadCachedInitial(userId: String?): ProfilePayload? = accountWork.run {
         val isSelf = userId.isNullOrBlank() || userId == SELF_USER_ID || userId == SELF_USER_ALIAS
         val rawUserId = if (isSelf) SELF_USER_ID else userId.orEmpty()
         val resolvedUserId = if (!isSelf && !rawUserId.all(Char::isDigit)) {
@@ -152,9 +156,9 @@ class AndroidProfileRepository(
 
         val cachedProfile = profileLocalStore.getProfile(resolvedUserId)
         val cachedPosts = postsLocalStore.getPosts(resolvedUserId).take(MAX_CACHED_POSTS)
-        if (cachedProfile == null && cachedPosts.isEmpty()) return null
+        if (cachedProfile == null && cachedPosts.isEmpty()) return@run null
 
-        return buildPayloadFromCache(
+        buildPayloadFromCache(
             cachedProfile = cachedProfile,
             cachedPosts = cachedPosts,
             isSelf = isSelf,
@@ -162,8 +166,8 @@ class AndroidProfileRepository(
         )
     }
 
-    override suspend fun getProfile(userId: String?): ProfilePayload {
-        return coroutineScope {
+    override suspend fun getProfile(userId: String?): ProfilePayload = accountWork.run {
+        coroutineScope {
             val isSelf = userId.isNullOrBlank() || userId == SELF_USER_ID || userId == SELF_USER_ALIAS
             val rawUserId = if (isSelf) SELF_USER_ID else userId.orEmpty()
             val resolvedUserId = if (!isSelf && !rawUserId.all(Char::isDigit)) {
@@ -212,6 +216,7 @@ class AndroidProfileRepository(
                                 description = response.data.description,
                                 totalLikesReceived = response.data.totalLikesReceived,
                             )
+                            accountWork.ensureCurrent()
                             profileLocalStore.upsertProfile(
                                 userId = SELF_USER_ID,
                                 profile = profile,
@@ -242,6 +247,7 @@ class AndroidProfileRepository(
                 } else {
                     when (val response = profileRepository.getUserProfile(resolvedUserId)) {
                         is GetDataResponse.Success -> {
+                            accountWork.ensureCurrent()
                             profileLocalStore.upsertProfile(
                                 userId = resolvedUserId,
                                 profile = response.data,
@@ -274,7 +280,7 @@ class AndroidProfileRepository(
             }
 
             val postsDeferred = async {
-                loadPostsMapped(
+                loadPostsPage(
                     userId = resolvedUserId,
                     offset = 0,
                     limit = POSTS_PAGE_SIZE,
@@ -282,18 +288,15 @@ class AndroidProfileRepository(
             }
 
             val profilePayload = profileDeferred.await()
-            val (domainPosts, sharedPosts) = postsDeferred.await()
-            if (domainPosts.isNotEmpty()) {
-                postsLocalStore.replacePosts(
-                    userId = resolvedUserId,
-                    posts = domainPosts,
-                    updatedAt = currentTimeMillis(),
-                )
-                cacheKnownUsersFromDomainPosts(domainPosts)
-            }
+            val page = postsDeferred.await()
+            accountWork.ensureCurrent()
+            postsLocalStore.replacePosts(userId = resolvedUserId, posts = page.posts, updatedAt = currentTimeMillis())
+            cacheKnownUsersFromDomainPosts(page.posts)
             profilePayload.copy(
-                posts = sharedPosts,
-                canLoadMorePosts = domainPosts.size >= POSTS_PAGE_SIZE,
+                posts = projectPosts(resolvedUserId, page.posts, includePendingCreates = isSelf),
+                canLoadMorePosts = page.nextCursor != null || page.nextOffset != null,
+                nextPostsOffset = page.nextOffset,
+                nextPostsCursor = page.nextCursor,
             )
         }
     }
@@ -302,28 +305,36 @@ class AndroidProfileRepository(
         userId: String?,
         offset: Int,
         limit: Int,
-    ): List<ProfilePost> {
-        val resolvedUserId = if (userId.isNullOrBlank() || userId == SELF_USER_ALIAS) {
-            SELF_USER_ID
-        } else {
-            userId
+    ): PostsPage<ProfilePost> = getMorePosts(userId, offset, limit, null)
+
+    override suspend fun getMorePosts(
+        userId: String?,
+        offset: Int,
+        limit: Int,
+        before: String?,
+    ): PostsPage<ProfilePost> = accountWork.run {
+        val resolvedUserId = when {
+            userId.isNullOrBlank() || userId == SELF_USER_ALIAS || userId == SELF_USER_ID -> SELF_USER_ID
+            userId.all(Char::isDigit) -> userId
+            else -> resolveUserIdByUsernameRemote(userId) ?: userId
         }
-        return loadPosts(
-            userId = resolvedUserId,
-            offset = offset,
-            limit = limit,
-        )
+        val page = loadPostsPage(resolvedUserId, offset, limit, before)
+        accountWork.ensureCurrent()
+        postsLocalStore.upsertPosts(resolvedUserId, page.posts, currentTimeMillis())
+        cacheKnownUsersFromDomainPosts(page.posts)
+        PostsPage(projectPosts(resolvedUserId, page.posts, includePendingCreates = false), page.nextOffset, page.nextCursor)
     }
 
-    override suspend fun deletePost(postId: String): Result<Unit> {
+    override suspend fun deletePost(postId: String): Result<Unit> = accountWork.run {
         val localPending = pendingPostsLocalStore.getByLocalPostId(postId)
         if (localPending != null && localPending.remotePostId == null) {
             postOutbox.cancelPost(localPending.commandId)
-            return Result.success(Unit)
+            return@run Result.success(Unit)
         }
 
-        return when (val response = postsRepository.deletePost(postId)) {
+        when (val response = postsRepository.deletePost(postId)) {
             is UpdateDataResponse.Success -> {
+                accountWork.ensureCurrent()
                 syncDeletedPostCaches(
                     postId = postId,
                     authorId = SELF_USER_ID,
@@ -339,16 +350,16 @@ class AndroidProfileRepository(
         }
     }
 
-    override suspend fun retryPendingPost(postId: String): Result<Unit> {
+    override suspend fun retryPendingPost(postId: String): Result<Unit> = accountWork.run {
         val pending = pendingPostsLocalStore.getByLocalPostId(postId)
             ?: pendingPostsLocalStore.getByRemotePostId(postId)
-            ?: return Result.failure(IllegalArgumentException("Pending post $postId not found"))
+            ?: return@run Result.failure(IllegalArgumentException("Pending post $postId not found"))
         val now = currentTimeMillis()
         val ownerId = authenticationManager.getSelfUserIdOrNull()
-            ?: return Result.failure(IllegalStateException("Не определён автор публикации"))
+            ?: return@run Result.failure(IllegalStateException("Не определён автор публикации"))
         val payload = decodeImagePayload(pending.imagePayloadJson)
         if (payload.ownerId != null && payload.ownerId != ownerId) {
-            return Result.failure(IllegalStateException("Публикация принадлежит другому аккаунту"))
+            return@run Result.failure(IllegalStateException("Публикация принадлежит другому аккаунту"))
         }
         // Older versions did not persist an owner. Require an explicit retry before sending.
         if (payload.ownerId == null) {
@@ -363,10 +374,10 @@ class AndroidProfileRepository(
             updatedAt = now,
         )
         if (!updated) {
-            return Result.failure(IllegalStateException("Pending post $postId is not retryable"))
+            return@run Result.failure(IllegalStateException("Pending post $postId is not retryable"))
         }
         postOutbox.syncPosts()
-        return Result.success(Unit)
+        Result.success(Unit)
     }
 
     private suspend fun buildPayloadFromCache(
@@ -397,6 +408,7 @@ class AndroidProfileRepository(
             ),
             arePostsError = false,
             canLoadMorePosts = cachedPosts.size >= POSTS_PAGE_SIZE,
+            nextPostsOffset = 0.takeIf { cachedPosts.size >= POSTS_PAGE_SIZE },
         )
     }
 
@@ -411,6 +423,7 @@ class AndroidProfileRepository(
         usernameToIdCache.getUserId(normalized)?.let { return it }
         val response = usersApi.searchUsers(query = normalized, limit = 5)
         if (response is me.floow.domain.api.models.SearchUsersResponse.Success) {
+            accountWork.ensureCurrent()
             response.users.forEach { cacheKnownUser(it.username, it.id) }
             response.users.firstOrNull {
                 it.username.equals(normalized, ignoreCase = true)
@@ -436,41 +449,23 @@ class AndroidProfileRepository(
         }
     }
 
-    private suspend fun loadPosts(
-        userId: String,
-        offset: Int,
-        limit: Int,
-    ): List<ProfilePost> {
-        return loadPostsMapped(userId, offset, limit).second
-    }
-
-    private suspend fun loadPostsMapped(
-        userId: String,
-        offset: Int,
-        limit: Int,
-    ): Pair<List<Post>, List<ProfilePost>> {
-        return when (
-            val response = postsRepository.getUserPosts(
-                userId = userId,
-                offset = offset,
-                limit = limit,
-            )
-        ) {
-            is GetDataResponse.Success -> {
-                val domain = response.data
-                val shared = mergePendingPosts(
-                    posts = domain.map { it.toSharedProfilePost() },
-                    pendingCommands = if (userId == SELF_USER_ID) pendingPostsLocalStore.observeAllPendingForSelf().first() else emptyList(),
-                )
-                domain to shared
-            }
+    private suspend fun loadPostsPage(userId: String, offset: Int, limit: Int, before: String? = null): PostsPage<Post> =
+        when (val response = postsRepository.getUserPosts(userId = userId, offset = offset, limit = limit, before = before)) {
+            is GetDataResponse.Success -> response.data
             is GetDataResponse.Error -> error("Unable to load posts for $userId: ${response.error}")
         }
-    }
+
+    private suspend fun projectPosts(userId: String, posts: List<Post>, includePendingCreates: Boolean): List<ProfilePost> =
+        mergePendingPosts(
+            posts = posts.map { it.toSharedProfilePost() },
+            pendingCommands = if (userId == SELF_USER_ID) pendingPostsLocalStore.observeAllPendingForSelf().first() else emptyList(),
+            includePendingCreates = includePendingCreates,
+        )
 
     private fun mergePendingPosts(
         posts: List<ProfilePost>,
         pendingCommands: List<PendingPostMutation>,
+        includePendingCreates: Boolean = true,
     ): List<ProfilePost> {
         val ownerId = authenticationManager.getSelfUserIdOrNull() ?: return posts
         val activeCommands = pendingCommands.forPostOwner(ownerId)
@@ -491,6 +486,7 @@ class AndroidProfileRepository(
                 command.toPendingProfilePost(basePost = post)
             }
 
+        if (!includePendingCreates) return mergedRemote
         val pendingCreates = activeCommands
             .filter { it.type == PendingPostMutationType.CREATE }
             .map { it.toPendingProfilePost(basePost = null) }

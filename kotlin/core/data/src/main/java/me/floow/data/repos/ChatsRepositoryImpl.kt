@@ -1,10 +1,28 @@
 package me.floow.data.repos
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.buffer
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import me.floow.domain.auth.AccountWork
+import me.floow.domain.auth.AuthenticationManager
+import me.floow.domain.auth.models.AuthState
+import me.floow.domain.auth.models.AuthenticationResult
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.shareIn
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import me.floow.domain.api.ChatsApi
@@ -16,6 +34,7 @@ import me.floow.domain.api.models.ChatsGetConversationInitialResponse
 import me.floow.domain.api.models.ChatsGetConversationResponse
 import me.floow.domain.api.models.ChatsGetConversationsResponse
 import me.floow.domain.api.models.ChatsGetMessagesResponse
+import me.floow.domain.api.models.ChatsGetMessageByClientMessageIdResponse
 import me.floow.domain.api.models.ChatsGetMessagesAroundResponse
 import me.floow.domain.api.models.ChatsGetOrCreateDirectResponse
 import me.floow.domain.api.models.ChatsDeleteConversationResponse
@@ -37,6 +56,9 @@ import me.floow.domain.data.repos.DirectMessagesOutgoingRetryScheduler
 import me.floow.domain.models.DirectChatAnchoredMessagesWindow
 import me.floow.domain.models.DirectChatConversation
 import me.floow.domain.models.DirectChatInitialPage
+import me.floow.domain.models.ChatForwardUnit
+import me.floow.domain.models.ChatForwardResult
+import me.floow.domain.api.models.ChatsForwardBatchResponse
 import me.floow.domain.models.DirectChatMessage
 import me.floow.domain.models.DirectChatMessageMedia
 import me.floow.domain.models.DirectChatConversationsPage
@@ -72,19 +94,37 @@ class ChatsRepositoryImpl(
 	private val localStore: DirectChatsLocalStore,
 	private val outgoingRetryScheduler: DirectMessagesOutgoingRetryScheduler,
 	private val mediaDownloadManager: MediaDownloadController? = null,
+	private val authenticationManager: AuthenticationManager? = null,
 ) : ChatsRepository {
-	private companion object {
-		private const val CONVERSATIONS_CACHE_TTL_MS = 12_000L
+	private val accountWork = authenticationManager?.let(::AccountWork)
+
+	private suspend fun <T> inAccount(block: suspend () -> T): T =
+		if (accountWork != null) accountWork.run(block) else block()
+
+	private fun <T> accountFlow(source: () -> Flow<T>): Flow<T> =
+		accountWork?.flow(source) ?: source()
+
+	override val accountSessionGeneration get() = accountWork?.sessionGeneration
+
+	override suspend fun <T> withAccountWork(block: suspend () -> T): T = inAccount(block)
+
+	override suspend fun stopAccountWork() {
+		accountWork?.stop()
+		// All operations and their finally blocks are joined before resetting shared state.
+		conversationsRequestMutex.withLock {
+			inFlightConversationsRequests.values.forEach { it.cancel() }
+			inFlightConversationsRequests.clear()
+		}
+		savedMessagesRequestMutex.withLock {
+			inFlightSavedMessagesRequest?.cancel()
+			inFlightSavedMessagesRequest = null
+		}
+		outgoingMutex.withLock { inFlightOutgoingClientMessageIds.clear() }
 	}
 
 	private data class ConversationsRequestKey(
 		val limit: Int,
 		val cursor: String?
-	)
-
-	private data class ConversationsCacheEntry(
-		val fetchedAtMs: Long,
-		val data: GetDataResponse<DirectChatConversationsPage>
 	)
 
 	private val inFlightOutgoingClientMessageIds = mutableSetOf<String>()
@@ -94,15 +134,8 @@ class ChatsRepositoryImpl(
 		ConversationsRequestKey,
 		CompletableDeferred<GetDataResponse<DirectChatConversationsPage>>
 	>()
-	private val conversationsMemoryCache = mutableMapOf<ConversationsRequestKey, ConversationsCacheEntry>()
 	private val savedMessagesRequestMutex = Mutex()
 	private var inFlightSavedMessagesRequest: CompletableDeferred<GetDataResponse<DirectChatConversation>>? = null
-
-	private suspend fun invalidateConversationsMemoryCache() {
-		conversationsRequestMutex.withLock {
-			conversationsMemoryCache.clear()
-		}
-	}
 
 	private suspend fun triggerAutoDownloadForMessage(message: DirectChatMessage) {
 		val manager = mediaDownloadManager ?: return
@@ -148,41 +181,44 @@ class ChatsRepositoryImpl(
 	}
 
 	override fun observeConversations(): Flow<List<DirectChatConversation>> {
-		return localStore.observeConversations()
+		return accountFlow { localStore.observeConversations() }
 	}
 
 	override fun observeLocalReadStates(): Flow<Map<Long, DirectChatReadState>> {
-		return localStore.observeLocalReadStates()
+		return accountFlow { localStore.observeLocalReadStates() }
 	}
 
 	override fun observeMessages(
 		conversationId: Long,
 		limit: Int
 	): Flow<DirectChatMessagesPage> {
-		return localStore.observeMessages(
+		return accountFlow { localStore.observeMessages(
 			conversationId = conversationId,
 			limit = limit.coerceAtLeast(1)
 		).onEach { page ->
 			page.items.forEach { triggerAutoDownloadForMessage(it) }
-		}
+		} }
 	}
 
 	override fun observePinnedMessages(
 		conversationId: Long,
 		limit: Int
 	): Flow<List<DirectChatMessage>> {
-		return localStore.observePinnedMessages(
+		return accountFlow { localStore.observePinnedMessages(
 			conversationId = conversationId,
 			limit = limit.coerceAtLeast(1)
-		)
+		) }
 	}
 
-	override suspend fun getOrCreateDirectConversation(peerUserId: String): GetDataResponse<DirectChatConversation> {
+	override suspend fun getOrCreateDirectConversation(peerUserId: String): GetDataResponse<DirectChatConversation> =
+		inAccount { getOrCreateDirectConversationInAccount(peerUserId) }
+
+	private suspend fun getOrCreateDirectConversationInAccount(peerUserId: String): GetDataResponse<DirectChatConversation>  {
 		return when (val response = chatsApi.getOrCreateDirectConversation(peerUserId = peerUserId)) {
 			is ChatsGetOrCreateDirectResponse.Success -> {
 				val conversation = response.conversation.toDomain()
 				localStore.upsertConversation(conversation)
-				invalidateConversationsMemoryCache()
+
 				GetDataResponse.Success(conversation)
 			}
 
@@ -193,7 +229,10 @@ class ChatsRepositoryImpl(
 		}
 	}
 
-	override suspend fun getOrCreateSavedMessagesConversation(): GetDataResponse<DirectChatConversation> {
+	override suspend fun getOrCreateSavedMessagesConversation(): GetDataResponse<DirectChatConversation> =
+		inAccount { getOrCreateSavedMessagesConversationInAccount() }
+
+	private suspend fun getOrCreateSavedMessagesConversationInAccount(): GetDataResponse<DirectChatConversation>  {
 		var inFlightDeferred: CompletableDeferred<GetDataResponse<DirectChatConversation>>? = null
 		var ownsRequest = false
 		savedMessagesRequestMutex.withLock {
@@ -216,7 +255,7 @@ class ChatsRepositoryImpl(
 					is ChatsGetOrCreateDirectResponse.Success -> {
 						val conversation = response.conversation.toDomain()
 						localStore.upsertConversation(conversation)
-						invalidateConversationsMemoryCache()
+
 						GetDataResponse.Success(conversation)
 					}
 
@@ -239,9 +278,9 @@ class ChatsRepositoryImpl(
 			request.cancel(ce)
 			throw ce
 		} finally {
-			savedMessagesRequestMutex.withLock {
-				if (inFlightSavedMessagesRequest === request) {
-					inFlightSavedMessagesRequest = null
+			withContext(NonCancellable) {
+				savedMessagesRequestMutex.withLock {
+					if (inFlightSavedMessagesRequest === request) inFlightSavedMessagesRequest = null
 				}
 			}
 		}
@@ -250,22 +289,20 @@ class ChatsRepositoryImpl(
 	override suspend fun getConversations(
 		limit: Int,
 		cursor: String?
-	): GetDataResponse<DirectChatConversationsPage> {
+	): GetDataResponse<DirectChatConversationsPage> =
+		inAccount { getConversationsInAccount(limit, cursor) }
+
+	private suspend fun getConversationsInAccount(
+		limit: Int,
+		cursor: String?
+	): GetDataResponse<DirectChatConversationsPage>  {
 		val requestKey = ConversationsRequestKey(
 			limit = limit.coerceAtLeast(1),
 			cursor = cursor?.trim()?.takeIf(String::isNotEmpty)
 		)
-		val nowMs = currentTimeMillis()
-
-		var cachedResult: GetDataResponse<DirectChatConversationsPage>? = null
 		var inFlightDeferred: CompletableDeferred<GetDataResponse<DirectChatConversationsPage>>? = null
 		var ownsRequest = false
 		conversationsRequestMutex.withLock {
-			val cached = conversationsMemoryCache[requestKey]
-			if (cached != null && nowMs - cached.fetchedAtMs <= CONVERSATIONS_CACHE_TTL_MS) {
-				cachedResult = cached.data
-				return@withLock
-			}
 			val existing = inFlightConversationsRequests[requestKey]
 			if (existing != null) {
 				inFlightDeferred = existing
@@ -276,7 +313,6 @@ class ChatsRepositoryImpl(
 				ownsRequest = true
 			}
 		}
-		cachedResult?.let { return it }
 		val request = inFlightDeferred ?: return GetDataResponse.Error(error = GetDataError.Other)
 		if (!ownsRequest) return request.await()
 
@@ -286,20 +322,14 @@ class ChatsRepositoryImpl(
 				cursor = requestKey.cursor
 			)
 			request.complete(result)
-			conversationsRequestMutex.withLock {
-				conversationsMemoryCache[requestKey] = ConversationsCacheEntry(
-					fetchedAtMs = currentTimeMillis(),
-					data = result
-				)
-			}
 			return result
 		} catch (ce: CancellationException) {
 			request.cancel(ce)
 			throw ce
 		} finally {
-			conversationsRequestMutex.withLock {
-				if (inFlightConversationsRequests[requestKey] === request) {
-					inFlightConversationsRequests.remove(requestKey)
+			withContext(NonCancellable) {
+				conversationsRequestMutex.withLock {
+					if (inFlightConversationsRequests[requestKey] === request) inFlightConversationsRequests.remove(requestKey)
 				}
 			}
 		}
@@ -360,12 +390,25 @@ class ChatsRepositoryImpl(
 		}
 	}
 
-	override suspend fun getConversation(conversationId: Long): GetDataResponse<DirectChatConversation> {
-		return when (val response = chatsApi.getConversation(conversationId = conversationId)) {
+	override suspend fun getConversation(conversationId: Long): GetDataResponse<DirectChatConversation> =
+		inAccount { getConversationInAccount(conversationId) }
+
+	private suspend fun getConversationInAccount(conversationId: Long): GetDataResponse<DirectChatConversation>  {
+		return storeConversation(chatsApi.getConversation(conversationId))
+	}
+
+	override suspend fun setConversationMuted(conversationId: Long, isMuted: Boolean) =
+		inAccount { setConversationMutedInAccount(conversationId, isMuted) }
+
+	private suspend fun setConversationMutedInAccount(conversationId: Long, isMuted: Boolean) =
+		storeConversation(chatsApi.setConversationMuted(conversationId, isMuted))
+
+	private suspend fun storeConversation(response: ChatsGetConversationResponse): GetDataResponse<DirectChatConversation> {
+		return when (response) {
 			is ChatsGetConversationResponse.Success -> {
 				val conversation = response.conversation.toDomain()
 				localStore.upsertConversation(conversation)
-				invalidateConversationsMemoryCache()
+
 				GetDataResponse.Success(conversation)
 			}
 
@@ -380,7 +423,13 @@ class ChatsRepositoryImpl(
 	override suspend fun setConversationPinned(
 		conversationId: Long,
 		isPinned: Boolean
-	): GetDataResponse<DirectChatConversation> {
+	): GetDataResponse<DirectChatConversation> =
+		inAccount { setConversationPinnedInAccount(conversationId, isPinned) }
+
+	private suspend fun setConversationPinnedInAccount(
+		conversationId: Long,
+		isPinned: Boolean
+	): GetDataResponse<DirectChatConversation>  {
 		if (conversationId <= 0L) {
 			return GetDataResponse.Error(error = GetDataError.Other)
 		}
@@ -389,12 +438,12 @@ class ChatsRepositoryImpl(
 			isPinned = isPinned,
 			pinnedAt = if (isPinned) currentTimeMillis() else null,
 		)
-		invalidateConversationsMemoryCache()
+
 		return when (val response = chatsApi.setConversationPinned(conversationId, isPinned)) {
 			is ChatsGetConversationResponse.Success -> {
 				val conversation = response.conversation.toDomain()
 				localStore.upsertConversation(conversation)
-				invalidateConversationsMemoryCache()
+
 				GetDataResponse.Success(conversation)
 			}
 			ChatsGetConversationResponse.NotFound,
@@ -409,7 +458,14 @@ class ChatsRepositoryImpl(
 		conversationId: Long,
 		messageLimit: Int,
 		includePins: Boolean,
-	): GetDataResponse<DirectChatInitialPage> {
+	): GetDataResponse<DirectChatInitialPage> =
+		inAccount { getConversationInitialInAccount(conversationId, messageLimit, includePins) }
+
+	private suspend fun getConversationInitialInAccount(
+		conversationId: Long,
+		messageLimit: Int,
+		includePins: Boolean,
+	): GetDataResponse<DirectChatInitialPage>  {
 		if (conversationId <= 0L) {
 			return GetDataResponse.Error(error = GetDataError.Other)
 		}
@@ -458,7 +514,14 @@ class ChatsRepositoryImpl(
 		conversationId: Long,
 		limit: Int,
 		beforeId: Long?
-	): GetDataResponse<DirectChatMessagesPage> {
+	): GetDataResponse<DirectChatMessagesPage> =
+		inAccount { getMessagesInAccount(conversationId, limit, beforeId) }
+
+	private suspend fun getMessagesInAccount(
+		conversationId: Long,
+		limit: Int,
+		beforeId: Long?
+	): GetDataResponse<DirectChatMessagesPage>  {
 		return when (
 			val response = chatsApi.getMessages(
 				conversationId = conversationId,
@@ -506,7 +569,15 @@ class ChatsRepositoryImpl(
 		anchorId: Long,
 		olderLimit: Int,
 		newerLimit: Int
-	): GetDataResponse<DirectChatAnchoredMessagesWindow> {
+	): GetDataResponse<DirectChatAnchoredMessagesWindow> =
+		inAccount { getMessagesAroundInAccount(conversationId, anchorId, olderLimit, newerLimit) }
+
+	private suspend fun getMessagesAroundInAccount(
+		conversationId: Long,
+		anchorId: Long,
+		olderLimit: Int,
+		newerLimit: Int
+	): GetDataResponse<DirectChatAnchoredMessagesWindow>  {
 		return when (
 			val response = chatsApi.getMessagesAround(
 				conversationId = conversationId,
@@ -559,7 +630,15 @@ class ChatsRepositoryImpl(
 		anchorMessageId: Long,
 		olderLimit: Int,
 		newerLimit: Int
-	): GetDataResponse<DirectChatAnchoredMessagesWindow> {
+	): GetDataResponse<DirectChatAnchoredMessagesWindow> =
+		inAccount { getAnchoredMessagesWindowInAccount(conversationId, anchorMessageId, olderLimit, newerLimit) }
+
+	private suspend fun getAnchoredMessagesWindowInAccount(
+		conversationId: Long,
+		anchorMessageId: Long,
+		olderLimit: Int,
+		newerLimit: Int
+	): GetDataResponse<DirectChatAnchoredMessagesWindow>  {
 		val cached = localStore.getAnchoredMessagesWindow(
 			conversationId = conversationId,
 			anchorMessageId = anchorMessageId,
@@ -579,15 +658,27 @@ class ChatsRepositoryImpl(
 	}
 
     override suspend fun getVerifiedWindow(conversationId: Long, oldest: Long, newest: Long): List<DirectChatMessage> =
+		inAccount { getVerifiedWindowInAccount(conversationId, oldest, newest) }
+
+    private suspend fun getVerifiedWindowInAccount(conversationId: Long, oldest: Long, newest: Long): List<DirectChatMessage>  =
         localStore.getVerifiedWindow(conversationId, oldest, newest)
 
     override suspend fun getCachedMessageAnchor(conversationId: Long, messageId: Long): DirectChatAnchoredMessagesWindow? =
+		inAccount { getCachedMessageAnchorInAccount(conversationId, messageId) }
+
+    private suspend fun getCachedMessageAnchorInAccount(conversationId: Long, messageId: Long): DirectChatAnchoredMessagesWindow?  =
         localStore.getAnchoredMessagesWindow(conversationId, messageId, olderLimit = 0, newerLimit = 0)
 
     override suspend fun refreshLatestMessagesWindow(
 		conversationId: Long,
 		limit: Int
-	): GetDataResponse<DirectChatMessagesPage> {
+	): GetDataResponse<DirectChatMessagesPage> =
+		inAccount { refreshLatestMessagesWindowInAccount(conversationId, limit) }
+
+    private suspend fun refreshLatestMessagesWindowInAccount(
+		conversationId: Long,
+		limit: Int
+	): GetDataResponse<DirectChatMessagesPage>  {
 		return when (
 			val response = chatsApi.getMessages(
 				conversationId = conversationId,
@@ -621,7 +712,36 @@ class ChatsRepositoryImpl(
 		}
 	}
 
-    override suspend fun forwardMessage(conversationId: Long, sourceId: Long, comment: Boolean, hideAuthor: Boolean, key: String): Boolean {
+    override suspend fun forwardBatch(
+        conversationId: Long,
+        units: List<ChatForwardUnit>,
+        key: String,
+    ): ChatForwardResult =
+		inAccount { forwardBatchInAccount(conversationId, units, key) }
+
+    private suspend fun forwardBatchInAccount(
+        conversationId: Long,
+        units: List<ChatForwardUnit>,
+        key: String,
+    ): ChatForwardResult  {
+        return when (val result = chatsApi.forwardBatch(conversationId, units, key)) {
+            ChatsForwardBatchResponse.Unsupported -> ChatForwardResult.Unsupported
+            ChatsForwardBatchResponse.Error -> ChatForwardResult.Failed
+            is ChatsForwardBatchResponse.Success -> {
+                if (result.messages.isEmpty() || result.messages.any { it.conversationId != conversationId }) {
+                    return ChatForwardResult.Failed
+                }
+                localStore.upsertMessages(conversationId, result.messages.map(ChatMessageItem::toDomain))
+
+                if (result.isPartial) ChatForwardResult.Partial else ChatForwardResult.Sent
+            }
+        }
+    }
+
+    override suspend fun forwardMessage(conversationId: Long, sourceId: Long, comment: Boolean, hideAuthor: Boolean, key: String): Boolean =
+		inAccount { forwardMessageInAccount(conversationId, sourceId, comment, hideAuthor, key) }
+
+    private suspend fun forwardMessageInAccount(conversationId: Long, sourceId: Long, comment: Boolean, hideAuthor: Boolean, key: String): Boolean  {
         val result = chatsApi.forwardMessage(conversationId, sourceId, comment, hideAuthor, key)
         val item = when (result) {
             is ChatsSendMessageResponse.Success -> result.message
@@ -630,11 +750,14 @@ class ChatsRepositoryImpl(
         }
         if (item.conversationId != conversationId) return false
         localStore.upsertMessage(item.toDomain().asSentWithClientMessageId(key))
-        invalidateConversationsMemoryCache()
+
         return true
     }
 
-    override suspend fun searchMessages(conversationId: Long, query: String, beforeId: Long?): DirectChatMessagesPage? {
+    override suspend fun searchMessages(conversationId: Long, query: String, beforeId: Long?): DirectChatMessagesPage? =
+		inAccount { searchMessagesInAccount(conversationId, query, beforeId) }
+
+    private suspend fun searchMessagesInAccount(conversationId: Long, query: String, beforeId: Long?): DirectChatMessagesPage?  {
         val page = chatsApi.searchMessages(conversationId, query, beforeId) as? ChatsGetMessagesResponse.Success ?: return null
         return DirectChatMessagesPage(items = page.items.map(ChatMessageItem::toDomain), nextBeforeId = page.nextBeforeId, peerLastReadMessageId = page.peerLastReadMessageId)
     }
@@ -644,11 +767,22 @@ class ChatsRepositoryImpl(
 		text: String,
 		clientMessageId: String?,
 		replyToMessageId: Long?
-	): GetDataResponse<DirectChatMessage> {
+	): GetDataResponse<DirectChatMessage> =
+		inAccount { sendMessageInAccount(conversationId, text, clientMessageId, replyToMessageId) }
+
+	private suspend fun sendMessageInAccount(
+		conversationId: Long,
+		text: String,
+		clientMessageId: String?,
+		replyToMessageId: Long?
+	): GetDataResponse<DirectChatMessage>  {
 		if (conversationId <= 0L || text.isBlank()) return GetDataResponse.Error(error = GetDataError.Other)
 		val key = clientMessageId?.trim()?.takeIf(String::isNotEmpty)
-			?: "direct-${conversationId}-${currentTimeMillis()}"
+			?: "direct-${conversationId}-${kotlin.random.Random.nextLong().toULong()}"
 		val existing = localStore.getMessageByClientMessageId(conversationId, key)
+		if (existing != null && existing.id > 0L && existing.deliveryStatus == MessageDeliveryStatus.SENT) {
+			return GetDataResponse.Success(existing)
+		}
 		val nowMs = currentTimeMillis()
 		val localMessage = existing ?: DirectChatMessage(
 			id = -nowMs,
@@ -672,42 +806,51 @@ class ChatsRepositoryImpl(
 			createdAt = nowMs,
 			updatedAt = nowMs
 		)
-		val command = localStore.enqueueOutgoingText(
-			localMessage.copy(
-				text = text,
-				clientMessageId = key,
-				replyToMessageId = replyToMessageId?.takeIf { it > 0L },
-				deliveryStatus = MessageDeliveryStatus.SENDING,
-				updatedAt = nowMs
-			)
-		) ?: return GetDataResponse.Error(error = GetDataError.Other)
-		invalidateConversationsMemoryCache()
-		outgoingRetryScheduler.enqueue()
+		val staged = localStore.getOutgoingCommand(key)
+		val command = (staged ?: localStore.enqueueOutgoingText(localMessage))
+			?.takeIf { it.conversationId == conversationId && it.state != DirectChatOutboxState.CANCELLED }
+			?: return GetDataResponse.Error(error = GetDataError.Other)
+		if (staged == null) {
+
+			outgoingRetryScheduler.enqueue()
+		}
 		val sent = flushOutgoingCommand(command, force = true)
-		return sent?.let { GetDataResponse.Success(it) }
-			?: localStore.getMessageByClientMessageId(conversationId, key)?.let { GetDataResponse.Success(it) }
-			?: GetDataResponse.Error(error = GetDataError.Other)
+		// Success means a persisted message; callers must use its deliveryStatus, not the result envelope.
+		val persisted = sent ?: localStore.getMessageByClientMessageId(conversationId, key)
+		return persisted?.let { GetDataResponse.Success(it) } ?: GetDataResponse.Error(error = GetDataError.Other)
 	}
 
 	override suspend fun retryPendingOutgoingMessages(
+		conversationId: Long,
+		limit: Int
+	) =
+		inAccount { retryPendingOutgoingMessagesInAccount(conversationId, limit) }
+
+	private suspend fun retryPendingOutgoingMessagesInAccount(
 		conversationId: Long,
 		limit: Int
 	) {
 		flushPendingOutgoingMessages(limit = limit.coerceAtLeast(1))
 	}
 
-	override suspend fun flushPendingOutgoingMessages(limit: Int) {
+	override suspend fun flushPendingOutgoingMessages(limit: Int) =
+		inAccount { flushPendingOutgoingMessagesInAccount(limit) }
+
+	private suspend fun flushPendingOutgoingMessagesInAccount(limit: Int) {
 		val nowMs = currentTimeMillis()
 		localStore.getDueOutgoingCommands(
 			now = nowMs,
 			limit = limit.coerceAtLeast(1)
-		).forEach { command ->
-			if (!command.contentType.isNullOrBlank() && command.contentType != "text") return@forEach
-			flushOutgoingCommand(command, force = false)
-		}
+		).forEach { command -> flushOutgoingCommand(command, force = false) }
 	}
 
 	override suspend fun retryOutgoingMessage(
+		conversationId: Long,
+		clientMessageId: String
+	) =
+		inAccount { retryOutgoingMessageInAccount(conversationId, clientMessageId) }
+
+	private suspend fun retryOutgoingMessageInAccount(
 		conversationId: Long,
 		clientMessageId: String
 	) {
@@ -739,37 +882,29 @@ class ChatsRepositoryImpl(
 			if (!force && currentCommand.nextAttemptAt > currentTimeMillis()) return null
 			val sendingCommand = localStore.markOutgoingSending(key, now = currentTimeMillis()) ?: return null
 			if (sendingCommand.state == DirectChatOutboxState.CANCELLED || sendingCommand.state == DirectChatOutboxState.SENT) return null
-			when (
-				val response = chatsApi.sendMessage(
-					conversationId = sendingCommand.conversationId,
-					text = sendingCommand.text,
-					clientMessageId = key,
-					replyToMessageId = sendingCommand.replyToMessageId
-				)
-			) {
-				is ChatsSendMessageResponse.Success -> {
-					val message = response.message.toDomain().asSentWithClientMessageId(key)
-					val result = localStore.markOutgoingSent(key, message, now = currentTimeMillis())
-					invalidateConversationsMemoryCache()
-					return result
-				}
-
-				is ChatsSendMessageResponse.Conflict -> {
-					return resolveConflictByClientMessageId(
-						conversationId = sendingCommand.conversationId,
-						clientMessageId = key,
-						existingMessage = response.existingMessage?.toDomain()
-					).let { result ->
-						(result as? GetDataResponse.Success)?.data
-					}
-				}
-
-				ChatsSendMessageResponse.NotFound,
-				ChatsSendMessageResponse.Error -> {
-					logger.d("ChatsRepositoryImpl.retryPendingOutgoing", "Failure response")
-					markOutgoingFailedWithBackoff(key, sendingCommand, "send failed")
-				}
+			val response = chatsApi.sendMessage(
+				conversationId = sendingCommand.conversationId,
+				text = sendingCommand.text,
+				clientMessageId = key,
+				replyToMessageId = sendingCommand.replyToMessageId,
+			)
+			val self = authenticationManager?.getSelfUserIdOrNull()
+			val acknowledged = when (response) {
+				is ChatsSendMessageResponse.Success -> response.message.toDomain()
+					.takeIf { it.matchesTextOutgoingAcknowledgement(sendingCommand, self, requestBound = true) }
+				is ChatsSendMessageResponse.Conflict -> response.existingMessage?.toDomain()
+					?.takeIf { it.matchesTextOutgoingAcknowledgement(sendingCommand, self, requestBound = false) }
+					?: (chatsApi.getMessageByClientMessageId(sendingCommand.conversationId, key) as? ChatsGetMessageByClientMessageIdResponse.Success)
+						?.message?.toDomain()
+						?.takeIf { it.matchesTextOutgoingAcknowledgement(sendingCommand, self, requestBound = true) }
+				ChatsSendMessageResponse.NotFound, ChatsSendMessageResponse.Error -> null
 			}
+			if (acknowledged != null) {
+				val sent = localStore.markOutgoingSent(key, acknowledged.asSentWithClientMessageId(key), now = currentTimeMillis())
+
+				return sent
+			}
+			markOutgoingFailedWithBackoff(key, sendingCommand, "No matching server acknowledgement")
 			return null
 		} catch (t: Throwable) {
 			if (t is CancellationException) throw t
@@ -781,7 +916,7 @@ class ChatsRepositoryImpl(
 			)
 			return null
 		} finally {
-			unmarkOutgoingInFlight(key)
+			withContext(NonCancellable) { unmarkOutgoingInFlight(key) }
 		}
 	}
 
@@ -829,45 +964,17 @@ class ChatsRepositoryImpl(
 			nextAttemptAt = nowMs + delayMs,
 			now = nowMs
 		)
-		outgoingRetryScheduler.enqueue()
 	}
 
-	private suspend fun resolveConflictByClientMessageId(
-		conversationId: Long,
-		clientMessageId: String,
-		existingMessage: DirectChatMessage? = null
-	): GetDataResponse<DirectChatMessage> {
-		if (clientMessageId.isBlank()) return GetDataResponse.Error(error = GetDataError.Other)
-		existingMessage
-			?.takeIf { it.id > 0L }
-			?.let { message ->
-				val sent = message.asSentWithClientMessageId(clientMessageId)
-				localStore.markOutgoingSent(clientMessageId, sent, now = currentTimeMillis())?.let {
-					return GetDataResponse.Success(it)
-				}
-			}
-		when (val lookup = chatsApi.getMessageByClientMessageId(conversationId, clientMessageId)) {
-			is me.floow.domain.api.models.ChatsGetMessageByClientMessageIdResponse.Success -> {
-				val sent = lookup.message.toDomain().asSentWithClientMessageId(clientMessageId)
-				localStore.markOutgoingSent(clientMessageId, sent, now = currentTimeMillis())?.let {
-					return GetDataResponse.Success(it)
-				}
-			}
-			me.floow.domain.api.models.ChatsGetMessageByClientMessageIdResponse.NotFound,
-			me.floow.domain.api.models.ChatsGetMessageByClientMessageIdResponse.Error -> Unit
-		}
-		logger.d("ChatsRepositoryImpl.sendMessage", "Conflict could not be resolved for clientMessageId=$clientMessageId")
-		localStore.getOutgoingCommand(clientMessageId)?.let { command ->
-			markOutgoingFailedWithBackoff(clientMessageId, command, "conflict unresolved")
-		}
-		return GetDataResponse.Error(error = GetDataError.Other)
-	}
 
-	override suspend fun deleteMessage(conversationId: Long, messageId: Long): UpdateDataResponse {
+	override suspend fun deleteMessage(conversationId: Long, messageId: Long): UpdateDataResponse =
+		inAccount { deleteMessageInAccount(conversationId, messageId) }
+
+	private suspend fun deleteMessageInAccount(conversationId: Long, messageId: Long): UpdateDataResponse  {
 		if (conversationId <= 0L || messageId <= 0L) return UpdateDataResponse.Failure()
-		localStore.deleteMessage(conversationId = conversationId, messageId = messageId)
 		return when (val response = chatsApi.deleteMessage(conversationId = conversationId, messageId = messageId)) {
 			is ChatsDeleteMessageResponse.Success -> {
+				localStore.deleteMessage(conversationId = conversationId, messageId = messageId)
 				response.readState?.let { state ->
 					localStore.applyReadState(state.toDomain())
 				}
@@ -883,23 +990,27 @@ class ChatsRepositoryImpl(
 		}
 	}
 
-	override suspend fun deleteMessagesBatch(conversationId: Long, messageIds: List<Long>): UpdateDataResponse {
-		val validIds = messageIds.filter { it > 0L }
-		if (conversationId <= 0L || validIds.isEmpty()) return UpdateDataResponse.Failure()
-		localStore.deleteMessages(conversationId = conversationId, messageIds = validIds)
+	override suspend fun deleteMessagesBatch(conversationId: Long, messageIds: List<Long>): GetDataResponse<List<Long>> =
+		inAccount { deleteMessagesBatchInAccount(conversationId, messageIds) }
+
+	private suspend fun deleteMessagesBatchInAccount(conversationId: Long, messageIds: List<Long>): GetDataResponse<List<Long>>  {
+		val validIds = messageIds.filter { it > 0L }.distinct()
+		if (conversationId <= 0L || validIds.isEmpty()) return GetDataResponse.Error(error = GetDataError.Other)
 		return when (val response = chatsApi.deleteMessagesBatch(conversationId = conversationId, messageIds = validIds)) {
 			is me.floow.domain.api.models.ChatsDeleteMessagesBatchResponse.Success -> {
+				val deleted = response.deletedMessageIds.intersect(validIds.toSet())
+                if (deleted.isNotEmpty()) localStore.deleteMessages(conversationId, deleted.toList())
 				response.readState?.let { state ->
 					localStore.applyReadState(state.toDomain())
 				}
-				UpdateDataResponse.Success()
+				GetDataResponse.Success(deleted.toList())
 			}
 
 			me.floow.domain.api.models.ChatsDeleteMessagesBatchResponse.Forbidden,
 			me.floow.domain.api.models.ChatsDeleteMessagesBatchResponse.NotFound,
 			me.floow.domain.api.models.ChatsDeleteMessagesBatchResponse.Error -> {
 				logger.d("ChatsRepositoryImpl.deleteMessagesBatch", "Failure response")
-				UpdateDataResponse.Failure()
+				GetDataResponse.Error(error = GetDataError.Other)
 			}
 		}
 	}
@@ -908,7 +1019,14 @@ class ChatsRepositoryImpl(
 		conversationId: Long,
 		messageId: Long,
 		text: String
-	): GetDataResponse<DirectChatMessage> {
+	): GetDataResponse<DirectChatMessage> =
+		inAccount { updateMessageInAccount(conversationId, messageId, text) }
+
+	private suspend fun updateMessageInAccount(
+		conversationId: Long,
+		messageId: Long,
+		text: String
+	): GetDataResponse<DirectChatMessage>  {
 		if (conversationId <= 0L || messageId <= 0L || text.isBlank()) {
 			return GetDataResponse.Error(error = GetDataError.Other)
 		}
@@ -945,7 +1063,13 @@ class ChatsRepositoryImpl(
 	override suspend fun getPinnedMessages(
 		conversationId: Long,
 		limit: Int
-	): GetDataResponse<List<DirectChatMessage>> {
+	): GetDataResponse<List<DirectChatMessage>> =
+		inAccount { getPinnedMessagesInAccount(conversationId, limit) }
+
+	private suspend fun getPinnedMessagesInAccount(
+		conversationId: Long,
+		limit: Int
+	): GetDataResponse<List<DirectChatMessage>>  {
 		if (conversationId <= 0L) {
 			return GetDataResponse.Error(error = GetDataError.Other)
 		}
@@ -981,7 +1105,14 @@ class ChatsRepositoryImpl(
 		conversationId: Long,
 		messageId: Long,
 		isPinned: Boolean
-	): GetDataResponse<DirectChatMessage> {
+	): GetDataResponse<DirectChatMessage> =
+		inAccount { setMessagePinnedInAccount(conversationId, messageId, isPinned) }
+
+	private suspend fun setMessagePinnedInAccount(
+		conversationId: Long,
+		messageId: Long,
+		isPinned: Boolean
+	): GetDataResponse<DirectChatMessage>  {
 		if (conversationId <= 0L || messageId <= 0L) {
 			return GetDataResponse.Error(error = GetDataError.Other)
 		}
@@ -1018,7 +1149,10 @@ class ChatsRepositoryImpl(
 		}
 	}
 
-	override suspend fun storeOutgoingOptimisticMessage(message: DirectChatMessage) {
+	override suspend fun storeOutgoingOptimisticMessage(message: DirectChatMessage) =
+		inAccount { storeOutgoingOptimisticMessageInAccount(message) }
+
+	private suspend fun storeOutgoingOptimisticMessageInAccount(message: DirectChatMessage) {
 		val normalizedContentType = message.contentType?.trim()?.takeIf(String::isNotEmpty)
 		val media = message.media
 		val localPath = media?.localPath?.trim()?.takeIf(String::isNotEmpty)
@@ -1044,20 +1178,27 @@ class ChatsRepositoryImpl(
 			!message.clientMessageId.isNullOrBlank() &&
 			(normalizedContentType == null || normalizedContentType == "text")
 		) {
-			localStore.enqueueOutgoingText(message)
+			val command = localStore.enqueueOutgoingText(message)
+			if (command?.state == DirectChatOutboxState.QUEUED) outgoingRetryScheduler.enqueue()
 		} else {
 			localStore.upsertMessage(message)
 		}
-		if (message.conversationId > 0L && normalizedContentType == null) {
-			outgoingRetryScheduler.enqueue()
-		}
 	}
 
-	override suspend fun deleteLocalMessage(conversationId: Long, messageId: Long) {
+	override suspend fun deleteLocalMessage(conversationId: Long, messageId: Long) =
+		inAccount { deleteLocalMessageInAccount(conversationId, messageId) }
+
+	private suspend fun deleteLocalMessageInAccount(conversationId: Long, messageId: Long) {
 		localStore.deleteMessage(conversationId = conversationId, messageId = messageId)
 	}
 
 	override suspend fun deleteLocalMessageByClientMessageId(
+		conversationId: Long,
+		clientMessageId: String
+	) =
+		inAccount { deleteLocalMessageByClientMessageIdInAccount(conversationId, clientMessageId) }
+
+	private suspend fun deleteLocalMessageByClientMessageIdInAccount(
 		conversationId: Long,
 		clientMessageId: String
 	) {
@@ -1073,7 +1214,16 @@ class ChatsRepositoryImpl(
 		isPinned: Boolean,
 		pinnedAt: Long?,
 		pinnedByUserId: String?
-	): DirectChatMessage? {
+	): DirectChatMessage? =
+		inAccount { applyLocalPinnedStateInAccount(conversationId, messageId, isPinned, pinnedAt, pinnedByUserId) }
+
+	private suspend fun applyLocalPinnedStateInAccount(
+		conversationId: Long,
+		messageId: Long,
+		isPinned: Boolean,
+		pinnedAt: Long?,
+		pinnedByUserId: String?
+	): DirectChatMessage?  {
 		return localStore.setMessagePinned(
 			conversationId = conversationId,
 			messageId = messageId,
@@ -1083,7 +1233,10 @@ class ChatsRepositoryImpl(
 		)
 	}
 
-	override suspend fun markReadUpTo(conversationId: Long, messageId: Long): GetDataResponse<DirectChatReadState> {
+	override suspend fun markReadUpTo(conversationId: Long, messageId: Long): GetDataResponse<DirectChatReadState> =
+		inAccount { markReadUpToInAccount(conversationId, messageId) }
+
+	private suspend fun markReadUpToInAccount(conversationId: Long, messageId: Long): GetDataResponse<DirectChatReadState>  {
 		return when (
 			val response = chatsApi.markReadUpTo(
 				conversationId = conversationId,
@@ -1107,7 +1260,13 @@ class ChatsRepositoryImpl(
 	override suspend fun applyLocalReadUpTo(
 		conversationId: Long,
 		messageId: Long
-	): DirectChatReadState? {
+	): DirectChatReadState? =
+		inAccount { applyLocalReadUpToInAccount(conversationId, messageId) }
+
+	private suspend fun applyLocalReadUpToInAccount(
+		conversationId: Long,
+		messageId: Long
+	): DirectChatReadState?  {
 		if (conversationId <= 0L || messageId <= 0L) return null
 		return localStore.applyLocalReadUpTo(
 			conversationId = conversationId,
@@ -1116,6 +1275,12 @@ class ChatsRepositoryImpl(
 	}
 
 	override suspend fun applyPeerLastReadUpTo(
+		conversationId: Long,
+		messageId: Long
+	) =
+		inAccount { applyPeerLastReadUpToInAccount(conversationId, messageId) }
+
+	private suspend fun applyPeerLastReadUpToInAccount(
 		conversationId: Long,
 		messageId: Long
 	) {
@@ -1130,6 +1295,13 @@ class ChatsRepositoryImpl(
 		conversationId: Long,
 		messageId: Long,
 		status: me.floow.domain.models.MessageDeliveryStatus
+	) =
+		inAccount { updateLocalMessageDeliveryStatusInAccount(conversationId, messageId, status) }
+
+	private suspend fun updateLocalMessageDeliveryStatusInAccount(
+		conversationId: Long,
+		messageId: Long,
+		status: me.floow.domain.models.MessageDeliveryStatus
 	) {
 		if (conversationId <= 0L || messageId <= 0L) return
 		localStore.updateMessageDeliveryStatus(
@@ -1140,6 +1312,13 @@ class ChatsRepositoryImpl(
 	}
 
 	override suspend fun updateLocalMessageDeliveryStatusByClientMessageId(
+		conversationId: Long,
+		clientMessageId: String,
+		status: me.floow.domain.models.MessageDeliveryStatus
+	) =
+		inAccount { updateLocalMessageDeliveryStatusByClientMessageIdInAccount(conversationId, clientMessageId, status) }
+
+	private suspend fun updateLocalMessageDeliveryStatusByClientMessageIdInAccount(
 		conversationId: Long,
 		clientMessageId: String,
 		status: me.floow.domain.models.MessageDeliveryStatus
@@ -1157,12 +1336,18 @@ class ChatsRepositoryImpl(
 	override suspend fun deleteConversation(
 		conversationId: Long,
 		forEveryone: Boolean
-	): UpdateDataResponse {
+	): UpdateDataResponse =
+		inAccount { deleteConversationInAccount(conversationId, forEveryone) }
+
+	private suspend fun deleteConversationInAccount(
+		conversationId: Long,
+		forEveryone: Boolean
+	): UpdateDataResponse  {
 		if (conversationId <= 0L) return UpdateDataResponse.Failure()
 		return when (chatsApi.deleteConversation(conversationId = conversationId, forEveryone = forEveryone)) {
 			ChatsDeleteConversationResponse.Success -> {
                 localStore.deleteConversation(conversationId)
-                invalidateConversationsMemoryCache()
+
                 UpdateDataResponse.Success()
             }
 			ChatsDeleteConversationResponse.NotFound,
@@ -1177,7 +1362,14 @@ class ChatsRepositoryImpl(
 		conversationId: Long,
 		isTyping: Boolean,
 		action: String
-	): UpdateDataResponse {
+	): UpdateDataResponse =
+		inAccount { sendTypingInAccount(conversationId, isTyping, action) }
+
+	private suspend fun sendTypingInAccount(
+		conversationId: Long,
+		isTyping: Boolean,
+		action: String
+	): UpdateDataResponse  {
 		if (conversationId <= 0L) return UpdateDataResponse.Failure()
 		return when (chatsApi.sendTyping(conversationId = conversationId, isTyping = isTyping, action = action)) {
 			ChatsTypingResponse.Success -> UpdateDataResponse.Success()
@@ -1194,22 +1386,64 @@ class ChatsRepositoryImpl(
 		afterSeq: Long,
 		replayLimit: Int
 	): Flow<DirectChatRealtimeEvent> {
-		return chatsRealtimeApi.subscribeConversation(
+		return accountFlow { chatsRealtimeApi.subscribeConversation(
 			conversationId = conversationId,
 			afterSeq = afterSeq,
 			replayLimit = replayLimit
-		).map { event -> mapRealtimeEvent(event) }
+		).map { event -> mapRealtimeEvent(event) } }
 	}
+
+	override fun subscribeConversationWithCheckpoint(
+		accountId: String,
+		conversationId: Long,
+		afterSeq: Long,
+		replayLimit: Int,
+	): Flow<DirectChatRealtimeEvent> = accountFlow { flow {
+		check(authenticationManager == null || authenticationManager.getSelfUserIdOrNull() == accountId)
+		val checkpoint = localStore.timelineCheckpoint(accountId, conversationId)
+		chatsRealtimeApi.subscribeConversationWithCheckpoint(
+			accountId = accountId,
+			conversationId = conversationId,
+			afterSeq = afterSeq,
+			replayLimit = replayLimit,
+			afterEventSeq = checkpoint,
+			onCheckpoint = { localStore.saveTimelineCheckpoint(accountId, conversationId, it) },
+			onReset = reset@{ seq ->
+				val snapshot = chatsApi.getConversationInitial(
+					conversationId = conversationId, messageLimit = 100, includePins = true,
+				) as? ChatsGetConversationInitialResponse.Success ?: return@reset false
+				val conversation = snapshot.conversation.toDomain()
+				if (conversation.id != conversationId) return@reset false
+				val items = (snapshot.items + snapshot.pinnedItems).map(ChatMessageItem::toDomain)
+				localStore.replaceTimelineSnapshot(accountId, conversation, items, seq)
+
+				true
+			},
+		).collect { event -> emit(mapRealtimeEvent(event)) }
+	} }
+
+	// One publisher across every app consumer, explicitly rebuilt on a new session.
+	private data class AccountEvent(val session: AccountWork.Session?, val event: DirectChatRealtimeEvent)
+	private fun globalEvents(session: AccountWork.Session?): Flow<AccountEvent> =
+		accountFlow {
+			if (accountWork != null && accountWork.currentSession() != session) emptyFlow()
+			else chatsRealtimeApi.subscribeAllConversations(afterSeq = 0L)
+				.map { event -> AccountEvent(session, mapRealtimeEvent(event)) }
+		}
+
+	@OptIn(ExperimentalCoroutinesApi::class)
+	private val allConversationsRealtime = (
+		accountWork?.sessions?.flatMapLatest { session ->
+			if (session != null) globalEvents(session) else emptyFlow()
+		} ?: globalEvents(null)
+		).buffer(0).shareIn(CoroutineScope(SupervisorJob() + Dispatchers.Default), SharingStarted.WhileSubscribed())
 
 	override fun subscribeAllConversations(
 		afterSeq: Long,
 		replayLimit: Int
-	): Flow<DirectChatRealtimeEvent> {
-		return chatsRealtimeApi.subscribeAllConversations(
-			afterSeq = afterSeq,
-			replayLimit = replayLimit
-		).map { event -> mapRealtimeEvent(event) }
-	}
+	): Flow<DirectChatRealtimeEvent> = allConversationsRealtime
+		.filter { accountWork == null || it.session == accountWork.currentSession() }
+		.map { it.event }
 
 	private suspend fun mapRealtimeEvent(event: ChatsRealtimeEvent): DirectChatRealtimeEvent {
 		return when (event) {
@@ -1237,13 +1471,14 @@ class ChatsRepositoryImpl(
 				firstUnreadId = event.firstUnreadId,
 				maxMessageId = event.maxMessageId,
 				readStateVersion = event.readStateVersion,
+				isMuted = event.isMuted,
 				isReplay = event.isReplay
 			).also {
 				val domainMessage = event.message.toDomain()
 				localStore.upsertMessage(domainMessage)
 				triggerAutoDownloadForMessage(domainMessage)
 				applyReadState(event)
-				invalidateConversationsMemoryCache()
+
 			}
 
 			is ChatsRealtimeEvent.ReadUpToUpdated -> DirectChatRealtimeEvent.ReadUpToUpdated(
@@ -1268,7 +1503,7 @@ class ChatsRepositoryImpl(
 						actorUserId = event.actorUserId,
 					)
 				}
-				invalidateConversationsMemoryCache()
+
 			}
 
 			is ChatsRealtimeEvent.MessageDeleted -> DirectChatRealtimeEvent.MessageDeleted(
@@ -1288,7 +1523,7 @@ class ChatsRepositoryImpl(
 					messageId = event.deletedMessageId
 				)
 				applyReadState(event)
-				invalidateConversationsMemoryCache()
+
 			}
 
 			is ChatsRealtimeEvent.MessageUpdated -> DirectChatRealtimeEvent.MessageUpdated(
@@ -1304,7 +1539,7 @@ class ChatsRepositoryImpl(
 			).also {
 				localStore.upsertMessage(event.message.toDomain())
 				applyReadState(event)
-				invalidateConversationsMemoryCache()
+
 			}
 
 			is ChatsRealtimeEvent.MessagePinnedUpdated -> DirectChatRealtimeEvent.MessagePinnedUpdated(
@@ -1392,6 +1627,7 @@ private fun ChatConversationItem.toDomain(): DirectChatConversation {
 		firstUnreadId = firstUnreadId,
 		readStateVersion = readStateVersion,
 		peerLastReadMessageId = peerLastReadMessageId,
+		isMuted = isMuted,
 		isPinned = isPinned,
 		pinnedAt = pinnedAt,
 		createdAt = createdAt,
@@ -1422,6 +1658,7 @@ private fun ChatMessageItem.toDomain(): DirectChatMessage {
 		replyToMessageId = replyToMessageId,
 		replyToMessageText = replyToMessageText,
 		forwardedFrom = forwardedFrom,
+		forwardedUserId = forwardedUserId,
 		isPinned = isPinned,
 		pinnedAt = pinnedAt,
 		pinnedByUserId = pinnedByUserId,

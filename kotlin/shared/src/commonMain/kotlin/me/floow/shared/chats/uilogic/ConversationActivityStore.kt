@@ -61,4 +61,10 @@ class ConversationActivityStore {
 		val trimmedKey = key?.trim()?.takeIf(String::isNotEmpty) ?: return ""
 		return draftTextsByKey[trimmedKey].orEmpty()
 	}
+
+	fun clearAccount() {
+		_localActivities.value = emptyMap()
+		draftTexts.clear()
+		draftTextsByKey.clear()
+	}
 }

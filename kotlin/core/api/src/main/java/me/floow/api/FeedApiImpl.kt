@@ -1,6 +1,7 @@
 package me.floow.api
 
 import io.ktor.client.request.get
+import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
@@ -9,6 +10,7 @@ import io.ktor.http.ContentType
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerialName
 import me.floow.api.dto.ApiPost
 import me.floow.api.dto.resolveImageVariants
 import me.floow.api.dto.resolveImageUrls
@@ -30,7 +32,8 @@ import me.floow.domain.utils.Logger
 @Serializable
 private data class ApiFeedItem(
 	val post: ApiPost,
-	val reason: String
+	val reason: String,
+	@SerialName("impression_id") val impressionId: String? = null
 )
 
 @Serializable
@@ -41,12 +44,14 @@ private data class ApiFeedResponse(
 @Serializable
 private data class ApiRecordSwipeRequest(
 	val postId: String,
-	val isLiked: Boolean
+	val isLiked: Boolean,
+	@SerialName("client_action_id") val clientActionId: String? = null
 )
 
 @Serializable
 private data class ApiUndoSwipeRequest(
-	val postId: String
+	val postId: String,
+	@SerialName("client_action_id") val clientActionId: String? = null
 )
 
 @Serializable
@@ -84,12 +89,12 @@ class FeedApiImpl(
 		}
 	}
 
-	override suspend fun recordSwipe(postId: String, isLiked: Boolean): RecordSwipeResponse {
+	override suspend fun recordSwipe(postId: String, isLiked: Boolean, clientActionId: String?): RecordSwipeResponse {
 		return safeApiCall(errorResponse = RecordSwipeResponse.Error) {
 			val authToken = authenticationManager.getAuthTokenOrNull()
 				?: return@safeApiCall RecordSwipeResponse.Error
 
-			val requestBody = ApiRecordSwipeRequest(postId = postId, isLiked = isLiked)
+			val requestBody = ApiRecordSwipeRequest(postId = postId, isLiked = isLiked, clientActionId = clientActionId)
 
 			val response = httpClient.post("${config.apiUrl}/feed/swipe") {
 				addAuthTokenHeader(authToken)
@@ -102,7 +107,7 @@ class FeedApiImpl(
 			val bodyText = response.bodyAsText()
 			if (!response.status.isSuccess()) {
 				logger.logFailureResponse("FeedApiImpl recordSwipe", response.status, bodyText)
-				if (response.status.value in setOf(410, 422)) return@safeApiCall RecordSwipeResponse.Rejected
+				if (response.status.value in setOf(409, 410, 422)) return@safeApiCall RecordSwipeResponse.Rejected
 				return@safeApiCall RecordSwipeResponse.Error
 			}
 
@@ -115,12 +120,12 @@ class FeedApiImpl(
 		}
 	}
 
-	override suspend fun undoSwipe(postId: String): RecordSwipeResponse {
+	override suspend fun undoSwipe(postId: String, clientActionId: String?): RecordSwipeResponse {
 		return safeApiCall(errorResponse = RecordSwipeResponse.Error) {
 			val authToken = authenticationManager.getAuthTokenOrNull()
 				?: return@safeApiCall RecordSwipeResponse.Error
 
-			val requestBody = ApiUndoSwipeRequest(postId = postId)
+			val requestBody = ApiUndoSwipeRequest(postId = postId, clientActionId = clientActionId)
 
 			val response = httpClient.post("${config.apiUrl}/feed/swipe/undo") {
 				addAuthTokenHeader(authToken)
@@ -133,7 +138,7 @@ class FeedApiImpl(
 			val bodyText = response.bodyAsText()
 			if (!response.status.isSuccess()) {
 				logger.logFailureResponse("FeedApiImpl undoSwipe", response.status, bodyText)
-				if (response.status.value in setOf(410, 422)) return@safeApiCall RecordSwipeResponse.Rejected
+				if (response.status.value in setOf(409, 410, 422)) return@safeApiCall RecordSwipeResponse.Rejected
 				return@safeApiCall RecordSwipeResponse.Error
 			}
 
@@ -143,6 +148,20 @@ class FeedApiImpl(
 			if (!parsed.ok) return@safeApiCall RecordSwipeResponse.Error
 
 			RecordSwipeResponse.Success
+		}
+	}
+
+	override suspend fun markShown(impressionId: String, shownAtMillis: Long?): RecordSwipeResponse = safeApiCall(errorResponse = RecordSwipeResponse.Error) {
+		if (impressionId.toLongOrNull()?.let { it > 0 } != true) return@safeApiCall RecordSwipeResponse.Rejected
+		val token = authenticationManager.getAuthTokenOrNull() ?: return@safeApiCall RecordSwipeResponse.Error
+		val response = httpClient.post("${config.apiUrl}/feed/impressions/$impressionId/shown") {
+            addAuthTokenHeader(token)
+            shownAtMillis?.takeIf { it > 0L }?.let { header("X-Flow-Shown-At-Ms", it.toString()) }
+        }
+		when {
+			response.status.isSuccess() -> RecordSwipeResponse.Success
+			response.status.value in setOf(400, 404, 410, 422) -> RecordSwipeResponse.Rejected
+			else -> RecordSwipeResponse.Error
 		}
 	}
 
@@ -170,6 +189,7 @@ class FeedApiImpl(
 			category = post.category,
 			createdAt = post.createdAt,
 			reason = item.reason,
+			impressionId = item.impressionId,
 			likesCount = post.likesCount,
 			commentsCount = post.commentsCount,
 			commentersPreview = post.commentersPreview,

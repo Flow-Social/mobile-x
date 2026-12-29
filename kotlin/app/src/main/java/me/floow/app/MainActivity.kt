@@ -9,12 +9,8 @@ import androidx.compose.runtime.getValue
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
-import me.floow.app.deeplink.DeepLinkDispatcher
-import me.floow.app.launch.shouldDispatchInitialIntent
-import me.floow.domain.auth.AuthTokenState
+import me.floow.domain.auth.models.AuthState
 import me.floow.domain.auth.AuthenticationManager
-import me.floow.domain.auth.TokenStorage
-import me.floow.domain.deeplink.DeepLinkUrls
 import org.koin.android.ext.android.getKoin
 
 class MainActivity : ComponentActivity() {
@@ -25,15 +21,12 @@ class MainActivity : ComponentActivity() {
 		super.onCreate(savedInstanceState)
 
 		val authenticationManager: AuthenticationManager = getKoin().get()
-		val tokenStorage: TokenStorage = getKoin().get()
 		val syncCoordinator: me.floow.app.notifications.DirectChatsSyncCoordinator = getKoin().get()
 		syncCoordinator.start()
-		getKoin().getOrNull<me.floow.shared.chats.uilogic.ChatsListRepository>()
-		getKoin().getOrNull<me.floow.shared.profile.uilogic.ProfileRepository>()
 		handleGoogleOAuthIntent(intent, authenticationManager)
 
 		splashScreen.setKeepOnScreenCondition {
-			tokenStorage.authState.value is AuthTokenState.Loading
+			authenticationManager.authenticationStateFlow.value == AuthState.Restoring
 		}
 
 		enableEdgeToEdge()
@@ -42,9 +35,7 @@ class MainActivity : ComponentActivity() {
 			FlowApp()
 		}
 
-		if (shouldDispatchInitialIntent(intent)) {
-			pushDeepLinkIntent(intent)
-		}
+		if (savedInstanceState == null) pushDeepLinkIntent(intent)
 	}
 
 	override fun onNewIntent(intent: Intent) {
@@ -63,16 +54,23 @@ class MainActivity : ComponentActivity() {
 		window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
 	}
 
+	@Suppress("DEPRECATION")
 	private fun pushDeepLinkIntent(intent: Intent) {
-		val data = intent.data ?: return
-		val uriString = data.toString()
-		val isSupportedWebDeepLink = DeepLinkUrls.isSupportedWebUrl(uriString)
-		val isCustomScheme = data.scheme == "me.floow.app" || data.scheme == "floow"
-		if (!isSupportedWebDeepLink && !isCustomScheme) return
-
-		val dispatcher: DeepLinkDispatcher = getKoin().get()
-		dispatcher.push(intent)
-		me.floow.app.navigation.FlowDeepLinkHandler.openUri(uriString)
+		intent.dataString?.let {
+			me.floow.app.navigation.FlowDeepLinkHandler.openUri(it)
+			return
+		}
+		// When Android renders an FCM alert itself, a tap delivers these values
+		// as launch Intent extras, not as the URI made by our own renderer.
+		val extras = intent.extras ?: return
+		val fields = PUSH_ROUTE_FIELDS.mapNotNull { key ->
+			when (val value = extras.get(key)) {
+				is String -> key to value
+				is Number -> key to value.toString()
+				else -> null
+			}
+		}.toMap()
+		if (fields.isNotEmpty()) me.floow.app.navigation.handlePushLink(fields)
 	}
 
 	private fun extractGoogleOAuthCode(intent: Intent): String? {
@@ -92,6 +90,11 @@ class MainActivity : ComponentActivity() {
 	}
 
 	private companion object {
+		val PUSH_ROUTE_FIELDS = listOf(
+			"type", "deep_link", "url", "link", "conversation_id", "message_id", "sender_id",
+			"sender_name", "sender_avatar_url", "post_id", "comment_id", "reply_to_comment_id",
+			"thread_id", "notification_seq", "user_id", "recipient_user_id",
+		)
 		const val GOOGLE_OAUTH_SCHEME =
 			"com.googleusercontent.apps.291755427997-hjaabnfaa435ikjlsocejeg5p9elraj8"
 	}

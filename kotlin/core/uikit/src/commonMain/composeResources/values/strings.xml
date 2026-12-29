@@ -12,4 +12,9 @@
     <string name="chat_menu_retry">Retry</string>
     <string name="chat_menu_select">Select</string>
     <string name="chat_recording_cancel">CANCEL</string>
+    <string name="chat_delivery_sending">Sending message</string>
+    <string name="chat_delivery_failed">Message not sent</string>
+    <string name="chat_delivery_sent">Message sent</string>
+    <string name="chat_delivery_read">Message read</string>
+    <string name="chat_delivery_retry">Retry sending message</string>
 </resources>

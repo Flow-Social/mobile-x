@@ -19,17 +19,6 @@ internal expect fun rememberNativeVideoCirclePlayback(
 ): NativeVideoCirclePlayback
 
 /**
- * Native camera preview slot for video circle recording.
- * On Android, renders CameraX TextureView/PreviewView.
- * On iOS, renders AVCaptureVideoPreviewLayer.
- */
-@Composable
-expect fun NativeCameraRecordingPreview(
-    isRecording: Boolean,
-    modifier: Modifier = Modifier
-)
-
-/**
  * Native video circle player slot for chat bubbles.
  * Renders hardware-accelerated video in a 1:1 circular aspect ratio.
  */

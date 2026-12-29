@@ -69,6 +69,14 @@ interface ChatThreadRepository {
 		Result.failure(UnsupportedOperationException())
     suspend fun loadNewer(conversationId: Long, afterMessageId: Long): Result<ChatThreadPage> =
         Result.failure(UnsupportedOperationException())
+    suspend fun forgetCancelledMedia(conversationId: Long, owner: String?, clientIds: Set<String>) {}
+    suspend fun storeOutgoingImages(
+        conversationId: Long,
+        header: ChatThreadHeaderModel,
+        messages: List<ChatMessageItemModel>,
+        beforeCommit: () -> Boolean,
+    ): Result<Unit> = Result.failure(UnsupportedOperationException())
+
     suspend fun sendMessage(
 		conversationId: Long,
 		text: String,
@@ -82,8 +90,10 @@ interface ChatThreadRepository {
 	): Result<ChatMessageItemModel> = sendMessage(conversationId, text, replyToMessageId)
 	suspend fun editMessage(conversationId: Long, messageId: Long, newText: String): Result<ChatMessageItemModel>
 	suspend fun deleteMessage(conversationId: Long, messageId: Long): Result<Unit>
-	suspend fun deleteMessagesBatch(conversationId: Long, messageIds: List<Long>): Result<Unit> = Result.success(Unit)
+	suspend fun deleteMessagesBatch(conversationId: Long, messageIds: List<Long>): Result<List<Long>> = Result.success(messageIds)
 	suspend fun setMessagePinned(conversationId: Long, messageId: Long, isPinned: Boolean): Result<Unit>
 	suspend fun markReadUpTo(conversationId: Long, messageId: Long): Result<Unit>
+	suspend fun flushPendingReads(accountId: String): Boolean = true
+	suspend fun stopAccountWork() = Unit
 	suspend fun setTyping(conversationId: Long, isTyping: Boolean, action: String = "typing"): Result<Unit> = Result.success(Unit)
 }

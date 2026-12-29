@@ -12,9 +12,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import platform.AVFAudio.AVAudioSession
-import platform.AVFAudio.AVAudioSessionCategoryPlayback
-import platform.AVFAudio.AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation
+import me.floow.shared.media.IosAudioSessionOwners
 import platform.AVFAudio.setActive
 import platform.AVFoundation.*
 import platform.CoreMedia.*
@@ -75,9 +73,7 @@ class IosVoicePlayer(
                 return
             }
 
-            val session = AVAudioSession.sharedInstance()
-            session.setCategory(AVAudioSessionCategoryPlayback, error = null)
-            session.setActive(true, error = null)
+            check(IosAudioSessionOwners.acquire(this, IosAudioSessionOwners.Mode.Playback))
 
             val playerItem = AVPlayerItem(uRL = url)
             endObserver = platform.Foundation.NSNotificationCenter.defaultCenter.addObserverForName(
@@ -106,18 +102,20 @@ class IosVoicePlayer(
             }
             startProgressPolling()
         } catch (_: Exception) {
+            IosAudioSessionOwners.release(this)
             _state.update { it.copy(isBuffering = false, isPlaying = false) }
         }
     }
 
     override fun pause() {
         avPlayer?.pause()
+        IosAudioSessionOwners.release(this)
         _state.update { it.copy(isPlaying = false) }
         stopProgressPolling()
     }
 
     override fun resume() {
-        if (avPlayer != null) AVAudioSession.sharedInstance().setActive(true, error = null)
+        if (avPlayer != null && !IosAudioSessionOwners.acquire(this, IosAudioSessionOwners.Mode.Playback)) return
         avPlayer?.let { player ->
             player.play()
             if (_state.value.speed != 1.0f) {
@@ -167,8 +165,8 @@ class IosVoicePlayer(
         endObserver = null
         avPlayer?.let {
             it.pause()
-            AVAudioSession.sharedInstance().setActive(false, withOptions = AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation, error = null)
         }
+        IosAudioSessionOwners.release(this)
         avPlayer = null
         currentSource = null
         _state.update {

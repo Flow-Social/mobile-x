@@ -17,4 +17,9 @@ object FlowIconSize {
     val ContextMenu = 22.dp
     val PreviewDismiss = 18.dp
     val TouchTarget = 48.dp
+    val Control = 44.dp
+    val RoundButton = 42.dp
+    val Selection = 14.dp
+    val Emphasis = 32.dp
+    val Gesture = 36.dp
 }

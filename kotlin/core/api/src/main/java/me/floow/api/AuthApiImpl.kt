@@ -10,7 +10,6 @@ import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
@@ -29,16 +28,6 @@ import me.floow.domain.auth.models.PendingRegistrationInitialData
 import me.floow.domain.utils.Logger
 
 @Serializable
-internal data class GoogleAuthorizeResponse(
-	val token: String,
-	val user: User? = null,
-	@SerialName("is_new_user")
-	val isNewUser: Boolean = false,
-	@SerialName("pending_profile")
-	val pendingProfile: PendingProfile? = null,
-)
-
-@Serializable
 internal data class User(
 	val id: String,
 	val email: String,
@@ -47,13 +36,6 @@ internal data class User(
 	val avatar: String = "",
 	val bio: String = "",
 	val google_id: String = ""
-)
-
-@Serializable
-internal data class PendingProfile(
-	val name: String,
-	val username: String,
-	val description: String,
 )
 
 @Serializable

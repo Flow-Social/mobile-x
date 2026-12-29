@@ -1,42 +1,71 @@
 package me.floow.database.localstore
 
-import me.floow.database.dao.FeedSyncCommandsDao
+import me.floow.database.AppDatabase
+import me.floow.database.withTransaction
 import me.floow.database.dbo.FeedSyncCommandEntity
+import me.floow.domain.cache.FeedStackSnapshot
+import me.floow.domain.cache.FeedStackSnapshotLocalStore
 import me.floow.domain.cache.FeedSyncCommand
 import me.floow.domain.cache.FeedSyncCommandType
 import me.floow.domain.cache.FeedSyncLocalStore
+import me.floow.domain.cache.PostsCacheKeys
 import me.floow.domain.utils.currentTimeMillis
 
 class FeedSyncLocalStoreImpl(
-	private val dao: FeedSyncCommandsDao
+	private val database: AppDatabase,
+	private val snapshots: FeedStackSnapshotLocalStore,
 ) : FeedSyncLocalStore {
-	override suspend fun enqueueSwipe(userId: String, postId: String, isLiked: Boolean) {
+	private val dao = database.feedSyncCommandsDao()
+
+	override suspend fun enqueueShown(userId: String, postId: String, impressionId: String, shownAtMillis: Long) {
+		val now = currentTimeMillis()
+		dao.enqueueShown(userId, postId, impressionId, shownAtMillis, now)
+	}
+
+	override suspend fun commitGesture(
+		ownerId: String,
+		postId: String,
+		isLiked: Boolean?,
+		clientActionId: String,
+		snapshot: FeedStackSnapshot,
+	) = database.withTransaction {
 		val now = currentTimeMillis()
 		dao.insert(
 			FeedSyncCommandEntity(
-				userId = userId,
-				commandType = FeedSyncCommandType.SWIPE.name,
+				userId = PostsCacheKeys.feedSyncQueueUserId(ownerId),
+				commandType = if (isLiked == null) FeedSyncCommandType.UNDO.name else FeedSyncCommandType.SWIPE.name,
 				postId = postId,
 				isLiked = isLiked,
 				createdAt = now,
-				nextAttemptAt = now
+				clientActionId = clientActionId,
+				nextAttemptAt = now,
 			)
 		)
+		snapshots.replaceSnapshot(PostsCacheKeys.feedStackUserId(ownerId), snapshot, now)
 	}
 
-	override suspend fun enqueueUndo(userId: String, postId: String) {
-		val now = currentTimeMillis()
-		dao.insert(
-			FeedSyncCommandEntity(
-				userId = userId,
-				commandType = FeedSyncCommandType.UNDO.name,
-				postId = postId,
-				isLiked = null,
-				createdAt = now,
-				nextAttemptAt = now
-			)
-		)
-	}
+	override suspend fun completeGesture(ownerId: String, command: FeedSyncCommand, rejected: Boolean) =
+		database.withTransaction {
+			require(command.userId == PostsCacheKeys.feedSyncQueueUserId(ownerId))
+			val actionId = command.clientActionId
+			if (actionId != null && (rejected || command.type == FeedSyncCommandType.UNDO)) {
+				val key = PostsCacheKeys.feedStackUserId(ownerId)
+				snapshots.getSnapshot(key)?.let { original ->
+					val items = if (rejected) original.items.filterNot { it.restoredByActionId == actionId }
+					else original.items.map { if (it.restoredByActionId == actionId) it.copy(restoredByActionId = null) else it }
+					val updated = original.copy(
+						items = items,
+						lastUndo = original.lastUndo?.takeUnless { rejected && it.clientActionId == actionId },
+					)
+					if (updated != original) {
+						snapshots.replaceSnapshot(key, updated, snapshots.getLastUpdatedAt(key) ?: currentTimeMillis())
+					}
+				}
+			}
+			dao.deleteById(command.id)
+		}
+
+	override suspend fun pendingSwipePostIds(userId: String, limit: Int): List<String> = dao.pendingSwipePostIds(userId, limit)
 
 	override suspend fun peekNext(userId: String, nowMs: Long): FeedSyncCommand? {
 		return dao.peekNext(userId, nowMs)?.toDomain()
@@ -69,11 +98,14 @@ private fun FeedSyncCommandEntity.toDomain(): FeedSyncCommand {
 		userId = userId,
 		type = when (commandType) {
 			FeedSyncCommandType.UNDO.name -> FeedSyncCommandType.UNDO
+			FeedSyncCommandType.SHOWN.name -> FeedSyncCommandType.SHOWN
 			else -> FeedSyncCommandType.SWIPE
 		},
 		postId = postId,
 		isLiked = isLiked,
 		attempts = attempts,
-		nextAttemptAt = nextAttemptAt
+		nextAttemptAt = nextAttemptAt,
+		clientActionId = clientActionId,
+		createdAt = createdAt,
 	)
 }

@@ -86,4 +86,6 @@ interface LocalMediaPreparer {
 
 expect fun createLocalMediaPreparer(): LocalMediaPreparer
 
+internal expect suspend fun resolveLocalMediaSource(sourcePath: String): String
+
 expect fun deletePreparedTempFile(filePath: String): Boolean

@@ -4,6 +4,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -57,8 +58,11 @@ private data class SearchUsersScreenVmState(
 @OptIn(FlowPreview::class)
 class SearchUsersStateHolder(
 	private val usersRepository: UsersRepository,
-	private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+	scope: CoroutineScope? = null,
 ) : SearchUsersRouteComponent {
+	private val screenScope = CoroutineScope(
+		(scope?.coroutineContext ?: Dispatchers.Default) + SupervisorJob(scope?.coroutineContext?.get(Job))
+	)
 	private companion object {
 		private const val SEARCH_DEBOUNCE_MS = 300L
 		private const val QUERY_CACHE_MAX_SIZE = 20
@@ -70,13 +74,13 @@ class SearchUsersStateHolder(
 	override val state: StateFlow<SearchUsersScreenUiState> = _state
 		.map(SearchUsersScreenVmState::toUiState)
 		.stateIn(
-			scope,
+			screenScope,
 			SharingStarted.Eagerly,
 			SearchUsersScreenUiState.NoSearchInput("", emptyList())
 		)
 
 	init {
-		scope.launch {
+		screenScope.launch {
 			_state
 				.map { it.searchField to it.retryToken }
 				.debounce(SEARCH_DEBOUNCE_MS)
@@ -200,6 +204,6 @@ class SearchUsersStateHolder(
 	}
 
 	fun dispose() {
-		onRouteClosed()
+		screenScope.cancel()
 	}
 }

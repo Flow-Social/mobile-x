@@ -6,6 +6,11 @@ import io.ktor.websocket.WebSocketSession
 import io.ktor.websocket.close
 import io.ktor.websocket.readText
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
@@ -65,8 +70,19 @@ internal suspend fun collectTimelineSocket(
         } finally {
             onClose(session)
             session.outgoing.close()
+            session.incoming.cancel()
+            // The transport can have a Ktor-owned job independent of the collector.
+            // Close it as well; do not cancel an ancestor (or join ourselves).
+            val collectorJob = currentCoroutineContext()[Job]
+            val socketJob = session.coroutineContext[Job]
+            if (socketJob != null && collectorJob != null &&
+                socketJob !== collectorJob && !socketJob.containsJob(collectorJob)) {
+                withContext(NonCancellable) { withTimeoutOrNull(1_000) { socketJob.cancelAndJoin() } }
+            }
         }
         backoff = RealtimeTransportPolicy.nextReconnectDelay(backoff, applied)
         AppLifecycleBridge.delayWithForegroundWakeup(backoff)
     }
 }
+
+private fun Job.containsJob(target: Job): Boolean = children.any { it === target || it.containsJob(target) }

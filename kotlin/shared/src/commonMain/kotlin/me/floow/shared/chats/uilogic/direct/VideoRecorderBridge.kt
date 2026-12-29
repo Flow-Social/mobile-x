@@ -7,6 +7,7 @@ import me.floow.shared.chats.camera.VideoCircleSpec
 interface VideoRecorderBridge {
     val spec: VideoCircleSpec get() = VideoCirclePreset.Standard
     val currentRecordingFilePath: String? get() = null
+    suspend fun recoverDraft(isUnowned: suspend (String) -> Boolean): RecordedClip? = null
     fun prepareCamera() {}
     fun stopCamera() {}
     fun startRecording(

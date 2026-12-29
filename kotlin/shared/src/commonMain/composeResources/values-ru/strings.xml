@@ -99,4 +99,7 @@
     </plurals>
     <string name="chat_emoji_recent">Недавние</string>
     <string name="chat_emoji_delete">Удалить символ</string>
+    <string name="auth_sign_in_failed">Не удалось войти. Попробуйте ещё раз.</string>
+    <string name="auth_cleanup_failed">Не удалось очистить все данные аккаунта. Повторите очистку перед входом.</string>
+    <string name="auth_retry">Повторить</string>
 </resources>

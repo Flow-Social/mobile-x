@@ -88,15 +88,8 @@ class ProfileRepositoryImpl(
 		}
 	}
 
-	override suspend fun updateAvatarUrl(avatarUrl: String): UpdateDataResponse {
-		val success = profileApi.updateAvatarUrl(avatarUrl)
-		return if (success) UpdateDataResponse.Success() else UpdateDataResponse.Failure(FailureError.Other)
-	}
-
-	override suspend fun updateBackgroundUrl(backgroundUrl: String): UpdateDataResponse {
-		val success = profileApi.updateBackgroundUrl(backgroundUrl)
-		return if (success) UpdateDataResponse.Success() else UpdateDataResponse.Failure(FailureError.Other)
-	}
+	override suspend fun updateProfileMedia(kind: String, mediaUrl: String) =
+		profileApi.updateProfileMedia(kind, mediaUrl)
 
 	override suspend fun checkUsername(username: String): Boolean {
 		return profileApi.checkUsername(username)

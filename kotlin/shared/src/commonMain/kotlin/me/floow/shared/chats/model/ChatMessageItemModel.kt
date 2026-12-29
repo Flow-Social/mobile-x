@@ -11,6 +11,7 @@ data class ChatMessageItemModel(
 	val replyToMessageId: Long? = null,
 	val replyToMessageText: String? = null,
 	val forwardedFrom: String? = null,
+	val forwardedUserId: String? = null,
 	val isPinned: Boolean = false,
 	val isDeleted: Boolean = false,
 	val deliveryState: ChatDeliveryState? = null,

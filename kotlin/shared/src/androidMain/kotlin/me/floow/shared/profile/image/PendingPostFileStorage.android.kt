@@ -7,12 +7,17 @@ import me.floow.database.AndroidDatabaseContext
 import me.floow.shared.auth.AndroidTokenContext
 import org.koin.mp.KoinPlatformTools
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.util.Comparator
 
 class AndroidPendingPostFileStorage(
     private val baseDir: File,
 ) : PendingPostFileStorage {
 
     override suspend fun saveFile(commandId: String, fileName: String, bytes: ByteArray): String = withContext(Dispatchers.IO) {
+        require(isStagingDirectoryName(commandId))
         val commandDir = File(baseDir, commandId)
         if (!commandDir.exists()) {
             commandDir.mkdirs()
@@ -23,6 +28,7 @@ class AndroidPendingPostFileStorage(
     }
 
     override suspend fun copyFile(commandId: String, fileName: String, sourcePath: String): String = withContext(Dispatchers.IO) {
+        require(isStagingDirectoryName(commandId))
         val commandDir = File(baseDir, commandId)
         if (!commandDir.exists()) {
             commandDir.mkdirs()
@@ -70,8 +76,34 @@ class AndroidPendingPostFileStorage(
     }
 
     override suspend fun deleteCommandFiles(commandId: String): Unit = withContext(Dispatchers.IO) {
-        File(baseDir, commandId).deleteRecursively()
-        Unit
+        require(isStagingDirectoryName(commandId))
+        val root = baseDir.toPath()
+        check(!Files.isSymbolicLink(root))
+        val directory = root.resolve(commandId)
+        if (Files.notExists(directory, NOFOLLOW_LINKS)) return@withContext
+        // NIO walk does not follow directory or child symlinks. Delete only the
+        // app-private entry, never the link target or a caller-provided source path.
+        Files.walk(directory).use { entries ->
+            entries.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }
+        }
+        check(Files.notExists(directory, NOFOLLOW_LINKS)) { "Outbox files could not be removed" }
+    }
+
+    override suspend fun retainCommandFiles(commandId: String, ownerKey: String): Unit = withContext(Dispatchers.IO) {
+        require(isStagingDirectoryName(commandId) && isStagingOwnerKey(ownerKey))
+        val root = baseDir.toPath()
+        check(!Files.isSymbolicLink(root))
+        val source = root.resolve(commandId)
+        if (Files.notExists(source, NOFOLLOW_LINKS)) return@withContext
+        check(Files.isDirectory(source, NOFOLLOW_LINKS)) { "Expected a staging directory" }
+        val archive = root.resolve(".retained")
+        check(!Files.isSymbolicLink(archive))
+        val owner = archive.resolve(ownerKey)
+        check(!Files.isSymbolicLink(owner))
+        Files.createDirectories(owner)
+        val target = owner.resolve(commandId)
+        check(Files.notExists(target, NOFOLLOW_LINKS)) { "Retained staging already exists" }
+        Files.move(source, target, ATOMIC_MOVE)
     }
 }
 

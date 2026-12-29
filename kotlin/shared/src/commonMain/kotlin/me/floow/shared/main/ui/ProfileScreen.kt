@@ -17,6 +17,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import me.floow.domain.deeplink.DeepLinkUrls
+import me.floow.shared.platform.systemShareText
 import me.floow.shared.post.ui.PostScreenModel
 import me.floow.shared.preview.PreviewFixtures
 import me.floow.shared.profile.ui.ProfileScreenSuccessState
@@ -66,6 +68,7 @@ fun ProfileScreen(
         onBumpClick = onBumpClick,
         onEditPost = onEditPost,
         onOpenPost = onOpenPost,
+        onSharePost = { postId, username -> systemShareText(DeepLinkUrls.postUrl(postId, username)) },
         onRetryPendingPost = { postId ->
             scope.launch {
                 stateHolder.retryPendingPost(postId)
@@ -94,6 +97,7 @@ fun ProfileContent(
     onBumpClick: (slug: String) -> Unit = {},
     onEditPost: (ProfilePostItem) -> Unit = {},
     onOpenPost: (PostScreenModel) -> Unit = {},
+    onSharePost: (String, String?) -> Unit = { _, _ -> },
     onRetryPendingPost: (String) -> Unit = {},
     onDeletePost: (String) -> Unit = {},
     onLoadMorePosts: () -> Unit = {},
@@ -158,6 +162,7 @@ fun ProfileContent(
                 onEditPost = { postId, _ ->
                     state.posts.firstOrNull { it.id == postId }?.let(onEditPost)
                 },
+                onSharePost = { postId -> onSharePost(postId, state.shortUsername) },
                 onRetryPendingPost = onRetryPendingPost,
                 onDeletePost = onDeletePost,
                 onLoadMorePosts = onLoadMorePosts,

@@ -65,6 +65,8 @@ data class DirectChatConversationEntity(
 	val lastReadMessageId: Long,
 	@ColumnInfo(name = "peer_last_read_message_id")
 	val peerLastReadMessageId: Long?,
+	@ColumnInfo(name = "is_muted", defaultValue = "0")
+	val isMuted: Boolean = false,
 	@ColumnInfo(name = "is_pinned", defaultValue = "0")
 	val isPinned: Boolean = false,
 	@ColumnInfo(name = "pinned_at")

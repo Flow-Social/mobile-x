@@ -104,6 +104,16 @@ class SystemBarStyleController {
         }
     }
 
+    /** Appearance below this layer, excluding it and any subsequently opened layers. */
+    fun styleBelow(token: Any): SystemBarStyle {
+        var style = SystemBarStyle()
+        for (item in tokenOrder) {
+            if (item == token) break
+            styleByToken[item]?.let { style = style.merge(it) }
+        }
+        return style
+    }
+
     private fun recompute() {
         overrideStyle = tokenOrder.fold(SystemBarStyle()) { merged, token ->
             merged.merge(styleByToken[token] ?: SystemBarStyle())
@@ -140,7 +150,7 @@ private val LightFlowColorScheme = FlowColorScheme(
     statusBarColor = Color.White,
 )
 
-private val UnifiedOutlineLight = Color.Black.copy(alpha = 0.10f)
+private val UnifiedOutlineLight = Color.Black.copy(alpha = 0.075f)
 private val UnifiedOutlineDark = Color.White.copy(alpha = 0.10f)
 
 private val lightScheme = lightColorScheme(

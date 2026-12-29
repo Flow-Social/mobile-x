@@ -66,6 +66,8 @@ data class DirectChatMessageEntity(
 	val replyToMessageText: String?,
 	@ColumnInfo(name = "forwarded_from")
 	val forwardedFrom: String? = null,
+	@ColumnInfo(name = "forwarded_user_id")
+	val forwardedUserId: String? = null,
 	@ColumnInfo(name = "is_pinned")
 	val isPinned: Boolean,
 	@ColumnInfo(name = "pinned_at")

@@ -174,6 +174,14 @@ class ChatHistoryNavigationTest {
         runCurrent()
         assertFalse(holder.data().peerIsOnline)
         assertEquals(null, holder.data().header.subtitle)
+        repeat(3) {
+            holder.setScreenVisible(false)
+            runCurrent()
+            assertTrue(targetOwners.isEmpty())
+            holder.setScreenVisible(true)
+            runCurrent()
+            assertEquals(listOf(listOf("peer")), targetOwners.values.toList())
+        }
         holder.dispose()
         assertTrue(targetOwners.isEmpty())
     }

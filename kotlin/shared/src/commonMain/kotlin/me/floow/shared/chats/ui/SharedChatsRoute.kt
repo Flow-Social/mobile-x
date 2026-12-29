@@ -19,12 +19,17 @@ fun SharedChatsRoute(
 ) {
 	val state by stateHolder.state.collectAsState()
 
-	SharedChatsScreen(
+	val errors = androidx.compose.runtime.remember { androidx.compose.material3.SnackbarHostState() }
+    LaunchedEffect(stateHolder) {
+        stateHolder.deleteFailures.collect { errors.showSnackbar("Не удалось удалить чатов: $it") }
+    }
+    SharedChatsScreen(
+        snackbarHost = { androidx.compose.material3.SnackbarHost(errors) },
 		onSearchClick = onSearchClick,
 		state = state,
 		onChatClick = onChatClick,
 		onChatLongClick = stateHolder::toggleConversationPinned,
-		onDeleteConversation = stateHolder::deleteConversation,
+		onDeleteConversation = stateHolder::deleteConversations,
 		onLoadMore = stateHolder::loadMore,
 		onVisiblePeerIdsChanged = stateHolder::setVisiblePresencePeerIds,
 		modifier = modifier,

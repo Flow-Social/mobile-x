@@ -84,9 +84,11 @@ class NotificationsBadgeViewModel(
 	}
 
 	private suspend fun markRepliesReadUpToInternal(seq: Long) {
-		notificationsReadCursorStore.setLocalLastReadSeq(REPLIES_CHANNEL, seq)
-		notificationsReadCursorStore.enqueueReadUpTo(REPLIES_CHANNEL, seq)
-		notificationsRealtimeRepository.applyLocalReadState(seq)
+		notificationsRealtimeRepository.withAccountWork {
+			notificationsReadCursorStore.setLocalLastReadSeq(REPLIES_CHANNEL, seq)
+			notificationsReadCursorStore.enqueueReadUpTo(REPLIES_CHANNEL, seq)
+			notificationsRealtimeRepository.applyLocalReadState(seq)
+		}
 	}
 
 	override fun onCleared() {

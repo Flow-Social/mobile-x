@@ -3,9 +3,14 @@ package me.floow.uikit.components.topbar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -21,6 +26,12 @@ import androidx.compose.material3.TextButton
 import me.floow.uikit.theme.LocalTypography
 import me.floow.uikit.util.FlowPreview
 import me.floow.uikit.util.Preview
+
+/** Consistent start/end gutter for title and chat bars without consuming vertical insets. */
+@Composable
+internal fun Modifier.topBarContentInsets(start: androidx.compose.ui.unit.Dp = 16.dp): Modifier =
+    windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+        .padding(start = start, end = 16.dp)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -38,7 +49,7 @@ fun TitleTopBarWithActionButton(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(TopAppBarDefaults.TopAppBarExpandedHeight)
-                .padding(horizontal = 16.dp),
+                .topBarContentInsets(),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(

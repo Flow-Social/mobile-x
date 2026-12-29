@@ -1,20 +1,25 @@
 package me.floow.data.repos
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import me.floow.domain.api.NotificationsRealtimeApi
 import me.floow.domain.api.models.NotificationItem
 import me.floow.domain.api.models.NotificationsRealtimeEvent
+import me.floow.domain.auth.AccountWork
 import me.floow.domain.auth.AuthenticationManager
 import me.floow.domain.cache.RepliesInboxLocalStore
 import me.floow.domain.cache.RepliesInboxMeta
@@ -25,295 +30,207 @@ import me.floow.domain.data.repos.RepliesRealtimeState
 import me.floow.domain.models.UserNotification
 import me.floow.domain.models.UserNotificationActor
 import me.floow.domain.models.UserNotificationsPage
-import me.floow.domain.realtime.shouldReloadOnHelloRealtimeGap
-import me.floow.domain.realtime.shouldReloadOnSequentialGap
 import me.floow.domain.utils.Logger
 
 private const val REPLIES_CHANNEL = "replies"
 private const val REPLIES_SNAPSHOT_LIMIT = 100
 private const val RECONNECT_BACKOFF_MIN_MS = 1_000L
 private const val RECONNECT_BACKOFF_MAX_MS = 10_000L
-private const val MAX_REALTIME_REPLAY_WINDOW = 500L
 private val REPLY_NOTIFICATION_TYPES = setOf("comment_on_post", "reply_to_comment", "comment_reply")
 
 class NotificationsRealtimeRepositoryImpl(
 	private val logger: Logger,
 	private val notificationsRepository: NotificationsRepository,
 	private val notificationsRealtimeApi: NotificationsRealtimeApi,
-	private val authenticationManager: AuthenticationManager,
-	private val repliesInboxLocalStore: RepliesInboxLocalStore
+	authenticationManager: AuthenticationManager,
+	private val repliesInboxLocalStore: RepliesInboxLocalStore,
+	private val scope: CoroutineScope = CoroutineScope(Dispatchers.Default + SupervisorJob()),
+	private val accountWork: AccountWork = AccountWork(authenticationManager),
 ) : NotificationsRealtimeRepository {
-	private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+	private val realtimeRequested = MutableStateFlow<AccountWork.Session?>(null)
 	private val _repliesState = MutableStateFlow(RepliesRealtimeState())
-	private var realtimeJob: Job? = null
-	private var lastKnownMaxSeq: Long = 0L
+	private val pages = Mutex()
+	// Room has a bounded durable window. User-requested older rows and their exact
+	// cursor belong to the visible browsing session; don't trim them as they load.
+	private val olderView = MutableStateFlow<OlderRepliesView?>(null)
 
 	override val repliesState: StateFlow<RepliesRealtimeState> = _repliesState
 
 	init {
 		scope.launch {
-			repliesInboxLocalStore.observeRepliesPage().collect { page ->
-				lastKnownMaxSeq = maxOf(lastKnownMaxSeq, page.maxSeq.coerceAtLeast(0L))
-				_repliesState.update { state ->
-					state.copy(
-						page = page,
-						pageVersion = state.pageVersion + 1L
-					)
+			accountWork.sessions.collectLatest { session ->
+				if (session == null) return@collectLatest
+				accountWork.run(session) {
+					repliesInboxLocalStore.observeRepliesPage().combine(olderView, ::displayRepliesPage).collect { page ->
+						accountWork.ensureCurrent()
+						_repliesState.update { it.copy(page = page, pageVersion = it.pageVersion + 1L) }
+					}
 				}
+			}
+		}
+		scope.launch {
+			realtimeRequested.collectLatest { session ->
+				if (session != null) accountWork.run(session) { runRepliesRealtimeLoop() }
 			}
 		}
 	}
 
 	override fun start() {
-		if (realtimeJob?.isActive == true) return
-		realtimeJob = scope.launch {
-			runRepliesRealtimeLoop()
-		}
+		realtimeRequested.value = accountWork.currentSession()
 	}
 
 	override fun stop(resetState: Boolean) {
-		realtimeJob?.cancel()
-		realtimeJob = null
-		if (resetState) {
-			scope.launch {
-				repliesInboxLocalStore.clear()
-				lastKnownMaxSeq = 0L
-			}
-			_repliesState.value = RepliesRealtimeState(
-				isBootstrapping = false,
-				isConnected = false,
-				hasError = false,
-				page = UserNotificationsPage(items = emptyList(), nextCursor = null)
-			)
-		} else {
-			_repliesState.update { state ->
-				state.copy(
-					isBootstrapping = false,
-					isConnected = false,
-					hasError = false
-				)
-			}
+		realtimeRequested.value = null
+		_repliesState.update { it.copy(isBootstrapping = false, isConnected = false, hasError = false) }
+	}
+
+	override suspend fun stopAccountWork() {
+		realtimeRequested.value = null
+		accountWork.stop()
+		olderView.value = null
+		_repliesState.value = RepliesRealtimeState(isBootstrapping = false)
+		// AccountLogout clears Replies and all other account Room rows in one transaction.
+	}
+
+	override suspend fun <T> withAccountWork(block: suspend () -> T): T = accountWork.run(block)
+
+	override suspend fun ensureAccountCurrent() = accountWork.ensureCurrent()
+
+	override suspend fun refresh() {
+		accountWork.run { pages.withLock { loadRepliesPage(null) } }
+	}
+
+	override suspend fun loadOlderReplies(): Boolean = accountWork.run {
+		pages.withLock {
+			val old = olderView.value
+			val cursor = (if (old == null) repliesInboxLocalStore.getRepliesPage().nextCursor else old.nextCursor)
+				?: return@withLock true
+			loadRepliesPage(cursor)
 		}
 	}
 
-	override suspend fun refresh() {
-		loadRepliesSnapshot()
+	override fun releaseOlderReplies() {
+		olderView.value = null
 	}
 
 	override suspend fun applyLocalReadState(lastReadSeq: Long) {
 		if (lastReadSeq <= 0L) return
-		repliesInboxLocalStore.applyReadCursor(lastReadSeq)
-		_repliesState.update { state ->
-			state.copy(hasError = false)
+		accountWork.run {
+			repliesInboxLocalStore.applyReadCursor(lastReadSeq)
+			accountWork.ensureCurrent()
+			_repliesState.update { it.copy(hasError = false) }
 		}
 	}
 
 	private suspend fun runRepliesRealtimeLoop() {
 		var reconnectDelay = RECONNECT_BACKOFF_MIN_MS
 		while (currentCoroutineContext().isActive) {
-			if (!authenticationManager.isSignedIn()) {
-				repliesInboxLocalStore.clear()
-				lastKnownMaxSeq = 0L
-				_repliesState.update {
-					it.copy(
-						isConnected = false,
-						isBootstrapping = false,
-						hasError = false,
-						pageVersion = it.pageVersion + 1L,
-						page = UserNotificationsPage(items = emptyList(), nextCursor = null)
-					)
-				}
-				delay(RECONNECT_BACKOFF_MIN_MS)
-				continue
-			}
-
 			val localPage = repliesInboxLocalStore.getRepliesPage()
-			val shouldBootstrap = localPage.items.isEmpty() && localPage.maxSeq <= 0L
-			if (shouldBootstrap) {
-				loadRepliesSnapshot()
-			}
+			if (localPage.items.isEmpty()) refresh()
 
 			val afterSeq = repliesInboxLocalStore.getRepliesPage().maxSeq.coerceAtLeast(0L)
-			_repliesState.update { state -> state.copy(isConnected = false) }
+			accountWork.ensureCurrent()
+			_repliesState.update { it.copy(isConnected = false) }
 
 			val streamResult = runCatching {
 				notificationsRealtimeApi.subscribeReplies(afterSeq).collect { event ->
-					applyRepliesRealtimeEvent(event, streamAfterSeq = afterSeq)
+					applyRepliesRealtimeEvent(event)
 				}
 			}
 			streamResult.onFailure { throwable ->
-				logger.d(
-					"NotificationsRealtimeRepositoryImpl.runRepliesRealtimeLoop",
-					"realtime stream failure: ${throwable.message}"
-				)
+				if (throwable is CancellationException) throw throwable
+				logger.d("NotificationsRealtimeRepositoryImpl.runRepliesRealtimeLoop", "realtime stream failure: ${throwable.message}")
 			}
-			if (streamResult.isSuccess) {
-				reconnectDelay = RECONNECT_BACKOFF_MIN_MS
-			}
+			if (streamResult.isSuccess) reconnectDelay = RECONNECT_BACKOFF_MIN_MS
 
-			_repliesState.update { state -> state.copy(isConnected = false) }
+			accountWork.ensureCurrent()
+			_repliesState.update { it.copy(isConnected = false) }
 			delay(reconnectDelay)
 			reconnectDelay = (reconnectDelay * 2).coerceAtMost(RECONNECT_BACKOFF_MAX_MS)
 		}
 	}
 
-	private suspend fun loadRepliesSnapshot() {
-		_repliesState.update { state ->
-			state.copy(
-				isBootstrapping = true,
-				hasError = false
-			)
-		}
-		when (
-			val result = notificationsRepository.getNotifications(
-				cursor = null,
-				limit = REPLIES_SNAPSHOT_LIMIT,
-				types = REPLY_NOTIFICATION_TYPES,
-				channel = REPLIES_CHANNEL
-			)
-		) {
+	private suspend fun loadRepliesPage(cursor: String?): Boolean {
+		if (cursor == null) _repliesState.update { it.copy(isBootstrapping = true, hasError = false) }
+		val result = notificationsRepository.getNotifications(
+			cursor = cursor,
+			limit = REPLIES_SNAPSHOT_LIMIT,
+			types = REPLY_NOTIFICATION_TYPES,
+			channel = REPLIES_CHANNEL,
+		)
+		accountWork.ensureCurrent() // HTTP may return even while A is being invalidated.
+		return when (result) {
 			is GetDataResponse.Success -> {
-				val sortedItems = result.data.items
-					.filter { notification -> notification.channel == REPLIES_CHANNEL }
-					.sortedBy(UserNotification::seq)
-				repliesInboxLocalStore.replaceRepliesPage(result.data.copy(items = sortedItems))
-				lastKnownMaxSeq = sortedItems.maxOfOrNull(UserNotification::seq)?.coerceAtLeast(0L) ?: 0L
-				_repliesState.update { state ->
-					state.copy(
-						isBootstrapping = false,
-						isConnected = false,
-						hasError = false
-					)
+				val items = result.data.items.filter { it.channel == REPLIES_CHANNEL }
+				val old = olderView.value
+				val cached = repliesInboxLocalStore.getRepliesPage().items
+				accountWork.ensureCurrent()
+				val filtered = result.data.copy(items = items)
+				repliesInboxLocalStore.mergeRepliesPage(filtered, cursor)
+				val durablePage = repliesInboxLocalStore.getRepliesPage()
+				// A head refresh can be much shallower than the committed offline range.
+				// Start at its verified frontier; reserve the raw subsequent HTTP cursor
+				// for deliberately browsing past it in this open view.
+				val nextOlderView = when {
+					cursor != null -> mergeOlderReplies(old, cached, filtered)
+					old != null -> mergeOlderReplies(old, cached, filtered.copy(nextCursor = durablePage.nextCursor))
+					else -> null
 				}
+				val localPage = displayRepliesPage(durablePage, nextOlderView)
+				accountWork.ensureCurrent()
+				olderView.value = nextOlderView
+				_repliesState.update { it.copy(isBootstrapping = false, hasError = false, page = localPage) }
+				true
 			}
 
 			is GetDataResponse.Error -> {
-				_repliesState.update { state ->
-					state.copy(
-						isBootstrapping = false,
-						isConnected = false,
-						hasError = true
-					)
-				}
+				val cachedPage = displayRepliesPage(repliesInboxLocalStore.getRepliesPage(), olderView.value)
+				accountWork.ensureCurrent()
+				_repliesState.update { it.copy(isBootstrapping = false, hasError = cursor == null, page = cachedPage) }
+				false
 			}
 		}
 	}
 
-	private suspend fun applyRepliesRealtimeEvent(event: NotificationsRealtimeEvent, streamAfterSeq: Long) {
+	private suspend fun applyRepliesRealtimeEvent(event: NotificationsRealtimeEvent) {
+		accountWork.ensureCurrent()
 		if (event.channel != REPLIES_CHANNEL) return
+		val meta = event.toMeta()
 		when (event) {
-			is NotificationsRealtimeEvent.Hello -> {
-				if (shouldReloadRepliesSnapshotOnHello(
-						localMaxSeq = lastKnownMaxSeq,
-						eventMaxSeq = event.maxSeq,
-						streamAfterSeq = streamAfterSeq,
-						maxReplayWindow = MAX_REALTIME_REPLAY_WINDOW
-					)
-				) {
-					logger.d(
-						"NotificationsRealtimeRepositoryImpl.applyRepliesRealtimeEvent",
-						"Detected hello gap/stale max_seq=${event.maxSeq}, local=$lastKnownMaxSeq, after_seq=$streamAfterSeq; forcing snapshot reconcile"
-					)
-					loadRepliesSnapshot()
-					_repliesState.update { state ->
-						state.copy(
-							isBootstrapping = false,
-							isConnected = true,
-							hasError = false
-						)
-					}
-					return
-				}
-				repliesInboxLocalStore.applyRepliesMeta(event.toMeta())
-			}
-
+			is NotificationsRealtimeEvent.Hello,
+			is NotificationsRealtimeEvent.ReadStateUpdated -> repliesInboxLocalStore.applyRepliesMeta(meta)
 			is NotificationsRealtimeEvent.NotificationCreated -> {
-				val seq = event.notification.seq.coerceAtLeast(0L)
-				if (seq > 0L) {
-					if (seq <= lastKnownMaxSeq) {
-						repliesInboxLocalStore.applyRepliesMeta(event.toMeta())
-						_repliesState.update { state ->
-							state.copy(
-								isBootstrapping = false,
-								isConnected = true,
-								hasError = false
-							)
-						}
-						return
-					}
-					if (shouldReloadRepliesSnapshotOnCreated(
-							localMaxSeq = lastKnownMaxSeq,
-							eventSeq = seq
-						)
-					) {
-						logger.d(
-							"NotificationsRealtimeRepositoryImpl.applyRepliesRealtimeEvent",
-							"Detected seq gap local=$lastKnownMaxSeq event=$seq, forcing snapshot reconcile"
-						)
-						loadRepliesSnapshot()
-						_repliesState.update { state ->
-							state.copy(
-								isBootstrapping = false,
-								isConnected = true,
-								hasError = false
-							)
-						}
-						return
-					}
+				// Global IDs are sparse. Upserts also accept a late or duplicate frame;
+				// only an actually applied item advances the reconnect checkpoint.
+				if (event.notification.seq > 0) {
+					repliesInboxLocalStore.upsertReplyNotification(event.notification.toDomainNotification(), meta)
 				}
-				repliesInboxLocalStore.upsertReplyNotification(
-					notification = event.notification.toDomainNotification(),
-					meta = event.toMeta()
-				)
-				lastKnownMaxSeq = maxOf(lastKnownMaxSeq, seq)
-			}
-
-			is NotificationsRealtimeEvent.ReadStateUpdated -> {
-				repliesInboxLocalStore.applyRepliesMeta(event.toMeta())
 			}
 		}
-		_repliesState.update { state ->
-			state.copy(
-				isBootstrapping = false,
-				isConnected = true,
-				hasError = false
-			)
-		}
+		accountWork.ensureCurrent()
+		_repliesState.update { it.copy(isBootstrapping = false, isConnected = true, hasError = false) }
 	}
 }
 
-internal fun shouldReloadRepliesSnapshotOnHello(
-	localMaxSeq: Long,
-	eventMaxSeq: Long,
-	streamAfterSeq: Long,
-	maxReplayWindow: Long
-): Boolean {
-	return shouldReloadOnHelloRealtimeGap(
-		localMaxCursor = localMaxSeq,
-		eventMaxCursor = eventMaxSeq,
-		streamAfterCursor = streamAfterSeq,
-		maxReplayWindow = maxReplayWindow
-	)
+internal data class OlderRepliesView(val items: Map<Long, UserNotification>, val nextCursor: String?)
+
+internal fun mergeOlderReplies(old: OlderRepliesView?, cached: List<UserNotification>, page: UserNotificationsPage): OlderRepliesView =
+	OlderRepliesView(old?.items.orEmpty() + cached.associateBy { it.seq } + page.items.associateBy { it.seq }, page.nextCursor)
+
+internal fun displayRepliesPage(page: UserNotificationsPage, older: OlderRepliesView?): UserNotificationsPage {
+	if (older == null) return page
+	val items = (older.items + page.items.associateBy { it.seq }).values.map { item ->
+		if (item.seq <= page.lastReadSeq && !item.isRead) item.copy(isRead = true) else item
+	}.sortedBy { it.seq }
+	return page.copy(items = items, nextCursor = older.nextCursor)
 }
 
-internal fun shouldReloadRepliesSnapshotOnCreated(
-	localMaxSeq: Long,
-	eventSeq: Long
-): Boolean {
-	return shouldReloadOnSequentialGap(
-		localMaxCursor = localMaxSeq,
-		eventCursor = eventSeq
-	)
-}
-
-private fun NotificationsRealtimeEvent.toMeta(): RepliesInboxMeta {
-	return RepliesInboxMeta(
-		lastReadSeq = lastReadSeq.coerceAtLeast(0L),
-		unreadCount = unreadCount.coerceAtLeast(0),
-		firstUnreadSeq = firstUnreadSeq,
-		maxSeq = maxSeq.coerceAtLeast(0L)
-	)
-}
+internal fun NotificationsRealtimeEvent.toMeta(): RepliesInboxMeta = RepliesInboxMeta(
+	lastReadSeq = lastReadSeq.coerceAtLeast(0L),
+	unreadCount = unreadCount.coerceAtLeast(0),
+	firstUnreadSeq = firstUnreadSeq,
+	maxSeq = (this as? NotificationsRealtimeEvent.NotificationCreated)?.notification?.seq?.coerceAtLeast(0L) ?: 0L,
+)
 
 private fun NotificationItem.toDomainNotification(): UserNotification {
 	return UserNotification(

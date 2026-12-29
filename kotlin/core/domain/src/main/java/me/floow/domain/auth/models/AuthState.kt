@@ -1,6 +1,12 @@
 package me.floow.domain.auth.models
 
 sealed interface AuthState {
+    data object Restoring : AuthState
+
+    data object EndingSession : AuthState
+
+    data object SessionCleanupFailed : AuthState
+
     data object NoIdToken : AuthState
 
     data object HandlingOAuth : AuthState

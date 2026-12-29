@@ -5,9 +5,9 @@ import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -55,6 +55,7 @@ class AndroidKeystoreTokenStorage(
         private const val KEY_REFRESH_TOKEN = "refresh_token_enc"
         private const val KEY_IV_ACCESS = "access_token_iv"
         private const val KEY_IV_REFRESH = "refresh_token_iv"
+        private const val KEY_CLEANUP_PENDING = "account_cleanup_pending"
         private const val KEY_USER_ID = "user_id"
         private const val KEY_ALIAS = "me.floow.auth.tokens.v1"
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
@@ -62,146 +63,120 @@ class AndroidKeystoreTokenStorage(
         private const val GCM_TAG_LENGTH = 128
     }
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val initialized = CompletableDeferred<Unit>()
     private val prefs: SharedPreferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private val legacyPrefs = context.getSharedPreferences(LEGACY_AUTH_PREFS, Context.MODE_PRIVATE)
 
     private val _authState = MutableStateFlow<AuthTokenState>(AuthTokenState.Loading)
     override val authState: StateFlow<AuthTokenState> = _authState.asStateFlow()
 
     init {
-        scope.launch {
-            // Одноразовая миграция из legacy flowme.auth с удалением старого ключа
-            val legacyPrefs = context.getSharedPreferences(LEGACY_AUTH_PREFS, Context.MODE_PRIVATE)
-            val legacyToken = legacyPrefs.getString(LEGACY_AUTH_TOKEN_KEY, null)
-            if (!legacyToken.isNullOrBlank()) {
-                try {
-                    val (encAccess, ivAccess) = encrypt(legacyToken)
-                    prefs.edit()
-                        .putString(KEY_ACCESS_TOKEN, encAccess)
-                        .putString(KEY_IV_ACCESS, ivAccess)
-                        .apply()
-                    legacyPrefs.edit().remove(LEGACY_AUTH_TOKEN_KEY).apply()
-                } catch (_: Exception) {
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                var access = readDecrypted(KEY_ACCESS_TOKEN, KEY_IV_ACCESS)
+                val legacyToken = legacyPrefs.getString(LEGACY_AUTH_TOKEN_KEY, null)
+                if (access.isNullOrBlank() && !legacyToken.isNullOrBlank()) {
+                    persistAccess(legacyToken, refreshToken = null)
+                    access = legacyToken
+                    if (!legacyPrefs.edit().remove(LEGACY_AUTH_TOKEN_KEY).commit()) {
+                        android.util.Log.w("AuthStorage", "Legacy token removal did not persist")
+                    }
                 }
-            }
-
-            val initialAccess = readDecrypted(KEY_ACCESS_TOKEN, KEY_IV_ACCESS)
-            val initialRefresh = readDecrypted(KEY_REFRESH_TOKEN, KEY_IV_REFRESH)
-
-            var userId = prefs.getString(KEY_USER_ID, null)
-            if (userId.isNullOrBlank() && !initialAccess.isNullOrBlank()) {
-                userId = JwtPayloadParser.extractUserId(initialAccess)
-                if (!userId.isNullOrBlank()) {
-                    prefs.edit().putString(KEY_USER_ID, userId).apply()
-                }
-            }
-
-            _authState.value = if (initialAccess != null) {
-                AuthTokenState.Authenticated(
-                    AuthTokens(accessToken = initialAccess, refreshToken = initialRefresh)
-                )
-            } else {
-                AuthTokenState.Unauthenticated
+                _authState.value = access?.takeIf(String::isNotBlank)?.let {
+                    AuthTokenState.Authenticated(AuthTokens(it, readDecrypted(KEY_REFRESH_TOKEN, KEY_IV_REFRESH)))
+                } ?: AuthTokenState.Unauthenticated
+            } catch (_: Exception) {
+                android.util.Log.w("AuthStorage", "Unable to restore session from Keystore")
+                _authState.value = AuthTokenState.Unauthenticated
+            } finally {
+                initialized.complete(Unit)
             }
         }
     }
 
-    override suspend fun getAccessToken(): String? = withContext(Dispatchers.IO) {
+    override suspend fun getAccessToken(): String? {
+        initialized.await()
+        return getSyncAccessTokenOrNull()
+    }
+
+    override fun getSyncAccessTokenOrNull(): String? =
         (authState.value as? AuthTokenState.Authenticated)?.tokens?.accessToken
-            ?: readDecrypted(KEY_ACCESS_TOKEN, KEY_IV_ACCESS)
+
+    override suspend fun getRefreshToken(): String? {
+        initialized.await()
+        return (authState.value as? AuthTokenState.Authenticated)?.tokens?.refreshToken
     }
 
-    override fun getSyncAccessTokenOrNull(): String? {
-        return (authState.value as? AuthTokenState.Authenticated)?.tokens?.accessToken
-            ?: readDecrypted(KEY_ACCESS_TOKEN, KEY_IV_ACCESS)
-    }
-
-    override suspend fun getRefreshToken(): String? = withContext(Dispatchers.IO) {
-        (authState.value as? AuthTokenState.Authenticated)?.tokens?.refreshToken
-            ?: readDecrypted(KEY_REFRESH_TOKEN, KEY_IV_REFRESH)
-    }
-
-    override suspend fun saveTokens(accessToken: String, refreshToken: String?) = withContext(Dispatchers.IO) {
-        val (encAccess, ivAccess) = encrypt(accessToken)
-        val refreshEncPair = refreshToken?.let { encrypt(it) }
-        val extractedUserId = JwtPayloadParser.extractUserId(accessToken)
-
-        prefs.edit().apply {
-            putString(KEY_ACCESS_TOKEN, encAccess)
-            putString(KEY_IV_ACCESS, ivAccess)
-            if (!extractedUserId.isNullOrBlank()) {
-                putString(KEY_USER_ID, extractedUserId)
+    override suspend fun saveTokens(accessToken: String, refreshToken: String?) {
+        initialized.await()
+        withContext(Dispatchers.IO) {
+            require(accessToken.isNotBlank())
+            persistAccess(accessToken, refreshToken)
+            if (!legacyPrefs.edit().remove(LEGACY_AUTH_TOKEN_KEY).commit()) {
+                android.util.Log.w("AuthStorage", "Legacy token removal did not persist")
             }
-            if (refreshEncPair != null) {
-                putString(KEY_REFRESH_TOKEN, refreshEncPair.first)
-                putString(KEY_IV_REFRESH, refreshEncPair.second)
-            } else {
-                remove(KEY_REFRESH_TOKEN)
-                remove(KEY_IV_REFRESH)
+            _authState.value = AuthTokenState.Authenticated(AuthTokens(accessToken, refreshToken))
+        }
+    }
+
+    private fun persistAccess(accessToken: String, refreshToken: String?) {
+        val (encrypted, iv) = encrypt(accessToken)
+        val refresh = refreshToken?.let(::encrypt)
+        val saved = prefs.edit()
+            .putString(KEY_ACCESS_TOKEN, encrypted)
+            .putString(KEY_IV_ACCESS, iv)
+            .putString(KEY_USER_ID, JwtPayloadParser.extractUserId(accessToken))
+            .putString(KEY_REFRESH_TOKEN, refresh?.first)
+            .putString(KEY_IV_REFRESH, refresh?.second)
+            .commit()
+        check(saved) { "Unable to persist encrypted session" }
+    }
+
+    override fun hasPendingAccountCleanup(): Boolean = prefs.getBoolean(KEY_CLEANUP_PENDING, false)
+
+    override suspend fun setPendingAccountCleanup(pending: Boolean) {
+        withContext(Dispatchers.IO) {
+            check(prefs.edit().putBoolean(KEY_CLEANUP_PENDING, pending).commit()) {
+                "Unable to persist account cleanup state"
             }
-            apply()
         }
-
-        _authState.value = AuthTokenState.Authenticated(
-            AuthTokens(accessToken = accessToken, refreshToken = refreshToken)
-        )
-
-        // Удаляем legacy токен если он ещё где-то остался
-        context.getSharedPreferences(LEGACY_AUTH_PREFS, Context.MODE_PRIVATE)
-            .edit()
-            .remove(LEGACY_AUTH_TOKEN_KEY)
-            .apply()
     }
 
-    override suspend fun clearTokens() = withContext(Dispatchers.IO) {
-        prefs.edit().apply {
-            remove(KEY_ACCESS_TOKEN)
-            remove(KEY_IV_ACCESS)
-            remove(KEY_REFRESH_TOKEN)
-            remove(KEY_IV_REFRESH)
-            remove(KEY_USER_ID)
-            apply()
+    override suspend fun clearTokens() {
+        initialized.await()
+        withContext(Dispatchers.IO) {
+            _authState.value = AuthTokenState.Unauthenticated
+            val cleared = prefs.edit().remove(KEY_ACCESS_TOKEN).remove(KEY_IV_ACCESS)
+                .remove(KEY_REFRESH_TOKEN).remove(KEY_IV_REFRESH).remove(KEY_USER_ID).commit()
+            val legacyCleared = legacyPrefs.edit().remove(LEGACY_AUTH_TOKEN_KEY).remove("authUserId").commit()
+            check(cleared && legacyCleared) { "Unable to remove encrypted session" }
         }
-        context.getSharedPreferences(LEGACY_AUTH_PREFS, Context.MODE_PRIVATE)
-            .edit()
-            .remove(LEGACY_AUTH_TOKEN_KEY)
-            .apply()
-        _authState.value = AuthTokenState.Unauthenticated
     }
 
-    override suspend fun getUserId(): String? = withContext(Dispatchers.IO) {
-        getSyncUserIdOrNull()
+    override suspend fun getUserId(): String? {
+        initialized.await()
+        return getSyncUserIdOrNull()
     }
 
     override fun getSyncUserIdOrNull(): String? {
-        val saved = prefs.getString(KEY_USER_ID, null)
-        if (!saved.isNullOrBlank()) return saved
-        val access = getSyncAccessTokenOrNull()
-        val extracted = access?.let { JwtPayloadParser.extractUserId(it) }
-        if (!extracted.isNullOrBlank()) {
-            prefs.edit().putString(KEY_USER_ID, extracted).apply()
-            return extracted
-        }
-        return null
+        val access = getSyncAccessTokenOrNull() ?: return null
+        return JwtPayloadParser.extractUserId(access) ?: prefs.getString(KEY_USER_ID, null)
     }
 
-    override suspend fun saveUserId(userId: String) = withContext(Dispatchers.IO) {
-        if (userId.isNotBlank()) {
-            prefs.edit().putString(KEY_USER_ID, userId).apply()
-        } else {
-            prefs.edit().remove(KEY_USER_ID).apply()
+    override suspend fun saveUserId(userId: String) {
+        initialized.await()
+        withContext(Dispatchers.IO) {
+            if (getSyncAccessTokenOrNull() != null) {
+                check(prefs.edit().putString(KEY_USER_ID, userId.takeIf(String::isNotBlank)).commit())
+            }
         }
     }
 
     private fun readDecrypted(keyData: String, keyIv: String): String? {
         val enc = prefs.getString(keyData, null) ?: return null
         val iv = prefs.getString(keyIv, null) ?: return null
-        return try {
-            decrypt(enc, iv)
-        } catch (_: Exception) {
-            prefs.edit().remove(keyData).remove(keyIv).apply()
-            null
-        }
+        return decrypt(enc, iv)
     }
 
     private fun getOrCreateSecretKey(): SecretKey {

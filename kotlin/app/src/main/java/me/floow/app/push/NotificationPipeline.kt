@@ -1,21 +1,20 @@
 package me.floow.app.push
 
 import android.content.Context
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import me.floow.domain.utils.Logger
+import me.floow.domain.auth.AuthenticationManager
 
 class NotificationPipeline(
 	private val context: Context,
 	private val renderer: ChatNotificationRenderer,
 	private val ackSender: ChatPushAckSender,
-	private val logger: Logger
+	private val logger: Logger,
+	private val auth: AuthenticationManager
 ) {
 	private val deduper = ChatNotificationDeduper(context)
-	private val scope = CoroutineScope(Dispatchers.IO)
 
 	fun process(payload: ChatNotificationPayload, source: ChatNotificationSource): RenderOutcome {
+		if (!canProcess(payload)) return RenderOutcome.Suppressed
 		val normalized = normalize(payload, source)
 		val validation = validate(normalized)
 		if (!validation.isValid) {
@@ -25,28 +24,22 @@ class NotificationPipeline(
 			)
 			return RenderOutcome.Failed
 		}
-		if (!deduper.shouldRender(normalized)) {
-			logger.d(
-				"NotificationPipeline",
-				"dedup_skip source=${source.name} notification_id=${normalized.notificationId}"
-			)
-			return RenderOutcome.Suppressed
+		return renderWithDurableReceipt(
+			alreadyRendered = !deduper.shouldRender(normalized),
+			render = { renderer.render(normalized) },
+			enqueueReceipt = {
+				ackSender.enqueue(normalized).also { queued ->
+					if (!queued) logger.d("NotificationPipeline", "ack_enqueue_not_confirmed source=${source.name}")
+				}
+			},
+			markRendered = { deduper.markRendered(normalized) },
+		).also { outcome ->
+			logger.d("NotificationPipeline", "render_outcome=${outcome.name} source=${source.name}")
 		}
-
-		val outcome = renderer.render(normalized)
-		if (outcome != RenderOutcome.Failed) {
-			deduper.markRendered(normalized)
-			if (normalized.isFallback) {
-				logger.d("NotificationPipeline", "fallback_rendered source=${source.name}")
-			} else {
-				logger.d("NotificationPipeline", "render_source=${source.name}")
-			}
-			scope.launch { ackSender.sendAck(normalized) }
-		} else {
-			logger.d("NotificationPipeline", "renderer_failed source=${source.name}")
-		}
-		return outcome
 	}
+
+	fun canProcess(payload: ChatNotificationPayload): Boolean = auth.isSignedIn() &&
+		payload.recipientUserId != null && auth.getSelfUserIdOrNull() == payload.recipientUserId
 
 	private fun normalize(payload: ChatNotificationPayload, source: ChatNotificationSource): ChatNotificationPayload {
 		val conversationId = payload.conversationId

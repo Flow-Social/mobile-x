@@ -110,8 +110,6 @@ fun CreatePostContent(
     onGalleryImageClick: (CreatePostGalleryImage) -> Unit = {},
     onRemoveImageClick: (String) -> Unit = {},
     onDescriptionChange: (String) -> Unit = {},
-    onCategoryChange: (String) -> Unit = {},
-    onRetryCategoriesClick: () -> Unit = {},
     onPublishClick: () -> Unit = {},
     onRandomClick: () -> Unit = {},
 ) {
@@ -122,14 +120,11 @@ fun CreatePostContent(
         onGalleryImageClick = onGalleryImageClick,
         onRemoveImageClick = onRemoveImageClick,
         onDescriptionChange = onDescriptionChange,
-        onCategoryChange = onCategoryChange,
-        onRetryCategoriesClick = onRetryCategoriesClick,
         onPublishClick = onPublishClick,
         onPreviewImageClick = null,
         onRandomClick = onRandomClick,
         modifier = modifier,
         title = "Создать Пост",
-        showCategorySelector = true,
     )
 }
 
@@ -145,8 +140,6 @@ fun EditPostContent(
     onCloseClick: () -> Unit = {},
     onRemoveImageClick: (String) -> Unit = {},
     onDescriptionChange: (String) -> Unit = {},
-    onCategoryChange: (String) -> Unit = {},
-    onRetryCategoriesClick: () -> Unit = {},
     onPublishClick: () -> Unit = {},
     onRandomClick: () -> Unit = {},
 ) {
@@ -157,14 +150,11 @@ fun EditPostContent(
         onGalleryImageClick = {},
         onRemoveImageClick = onRemoveImageClick,
         onDescriptionChange = onDescriptionChange,
-        onCategoryChange = onCategoryChange,
-        onRetryCategoriesClick = onRetryCategoriesClick,
         onPublishClick = onPublishClick,
         onPreviewImageClick = null,
         onRandomClick = onRandomClick,
         modifier = modifier,
         title = "Редактировать пост",
-        showCategorySelector = false,
     )
 }
 
@@ -260,8 +250,6 @@ fun CreatePostSheetRoute(
         },
         onRemoveImageClick = stateHolder::removeImage,
         onDescriptionChange = stateHolder::updateDescription,
-        onCategoryChange = stateHolder::updateCategory,
-        onRetryCategoriesClick = stateHolder::reloadCategories,
         onPublishClick = stateHolder::publish,
         onPreviewImageClick = null,
         onRandomClick = {
@@ -329,8 +317,6 @@ fun EditPostSheetRoute(
         },
         onRemoveImageClick = stateHolder::removeImage,
         onDescriptionChange = stateHolder::updateDescription,
-        onCategoryChange = stateHolder::updateCategory,
-        onRetryCategoriesClick = stateHolder::reloadCategories,
         onPublishClick = stateHolder::save,
         onPreviewImageClick = null,
         onRandomClick = {
@@ -346,22 +332,19 @@ fun EditPostSheetRoute(
 }
 
 @Composable
-internal fun CreatePostSheetScreen(
+private fun CreatePostSheetScreen(
     uiState: CreatePostUiState,
     galleryState: CreatePostGalleryState,
     onCloseClick: () -> Unit,
     onGalleryImageClick: (CreatePostGalleryImage) -> Unit,
     onRemoveImageClick: (String) -> Unit,
     onDescriptionChange: (String) -> Unit,
-    onCategoryChange: (String) -> Unit,
-    onRetryCategoriesClick: () -> Unit,
     onPublishClick: () -> Unit,
     onPreviewImageClick: ((String) -> Unit)?,
     onRandomClick: () -> Unit,
     modifier: Modifier = Modifier,
     dragHandleModifier: Modifier = Modifier,
     title: String = "Cоздать Пост",
-    showCategorySelector: Boolean = true,
     allowGalleryImageClickWhenFull: Boolean = false,
     pinnedGalleryImages: List<CreatePostGalleryImage> = emptyList(),
     galleryResetKey: Any? = Unit,
@@ -391,14 +374,9 @@ internal fun CreatePostSheetScreen(
                     .fillMaxWidth()
                     .padding(start = 8.dp, end = 8.dp, bottom = 8.dp)
             ) {
-                CreatePostSheetTopBar(
-                    uiState = uiState,
-                    colors = colors,
-                    title = title,
-                    showCategorySelector = showCategorySelector,
+                ModalSheetTopBar(
                     onCloseClick = onCloseClick,
-                    onCategoryChange = onCategoryChange,
-                    onRetryCategoriesClick = onRetryCategoriesClick,
+                    titleString = title,
                     modifier = dragHandleModifier,
                 )
                 Box(
@@ -484,56 +462,6 @@ internal fun CreatePostSheetScreen(
             modifier = Modifier.weight(1f),
         )
     }
-}
-
-@Composable
-private fun CreatePostSheetTopBar(
-    uiState: CreatePostUiState,
-    colors: CreatePostSheetColors,
-    title: String,
-    showCategorySelector: Boolean,
-    onCloseClick: () -> Unit,
-    onCategoryChange: (String) -> Unit,
-    onRetryCategoriesClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    var expanded by remember { mutableStateOf(false) }
-    ModalSheetTopBar(
-        onCloseClick = onCloseClick,
-        titleString = title,
-        modifier = modifier,
-        action = {
-            if (!showCategorySelector) return@ModalSheetTopBar
-            CategoryDropdown(
-                categories = uiState.categories,
-                selectedCategoryCode = uiState.selectedCategoryCode,
-                selectedCategoryTitle = uiState.selectedCategoryTitle ?: "Категория",
-                placeholder = "Категория",
-                loadingText = "Загрузка",
-                retryText = "Повторить",
-                isLoading = uiState.isCategoriesLoading,
-                isError = uiState.isCategoriesError,
-                expanded = expanded,
-                enabled = true,
-                onExpandedChange = { expanded = it },
-                onSelect = { code ->
-                    expanded = false
-                    onCategoryChange(code)
-                },
-                onRetry = onRetryCategoriesClick,
-                colors = CategoryDropdownDefaults.colors(
-                    chipContainer = colors.categoryChipBackground,
-                    chipBorder = colors.categoryChipBorder,
-                    chipContent = colors.primaryText,
-                ),
-                chipHeight = 32.dp,
-                chipShape = RoundedCornerShape(100.dp),
-                chipHorizontalPadding = 12.dp,
-                chipIconSize = FlowIconSize.Compact,
-                menuOffsetY = 40,
-            )
-        },
-    )
 }
 
 @Composable
@@ -1167,8 +1095,6 @@ private data class CreatePostSheetColors(
     val placeholderText: Color,
     val placeholderBorder: Color,
     val placeholderIcon: Color,
-    val categoryChipBackground: Color,
-    val categoryChipBorder: Color,
     val publishEnabled: Color,
     val publishDisabled: Color,
     val galleryHandle: Color,
@@ -1192,8 +1118,6 @@ private fun createPostSheetColors(): CreatePostSheetColors {
         placeholderText = scheme.onSurfaceVariant.copy(alpha = if (isDark) 0.78f else 0.70f),
         placeholderBorder = if (isDark) Color(0xFFA7AACC) else Color(0xFF646A84),
         placeholderIcon = if (isDark) Color(0xFFC4C7DE) else Color(0xFF5E647D),
-        categoryChipBackground = scheme.surfaceVariant.copy(alpha = if (isDark) 0.50f else 0.42f),
-        categoryChipBorder = scheme.outlineVariant,
         publishEnabled = Color(0xFF6576FF),
         publishDisabled = scheme.outline.copy(alpha = 0.42f),
         galleryHandle = Color.White.copy(alpha = if (isDark) 0.86f else 0.78f),

@@ -11,9 +11,10 @@ plugins {
     alias(libs.plugins.buildkonfig)
 }
 
+val unsignedReleaseGate = providers.gradleProperty("flowUnsignedRelease").orNull == "true"
 val localProps = Properties().apply {
     val file = rootProject.file("local.properties")
-    if (file.exists()) {
+    if (!unsignedReleaseGate && file.exists()) {
         file.inputStream().use { load(it) }
     }
 }
@@ -24,18 +25,18 @@ val serverUrl = (project.findProperty("API_BASE_URL") as? String)
     ?: localProps.getProperty("FLOW_API_BASE_URL")
     ?: localProps.getProperty("api.base.url")
     ?: localProps.getProperty("flow.api.base.url")
-    ?: System.getenv("API_BASE_URL")
-    ?: System.getenv("FLOW_API_BASE_URL")
+    ?: (if (unsignedReleaseGate) null else System.getenv("API_BASE_URL"))
+    ?: (if (unsignedReleaseGate) null else System.getenv("FLOW_API_BASE_URL"))
     ?: "https://flow.setka.cyou/api/v1"
 
 val googleClientId = (project.findProperty("GOOGLE_CLIENT_ID") as? String)
     ?: localProps.getProperty("GOOGLE_CLIENT_ID")
-    ?: System.getenv("GOOGLE_CLIENT_ID")
+    ?: (if (unsignedReleaseGate) null else System.getenv("GOOGLE_CLIENT_ID"))
     ?: "291755427997-hjaabnfaa435ikjlsocejeg5p9elraj8.apps.googleusercontent.com"
 
 val googleRedirectUri = (project.findProperty("GOOGLE_REDIRECT_URI") as? String)
     ?: localProps.getProperty("GOOGLE_REDIRECT_URI")
-    ?: System.getenv("GOOGLE_REDIRECT_URI")
+    ?: (if (unsignedReleaseGate) null else System.getenv("GOOGLE_REDIRECT_URI"))
     ?: "com.googleusercontent.apps.291755427997-hjaabnfaa435ikjlsocejeg5p9elraj8:/"
 
 buildkonfig {

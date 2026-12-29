@@ -111,4 +111,7 @@
     </plurals>
     <string name="chat_emoji_recent">Recent</string>
     <string name="chat_emoji_delete">Delete character</string>
+    <string name="auth_sign_in_failed">Sign-in could not be completed. Try again.</string>
+    <string name="auth_cleanup_failed">Some account data could not be cleared. Retry before signing in.</string>
+    <string name="auth_retry">Retry</string>
 </resources>

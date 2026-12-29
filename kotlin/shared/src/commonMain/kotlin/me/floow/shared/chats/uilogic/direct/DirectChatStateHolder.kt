@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -101,8 +102,11 @@ class DirectChatStateHolder(
 	private val logger: Logger? = null,
 	private val mediaOutboxEngine: MediaOutboxEngine? = null,
 	private val mediaDownloadController: me.floow.domain.media.MediaDownloadController? = null,
-	private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+	scope: CoroutineScope? = null,
 ) {
+	private val ownedScope = if (scope == null) CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate) else null
+	private val screenScope = scope ?: requireNotNull(ownedScope)
+
 	sealed interface Event {
 		data class ShowMessage(val message: String) : Event
 	}
@@ -133,9 +137,9 @@ class DirectChatStateHolder(
 
     val timelineReducer: ChatTimelineReducer = ChatTimelineReducer()
 
-	private val typingCoordinator: ChatTypingCoordinator = ChatTypingCoordinator(repository, scope)
-	private val readTracker: ChatReadTracker = ChatReadTracker(repository, scope)
-	private val chatActions: ChatActions = ChatActions(repository, scope) { message ->
+	private val typingCoordinator: ChatTypingCoordinator = ChatTypingCoordinator(repository, screenScope)
+	private val readTracker: ChatReadTracker = ChatReadTracker(repository, screenScope)
+	private val chatActions: ChatActions = ChatActions(repository, screenScope) { message ->
 		_events.tryEmit(Event.ShowMessage(message))
 	}
 	private val chatLoader: ChatLoader = ChatLoader(repository, logger)
@@ -143,7 +147,7 @@ class DirectChatStateHolder(
 		repository = repository,
 		realtimeContract = realtimeContract,
 		presenceContract = presenceContract,
-		scope = scope,
+		scope = screenScope,
 	)
 
 	val scrollAnchorController: ChatScrollAnchorController = ChatScrollAnchorController(
@@ -153,7 +157,7 @@ class DirectChatStateHolder(
 		timelineReducer = timelineReducer,
 		stateFlow = _state,
 		eventsFlow = _events,
-		scope = scope,
+		scope = screenScope,
 		logger = logger,
 	)
 
@@ -163,7 +167,7 @@ class DirectChatStateHolder(
 		mediaDownloadController = mediaDownloadController,
 		timelineReducer = timelineReducer,
 		stateFlow = _state,
-		scope = scope,
+		scope = screenScope,
 		logger = logger,
 		nextScrollRequestToken = { scrollAnchorController.nextScrollRequestToken() },
 		onActivityChanged = {
@@ -197,7 +201,7 @@ class DirectChatStateHolder(
 		typingCoordinator = typingCoordinator,
 		timelineReducer = timelineReducer,
 		stateFlow = _state,
-		scope = scope,
+		scope = screenScope,
 		localRecordingStartedAtMillisProvider = { mediaController.localRecordingStartedAtMillis },
 		activeRequestProvider = { activeRequest },
 	)
@@ -223,6 +227,7 @@ class DirectChatStateHolder(
 	}
 
 	fun updateInput(text: String) {
+        if (!screenVisible) return
 		inputController.updateInput(text)
 	}
 
@@ -263,7 +268,7 @@ class DirectChatStateHolder(
             anchorMessageId = null,
             openMode = me.floow.shared.chats.model.ChatOpenMode.LATEST,
         ) ?: return
-        scope.launch {
+        screenScope.launch {
             chatLoader.loadInitialRemote(request).onSuccess { snapshot ->
                 if (generation != scrollAnchorController.windowGeneration || activeConversationIdOrNull() != current.conversationId) return@onSuccess
                 val loaded = snapshotToScreenState(snapshot, showUnreadIndicators = true)
@@ -283,6 +288,7 @@ class DirectChatStateHolder(
     }
 
 	fun onViewportSnapshotChanged(snapshot: ChatViewportSnapshot) {
+        if (!screenVisible) return
         scrollAnchorController.onViewportSnapshotChanged(snapshot)
         val state = _state.value as? DirectChatScreenState.HasData ?: return
         if (snapshot.isAtBottom && !state.keepAnchorRequest && state.hasNewerMessages &&
@@ -316,7 +322,7 @@ class DirectChatStateHolder(
                 isLoadingMore = true, pageLoadingAtOlderEdge = false, pageLoadFailedAtOlderEdge = null,
             ) else it
         }
-        scope.launch {
+        screenScope.launch {
             val page = repository.loadNewer(current.conversationId, newest).getOrNull()
             if (generation != scrollAnchorController.windowGeneration) return@launch
             _state.update { state ->
@@ -336,10 +342,12 @@ class DirectChatStateHolder(
     }
 
 	fun onScrollSettled() {
+        if (!screenVisible) return
 		scrollAnchorController.onScrollSettled()
 	}
 
 	fun onAnchorRestoreSettled(messageId: Long, offsetPx: Int) {
+        if (!screenVisible) return
 		scrollAnchorController.onAnchorRestoreSettled(messageId, offsetPx)
 	}
 
@@ -347,17 +355,24 @@ class DirectChatStateHolder(
 		scrollAnchorController.onAnchorRestoreTimedOut(messageId)
 	}
 
+	fun cancelLocalMedia(clientMessageId: String) {
+		screenScope.launch {
+			if (!mediaController.cancelLocalMedia(clientMessageId)) {
+				_events.tryEmit(Event.ShowMessage("Не удалось отменить отправку. Возможно, сообщение уже отправляется."))
+			}
+		}
+	}
+
+	private fun ChatMessageItemModel.isPendingMedia(): Boolean =
+		id <= 0L && (content is ChatMessageContent.Image || content is ChatMessageContent.VideoCircle || content is ChatMessageContent.Voice)
+
 	fun retryMediaMessage(clientMessageId: String): Boolean {
 		return mediaController.retryMediaMessage(clientMessageId)
 	}
 
-	fun addLocalVideoCircle(clip: RecordedClip, enqueueOutbox: Boolean = true): String {
-		return mediaController.addLocalVideoCircle(clip, enqueueOutbox).also { if (it.isNotEmpty()) followLatestAfterSend() }
-	}
+	suspend fun persistLocalVideoCircle(clip: RecordedClip): String? =
+		mediaController.persistLocalVideoCircle(clip)?.also { followLatestAfterSend() }
 
-	fun updateLocalVideoCircleClip(clientMessageId: String, clip: RecordedClip) {
-		mediaController.updateLocalVideoCircleClip(clientMessageId, clip)
-	}
 
 	fun markLocalVideoCircleUploading(clientMessageId: String) {
 		mediaController.markLocalVideoCircleUploading(clientMessageId)
@@ -367,9 +382,7 @@ class DirectChatStateHolder(
 		mediaController.markLocalVideoCircleFailed(clientMessageId)
 	}
 
-	fun cancelLocalVideoCircle(clientMessageId: String): Boolean {
-		return mediaController.cancelLocalVideoCircle(clientMessageId)
-	}
+
 
 	fun resolveLocalVideoCircleSent(
 		clientMessageId: String,
@@ -391,8 +404,8 @@ class DirectChatStateHolder(
 		)
 	}
 
-	fun addLocalVoice(clip: RecordedVoiceClip): String {
-		return mediaController.addLocalVoice(clip).also { if (it.isNotEmpty()) followLatestAfterSend() }
+	fun addLocalVoice(clip: RecordedVoiceClip, onPersisted: (Boolean) -> Unit = {}): String {
+		return mediaController.addLocalVoice(clip, onPersisted).also { if (it.isNotEmpty()) followLatestAfterSend() }
 	}
 
 	fun markLocalVoiceUploading(clientMessageId: String) {
@@ -403,9 +416,7 @@ class DirectChatStateHolder(
 		mediaController.markLocalVoiceFailed(clientMessageId)
 	}
 
-	fun cancelLocalVoice(clientMessageId: String): Boolean {
-		return mediaController.cancelLocalVoice(clientMessageId)
-	}
+
 
 	fun resolveLocalVoiceSent(
 		clientMessageId: String,
@@ -475,28 +486,10 @@ class DirectChatStateHolder(
 		mediaController.updateLocalImageSource(clientMessageId, localPath, width, height, thumbnailUrl)
 	}
 
-	fun enqueuePreparedImageOutbox(
-		clientMessageId: String,
-		filePath: String,
-		width: Int,
-		height: Int,
-		caption: String? = null,
-		groupId: String? = null,
-		position: Int = 0,
-		replyToMessageId: Long? = null,
-		thumbnailUrl: String? = null,
-	) {
-		mediaController.enqueuePreparedImageOutbox(
-			clientMessageId = clientMessageId,
-			filePath = filePath,
-			width = width,
-			height = height,
-			caption = caption,
-			groupId = groupId,
-			position = position,
-			replyToMessageId = replyToMessageId,
-			thumbnailUrl = thumbnailUrl,
-		)
+	suspend fun persistLocalImages(clientIds: List<String>): Boolean {
+		val staged = mediaController.persistLocalImages(clientIds)
+		if (!staged) _events.tryEmit(Event.ShowMessage("Не удалось сохранить выбранные изображения"))
+		return staged
 	}
 
 	fun resolveLocalImageSent(
@@ -527,9 +520,7 @@ class DirectChatStateHolder(
 		mediaController.markLocalImageUploading(clientMessageId)
 	}
 
-	fun cancelLocalImage(clientMessageId: String): Boolean {
-		return mediaController.cancelLocalImage(clientMessageId)
-	}
+
 
 	fun togglePin(messageId: Long, isPinned: Boolean) {
 		val current = _state.value as? DirectChatScreenState.HasData ?: return
@@ -560,6 +551,16 @@ class DirectChatStateHolder(
 		scrollAnchorController.jumpToMessage(messageId)
 	}
 
+	fun restoreViewportAfterSearch(snapshot: ChatViewportSnapshot) {
+		val messageId = snapshot.firstVisibleMessageId
+		when {
+			snapshot.isAtBottom -> requestScrollToBottom()
+			messageId != null && messageId > 0L ->
+				scrollAnchorController.restoreViewportAnchor(messageId, snapshot.firstVisibleOffsetPx)
+			else -> clearHighlight()
+		}
+	}
+
 	fun activeConversationIdOrNull(): Long? {
 		return when (val current = _state.value) {
 			is DirectChatScreenState.HasData -> current.conversationId.takeIf { it > 0L }
@@ -568,8 +569,46 @@ class DirectChatStateHolder(
 		}
 	}
 
+    private var screenVisible = true
+
+    /** A retained navigation underlay has no active read/presence/realtime subscription. */
+    fun setScreenVisible(visible: Boolean) {
+        if (screenVisible == visible) return
+        screenVisible = visible
+        val conversationId = activeConversationIdOrNull()
+        if (!visible) {
+            scrollAnchorController.flushReadAndOpenAnchorOnClose()
+            conversationId?.let(typingCoordinator::stopOutgoingTyping)
+            realtimeCoordinator.stopAll()
+            readStateJob?.cancel()
+            readStateJob = null
+            pinnedRefreshJob?.cancel()
+            pinnedRefreshJob = null
+            pinsConversationId = null
+            resyncJob?.cancel()
+            resyncJob = null
+            inputController.updateTyping(me.floow.shared.chats.model.ChatTypingState())
+            return
+        }
+        val header = when (val current = _state.value) {
+            is DirectChatScreenState.HasData -> current.header
+            is DirectChatScreenState.NoMessages -> current.header
+            else -> null
+        }
+        header?.let(::observePresence)
+        observeRealtime(conversationId)
+        observePinnedMessages(conversationId)
+        observeLocalMessages(conversationId)
+        if (conversationId != null) {
+            refreshPins(conversationId)
+            resyncConversation()
+        }
+    }
+
     fun dispose() {
         disposeActiveWork(clearLocalVideoCircles = true)
+        mediaController.stopObservingOutbox()
+        ownedScope?.cancel()
         activeRequest = null
     }
 
@@ -602,7 +641,7 @@ class DirectChatStateHolder(
 		disposeActiveWork(clearLocalVideoCircles = false)
         val generation = scrollAnchorController.windowGeneration
         _state.value = DirectChatScreenState.Loading
-        loadJob = scope.launch {
+        loadJob = screenScope.launch {
             val cachedSnapshot = chatLoader.loadCachedInitial(request)
             if (activeRequest != request || generation != scrollAnchorController.windowGeneration) return@launch
             if (cachedSnapshot != null) {
@@ -630,9 +669,6 @@ class DirectChatStateHolder(
 						}
 					}
 					inputController.publishLocalActivityFromCurrentState()
-					snapshot.conversationId?.takeIf { it > 0L }?.let { conversationId ->
-						mediaController.flushPendingLocalVideoOutbox(conversationId, snapshot.header)
-					}
 					observeRealtime(snapshot.conversationId)
 					observeLocalMessages(snapshot.conversationId)
 					observePinnedMessages(snapshot.conversationId)
@@ -666,7 +702,7 @@ class DirectChatStateHolder(
 	) {
 		remoteRefreshRetryJob?.cancel()
 		val generation = scrollAnchorController.windowGeneration
-        remoteRefreshRetryJob = scope.launch {
+        remoteRefreshRetryJob = screenScope.launch {
             delay(delayMs)
             repository.networkOnline?.first { it }
             val snapshot = chatLoader.loadInitialRemote(request).getOrNull() ?: return@launch
@@ -867,7 +903,7 @@ class DirectChatStateHolder(
 			}
 		}
 		inputController.publishLocalActivityFromCurrentState()
-		scope.launch {
+		screenScope.launch {
 			val result = repository.editMessage(conversationId, editingMessageId, text)
 
 			result.onSuccess { message ->
@@ -985,7 +1021,7 @@ class DirectChatStateHolder(
 		if (optimisticId <= 0L) {
 			pendingOutgoingClientMessageIds[optimisticId] = normalizedClientMessageId
 		}
-		val sendJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+		val sendJob = screenScope.launch(start = CoroutineStart.UNDISPATCHED) {
 			withContext(NonCancellable) {
 				repository.storeOptimisticOutgoingMessage(conversationId, header, optimisticMessage)
 			}
@@ -1003,11 +1039,16 @@ class DirectChatStateHolder(
 				_state.update { state ->
 					when (state) {
 						is DirectChatScreenState.HasData -> {
+							if (state.conversationId != conversationId ||
+								(message.id <= 0L && state.messages.any { it.id > 0L && it.clientMessageId == normalizedClientMessageId })
+							) return@update state
 							val messages = timelineReducer.upsertMessage(
 								state.messages,
 								message.copy(
 									clientMessageId = message.clientMessageId ?: normalizedClientMessageId,
-									deliveryState = ChatDeliveryState.SENT,
+									deliveryState = if (message.id > 0L) message.deliveryState
+									else if (message.deliveryState == ChatDeliveryState.FAILED) ChatDeliveryState.FAILED
+									else ChatDeliveryState.SENDING,
 									isOutgoing = true,
 								),
 								inputController.inFlightEdits,
@@ -1035,6 +1076,9 @@ class DirectChatStateHolder(
 				_state.update { state ->
 					when (state) {
 						is DirectChatScreenState.HasData -> {
+							if (state.conversationId != conversationId ||
+								state.messages.any { it.id > 0L && it.clientMessageId == normalizedClientMessageId }
+							) return@update state
 							val messages = timelineReducer.upsertMessage(
 								state.messages,
 								optimisticMessage.copy(deliveryState = ChatDeliveryState.FAILED),
@@ -1075,7 +1119,7 @@ class DirectChatStateHolder(
         _state.value = current.copy(
             isLoadingMore = true, pageLoadingAtOlderEdge = true, pageLoadFailedAtOlderEdge = null,
         )
-        scope.launch {
+        screenScope.launch {
             chatLoader.loadMore(
 				conversationId = current.conversationId,
 				beforeMessageId = cursor,
@@ -1118,6 +1162,10 @@ class DirectChatStateHolder(
 			message.deliveryState == ChatDeliveryState.SENDING ||
 			message.deliveryState == ChatDeliveryState.FAILED
 		) {
+			if (message.isPendingMedia()) {
+				message.clientMessageId?.let(::cancelLocalMedia)
+				return DeleteMessageResult.IGNORED
+			}
 			removeMessageImmediately(current.conversationId, message)
 			return DeleteMessageResult.DELETED_IMMEDIATELY
 		}
@@ -1134,7 +1182,8 @@ class DirectChatStateHolder(
 		}
 		if (groupMessages.isEmpty()) return DeleteMessageResult.IGNORED
 		deleteMessages(groupMessages.map(ChatMessageItemModel::id))
-		return DeleteMessageResult.DELETED_IMMEDIATELY
+		return if (groupMessages.all { it.isPendingMedia() }) DeleteMessageResult.IGNORED
+			else DeleteMessageResult.DELETED_IMMEDIATELY
 	}
 
 	fun deleteMessages(messageIds: Collection<Long>) {
@@ -1143,7 +1192,11 @@ class DirectChatStateHolder(
 		if (ids.isEmpty()) return
 		flushPendingDeleteNow()
 		val messagesById = current.messages.associateBy(ChatMessageItemModel::id)
-		val immediateMessages = ids.mapNotNull(messagesById::get)
+		val selected = ids.mapNotNull(messagesById::get)
+		selected.filter { it.isPendingMedia() }.distinctBy {
+			(it.content as? ChatMessageContent.Image)?.groupId ?: it.clientMessageId
+		}.forEach { it.clientMessageId?.let(::cancelLocalMedia) }
+		val immediateMessages = selected.filterNot { it.isPendingMedia() }
 		if (immediateMessages.isEmpty()) return
 		val immediateDeleteIds = immediateMessages.map(ChatMessageItemModel::id).toSet()
 		_state.update { state ->
@@ -1189,22 +1242,22 @@ class DirectChatStateHolder(
 		}
 
 		if (serverMessages.isNotEmpty()) {
-			val serverIds = serverMessages.map(ChatMessageItemModel::id)
-			scope.launch(NonCancellable) {
-				val deleteResult = withContext(NonCancellable) {
-					if (serverIds.size == 1) {
-						repository.deleteMessage(current.conversationId, serverIds[0])
-					} else {
-						repository.deleteMessagesBatch(current.conversationId, serverIds)
-					}
-				}
-				deleteResult.onFailure {
-					serverMessages.forEach { msg ->
-						restoreDeletedMessage(msg, current.conversationId)
-					}
-					_events.tryEmit(Event.ShowMessage(it.message ?: "delete failed"))
-				}
-			}
+			screenScope.launch(NonCancellable) {
+                var failures = 0
+                for (batch in serverMessages.chunked(100)) {
+                    val deleted = if (batch.size == 1) {
+                        val id = batch.single().id
+                        if (repository.deleteMessage(current.conversationId, id).isSuccess) setOf(id) else emptySet()
+                    } else {
+                        repository.deleteMessagesBatch(current.conversationId, batch.map(ChatMessageItemModel::id))
+                            .getOrNull()?.toSet().orEmpty()
+                    }
+                    val rejected = batch.filterNot { it.id in deleted }
+                    failures += rejected.size
+                    rejected.forEach { restoreDeletedMessage(it, current.conversationId) }
+                }
+                if (failures > 0) _events.tryEmit(Event.ShowMessage("Не удалось удалить сообщений: $failures"))
+            }
 		}
 	}
 
@@ -1248,7 +1301,7 @@ class DirectChatStateHolder(
 			message.deliveryState != ChatDeliveryState.SENDING &&
 			message.deliveryState != ChatDeliveryState.FAILED
 		) {
-			scope.launch(NonCancellable) {
+			screenScope.launch(NonCancellable) {
 				withContext(NonCancellable) {
 					repository.deleteMessage(conversationId, message.id)
 						.onFailure {
@@ -1271,7 +1324,7 @@ class DirectChatStateHolder(
 			pendingOutgoingClientMessageIds.remove(entry.key)
 		}
 		activeConversationIdOrNull()?.let { conversationId ->
-			scope.launch(NonCancellable) {
+			screenScope.launch(NonCancellable) {
 				withContext(NonCancellable) {
 					repository.deleteLocalMessageByClientMessageId(conversationId, normalizedClientMessageId)
 				}
@@ -1327,9 +1380,10 @@ class DirectChatStateHolder(
 	}
 
 	private fun observeRealtime(conversationId: Long?) {
+        if (!screenVisible) return
 		if (conversationId == null || realtimeContract == null) return
         readStateJob?.cancel()
-        readStateJob = scope.launch {
+        readStateJob = screenScope.launch {
             repository.observeReadState(conversationId).collect { read ->
                 if (read == null || activeConversationIdOrNull() != conversationId) return@collect
                 readTracker.initializeLastMarkedRead(read.lastReadMessageId)
@@ -1521,6 +1575,7 @@ class DirectChatStateHolder(
 	}
 
 	private fun observePinnedMessages(conversationId: Long?) {
+        if (!screenVisible) return
         val resolvedConversationId = conversationId?.takeIf { it > 0L } ?: return
         if (pinsConversationId == resolvedConversationId) return
         pinsConversationId = resolvedConversationId
@@ -1552,11 +1607,13 @@ class DirectChatStateHolder(
     }
 
     private fun refreshPins(conversationId: Long) {
+        if (!screenVisible) return
         pinnedRefreshJob?.cancel()
-        pinnedRefreshJob = scope.launch { repository.loadPinnedMessages(conversationId) }
+        pinnedRefreshJob = screenScope.launch { repository.loadPinnedMessages(conversationId) }
     }
 
 	private fun observeLocalMessages(conversationId: Long?) {
+        if (!screenVisible) return
 		val resolvedConversationId = conversationId?.takeIf { it > 0L } ?: return
 		realtimeCoordinator.observeLocalMessages(resolvedConversationId) { page ->
 			applyLocalMessagesPage(
@@ -1619,6 +1676,7 @@ class DirectChatStateHolder(
     }
 
 	private fun observePresence(header: ChatThreadHeaderModel) {
+        if (!screenVisible) return
 		if (header.isSavedMessages) {
 			realtimeCoordinator.observePresence(header) { presence ->
 				inputController.updatePresence(presence, hasObserved = false)
@@ -1634,6 +1692,7 @@ class DirectChatStateHolder(
 	}
 
     private fun resyncConversation() {
+        if (!screenVisible) return
         val request = activeRequest ?: return
         val conversationId = activeConversationIdOrNull() ?: return
         if ((_state.value as? DirectChatScreenState.HasData)?.isLoadingMore == true) return
@@ -1641,7 +1700,7 @@ class DirectChatStateHolder(
         val current = _state.value as? DirectChatScreenState.HasData
         val generation = scrollAnchorController.windowGeneration
         resyncJob?.cancel()
-        resyncJob = scope.launch {
+        resyncJob = screenScope.launch {
             if (current?.hasNewerMessages == true) {
                 val target = visible?.firstVisibleMessageId ?: current.messages.firstOrNull { it.id > 0L }?.id ?: return@launch
                 val page = chatLoader.loadAroundMessage(conversationId, target).getOrNull() ?: return@launch

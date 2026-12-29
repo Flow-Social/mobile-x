@@ -32,8 +32,8 @@ val databaseModule = module {
     single<ProfileLocalStore> { ProfileLocalStoreImpl(get()) }
     single<PostsLocalStore> { PostsLocalStoreImpl(get()) }
     single<FeedStackSnapshotLocalStore> { FeedStackSnapshotLocalStoreImpl(get()) }
-    single<FeedSyncLocalStore> { FeedSyncLocalStoreImpl(get()) }
-    single<PendingPostsLocalStore> { PendingPostsLocalStoreImpl(get()) }
+    single<FeedSyncLocalStore> { FeedSyncLocalStoreImpl(get(), get()) }
+    single<PendingPostsLocalStore> { PendingPostsLocalStoreImpl(get(), get(), get()) }
     single<RepliesInboxLocalStore> { RepliesInboxLocalStoreImpl(get(), get()) }
     single<DirectChatsLocalStore> { DirectChatsLocalStoreImpl(get(), get()) }
 }

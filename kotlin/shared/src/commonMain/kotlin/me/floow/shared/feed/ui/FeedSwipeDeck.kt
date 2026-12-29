@@ -1,5 +1,6 @@
 package me.floow.shared.feed.ui
 
+import me.floow.uikit.theme.FlowIconSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -33,7 +34,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -55,6 +58,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
@@ -156,7 +160,7 @@ internal class FeedSwipeCardState(
     fun onDragEnd(
         velocityX: Float,
         velocityY: Float,
-        onSwipe: (SwipeDirection) -> Unit,
+        onSwipe: (SwipeDirection) -> Job?,
         canDismiss: (SwipeDirection) -> Boolean,
         onSwipeWithoutDismiss: (SwipeDirection) -> Unit,
     ) {
@@ -257,7 +261,7 @@ internal class FeedSwipeCardState(
 
     private fun dismiss(
         direction: SwipeDirection,
-        onSwipe: (SwipeDirection) -> Unit,
+        onSwipe: (SwipeDirection) -> Job?,
     ) {
         activeAnimJob?.cancel()
         isDismissing = true
@@ -306,9 +310,11 @@ internal class FeedSwipeCardState(
             stackProgress = 1f
             topCardAlpha = 0f
 
-            onSwipe(direction)
+            // The departing animation is provisional until the Room job ends.
+            // Keep the gesture locked so the hidden card cannot accept another swipe.
+            onSwipe(direction)?.join()
 
-            // Let the new top card take over. If the action was ignored, release the gesture.
+            // Let the committed top card take over; on failure bring the same card back.
             repeat(2) { withFrameNanos { } }
             if (isDismissing) {
                 resetVisualState()
@@ -342,18 +348,21 @@ internal fun FeedSwipeDeck(
     undoAnimationSignal: Long,
     undoAnimationFrom: SharedUndoAnimationFrom,
     hapticFeedback: HapticFeedback,
-    onSwipeLeft: () -> Unit,
-    onSwipeRight: () -> Unit,
+    onSwipeLeft: (Long) -> Job?,
+    onSwipeRight: (Long) -> Job?,
     onProfileClick: (String) -> Unit,
     onProfileTagClick: (String) -> Unit,
     onPostLinkClick: (String, String) -> Unit,
     onCommentsClick: (Post) -> Unit,
     onPostMenuClick: (Post) -> Unit,
+    postOverflow: @Composable (Post, tint: Color, enabled: Boolean) -> Unit,
     onOpenImageOverlay: (Post, SharedFeedOverlayLaunchData) -> Unit,
     onOverlaySourceSnapshot: (Post, SharedFeedOverlayLaunchData) -> Unit,
     isViewerActive: Boolean,
     activeOverlayPostId: String?,
     overlayDetachedCount: Int,
+    canRecordExposure: Boolean = false,
+    onCardShown: (Long) -> Unit = {},
     modifier: Modifier = Modifier,
     config: FeedSwipeConfig = DefaultFeedSwipeConfig,
 ) {
@@ -372,7 +381,10 @@ internal fun FeedSwipeDeck(
     if (items.isEmpty()) return
     val state = rememberFeedSwipeCardState(config)
     val topItemKey = items.first().entryId
-    val visibleItems = items.take(config.maxVisibleItems + 1).mapIndexed { index, item -> item to index }.reversed()
+    val visibleItems = remember(items, config.maxVisibleItems) {
+        val last = minOf(items.lastIndex, config.maxVisibleItems)
+        List(last + 1) { offset -> val index = last - offset; items[index] to index }
+    }
     val hasBackgroundCards = items.size > 1
     val stackBottomInset = remember(hasBackgroundCards, config) {
         if (!hasBackgroundCards) {
@@ -389,6 +401,25 @@ internal fun FeedSwipeDeck(
     if (lastTopItemKey != topItemKey) {
         lastTopItemKey = topItemKey
         state.resetVisualState()
+    }
+
+    var enoughTopCardVisible by remember(topItemKey) { mutableStateOf(false) }
+    val cardStable by remember(state, undoTopOffsetX) {
+        derivedStateOf {
+            !state.isDismissing && !state.isDragging && state.topCardAlpha >= 0.9f &&
+                kotlin.math.abs(state.dragOffsetX + undoTopOffsetX.value) <= 1f && kotlin.math.abs(state.dragOffsetY) <= 1f
+        }
+    }
+    val eligible = canRecordExposure && enoughTopCardVisible && cardStable
+    val eligibleEntryId by rememberUpdatedState(topItemKey.takeIf { eligible })
+    val recordShown by rememberUpdatedState(onCardShown)
+    LaunchedEffect(topItemKey, eligible) {
+        if (!eligible) return@LaunchedEffect
+        confirmFeedExposure(
+            awaitFrame = { withFrameNanos { } },
+            stillEligible = { eligibleEntryId == topItemKey },
+            onShown = { recordShown(topItemKey) },
+        )
     }
 
     BoxWithConstraints(
@@ -532,9 +563,9 @@ internal fun FeedSwipeDeck(
                                     velocityY = velocity.y,
                                     onSwipe = { direction ->
                                         when (direction) {
-                                            SwipeDirection.Left -> onSwipeLeft()
-                                            SwipeDirection.Right -> onSwipeRight()
-                                            else -> Unit
+                                            SwipeDirection.Left -> onSwipeLeft(item.entryId)
+                                            SwipeDirection.Right -> onSwipeRight(item.entryId)
+                                            else -> null
                                         }
                                     },
                                     canDismiss = { it == SwipeDirection.Left || it == SwipeDirection.Right },
@@ -560,6 +591,11 @@ internal fun FeedSwipeDeck(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(currentCardHeight)
+                        .then(if (!isTopCard) Modifier else Modifier.onGloballyPositioned { geometry ->
+                            val fullArea = geometry.size.width.toFloat() * geometry.size.height
+                            val bounds = geometry.boundsInWindow()
+                            enoughTopCardVisible = enoughFeedCardVisible(fullArea, bounds.width * bounds.height)
+                        })
                         .zIndex(cardZIndex)
                         .graphicsLayer {
                             if (isTopCard) {
@@ -609,7 +645,7 @@ internal fun FeedSwipeDeck(
                                 onProfileTagClick = onProfileTagClick,
                                 onPostLinkClick = onPostLinkClick,
                                 onCommentsClick = onCommentsClick,
-                                onMoreClick = onPostMenuClick,
+                                postOverflow = { tint -> postOverflow(item.post, tint, isTopCard) },
                                 onOpenImageOverlay = { launchData -> onOpenImageOverlay(item.post, launchData) },
                                 onOverlaySourceSnapshot = { launchData -> onOverlaySourceSnapshot(item.post, launchData) },
                                 isViewerActive = isViewerActive,
@@ -714,7 +750,7 @@ private fun BoxScope.SwipeIndicator(
             .background(color, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(painter = painter, contentDescription = null, tint = Color.White, modifier = Modifier.size(36.dp))
+        Icon(painter = painter, contentDescription = null, tint = Color.White, modifier = Modifier.size(FlowIconSize.Gesture))
     }
 }
 

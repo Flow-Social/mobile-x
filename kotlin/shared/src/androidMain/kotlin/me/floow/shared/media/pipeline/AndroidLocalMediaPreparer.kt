@@ -224,3 +224,5 @@ actual fun deletePreparedTempFile(filePath: String): Boolean {
     val file = File(filePath)
     return if (file.exists() && file.isFile) file.delete() else false
 }
+
+internal actual suspend fun resolveLocalMediaSource(sourcePath: String): String = sourcePath

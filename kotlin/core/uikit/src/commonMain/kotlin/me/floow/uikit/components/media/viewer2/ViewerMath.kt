@@ -199,3 +199,9 @@ fun calculateViewerBackgroundCornerRadius(
     closeSceneStartProgress: Float,
     maxCornerRadiusDp: Float = 16f
 ): Float = maxCornerRadiusDp * viewerOpenProgress(phase, transitionProgress, dismissProgress, closeSceneStartProgress)
+
+internal fun resolveViewerCloseOrigin(
+    closeOrigin: SharedImageOrigin?,
+    openOrigin: SharedImageOrigin?,
+    allowOpenOrigin: Boolean,
+): SharedImageOrigin? = closeOrigin ?: openOrigin.takeIf { allowOpenOrigin }

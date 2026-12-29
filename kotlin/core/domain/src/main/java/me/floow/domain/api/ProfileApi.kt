@@ -1,5 +1,6 @@
 package me.floow.domain.api
 
+import me.floow.domain.api.models.AppliedProfileMedia
 import me.floow.domain.api.models.DeleteProfileResponse
 import me.floow.domain.api.models.EditProfileData
 import me.floow.domain.api.models.EditProfileResponse
@@ -12,11 +13,7 @@ interface ProfileApi {
 
 	suspend fun edit(data: EditProfileData): EditProfileResponse
 
-	suspend fun updateProfileMedia(kind: String, mediaUrl: String): Boolean
-
-	suspend fun updateAvatarUrl(avatarUrl: String): Boolean
-
-	suspend fun updateBackgroundUrl(backgroundUrl: String): Boolean
+	suspend fun updateProfileMedia(kind: String, mediaUrl: String): AppliedProfileMedia?
 
 	suspend fun checkUsername(username: String): Boolean
 

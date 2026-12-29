@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import me.floow.domain.settings.AutoDownloadPreset
 import me.floow.shared.chats.ui.PlatformBackHandler
@@ -91,23 +92,38 @@ fun DataAndStorageScreen(
     val config by CommonMediaAutoDownloadSettings.config.collectAsState()
     var cacheSizeBytes by remember { mutableLongStateOf(0L) }
     var showClearCacheDialog by remember { mutableStateOf(false) }
+    var cacheClearFailed by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         cacheSizeBytes = PlatformMediaCacheManager.getCacheSizeBytes()
+    }
+
+    if (cacheClearFailed) {
+        AlertDialog(
+            onDismissRequest = { cacheClearFailed = false },
+            text = { Text("Не удалось полностью очистить кэш. Попробуйте ещё раз.") },
+            confirmButton = { TextButton(onClick = { cacheClearFailed = false }) { Text("ОК") } },
+        )
     }
 
     if (showClearCacheDialog) {
         AlertDialog(
             onDismissRequest = { showClearCacheDialog = false },
             title = { Text("Очистить кэш медиа?") },
-            text = { Text("Будут удалены временно сохраненные аудио и видео файлы. Они загрузятся снова при необходимости.") },
+            text = { Text("Удалятся загруженные в кэш медиафайлы. Черновики и файлы, ожидающие отправки, останутся.") },
             confirmButton = {
                 TextButton(
                     onClick = {
                         showClearCacheDialog = false
                         scope.launch {
-                            PlatformMediaCacheManager.clearCache()
-                            cacheSizeBytes = PlatformMediaCacheManager.getCacheSizeBytes()
+                            try {
+                                PlatformMediaCacheManager.clearCache()
+                                cacheSizeBytes = PlatformMediaCacheManager.getCacheSizeBytes()
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                cacheClearFailed = true
+                            }
                         }
                     }
                 ) {

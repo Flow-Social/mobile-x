@@ -15,7 +15,7 @@ import platform.Foundation.writeToFile
 class IosPendingPostFileStorage : PendingPostFileStorage {
     private val fileManager = NSFileManager.defaultManager
 
-    private fun getBaseDirectory(): String {
+    internal fun getBaseDirectory(): String {
         val docDir = fileManager.URLForDirectory(
             directory = NSDocumentDirectory,
             inDomain = NSUserDomainMask,
@@ -29,6 +29,7 @@ class IosPendingPostFileStorage : PendingPostFileStorage {
     }
 
     override suspend fun saveFile(commandId: String, fileName: String, bytes: ByteArray): String {
+        require(isStagingDirectoryName(commandId))
         val commandDir = "${getBaseDirectory()}/$commandId"
         fileManager.createDirectoryAtPath(commandDir, withIntermediateDirectories = true, attributes = null, error = null)
         val filePath = "$commandDir/$fileName"
@@ -45,6 +46,7 @@ class IosPendingPostFileStorage : PendingPostFileStorage {
     }
 
     override suspend fun copyFile(commandId: String, fileName: String, sourcePath: String): String {
+        require(isStagingDirectoryName(commandId))
         val commandDir = "${getBaseDirectory()}/$commandId"
         fileManager.createDirectoryAtPath(commandDir, withIntermediateDirectories = true, attributes = null, error = null)
         val filePath = "$commandDir/$fileName"
@@ -82,8 +84,26 @@ class IosPendingPostFileStorage : PendingPostFileStorage {
     }
 
     override suspend fun deleteCommandFiles(commandId: String) {
+        require(isStagingDirectoryName(commandId))
         val commandDir = "${getBaseDirectory()}/$commandId"
-        fileManager.removeItemAtPath(commandDir, error = null)
+        if (fileManager.fileExistsAtPath(commandDir)) {
+            // Foundation removes links themselves, not the contents of their targets.
+            check(fileManager.removeItemAtPath(commandDir, error = null)) { "Outbox files could not be removed" }
+        }
+    }
+
+    override suspend fun retainCommandFiles(commandId: String, ownerKey: String) {
+        require(isStagingDirectoryName(commandId) && isStagingOwnerKey(ownerKey))
+        val root = getBaseDirectory()
+        val source = "$root/$commandId"
+        if (!fileManager.fileExistsAtPath(source)) return
+        val owner = "$root/.retained/$ownerKey"
+        check(fileManager.createDirectoryAtPath(owner, withIntermediateDirectories = true, attributes = null, error = null)) {
+            "Retained staging directory could not be created"
+        }
+        val target = "$owner/$commandId"
+        check(!fileManager.fileExistsAtPath(target)) { "Retained staging already exists" }
+        check(fileManager.moveItemAtPath(source, toPath = target, error = null)) { "Staging could not be retained" }
     }
 }
 

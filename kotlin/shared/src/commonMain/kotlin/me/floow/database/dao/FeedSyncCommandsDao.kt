@@ -8,19 +8,31 @@ import me.floow.database.dbo.FeedSyncCommandEntity
 
 @Dao
 interface FeedSyncCommandsDao {
-	@Insert(onConflict = OnConflictStrategy.REPLACE)
+	@Insert(onConflict = OnConflictStrategy.ABORT)
 	suspend fun insert(entity: FeedSyncCommandEntity)
+
+	// One durable timestamp per impression while the acknowledgment is pending.
+	@Query("""
+		INSERT INTO feed_sync_commands (userId, commandType, postId, isLiked, createdAt, attempts, nextAttemptAt, clientActionId)
+		SELECT :userId, 'SHOWN', :postId, NULL, :shownAt, 0, :now, :impressionId
+		WHERE NOT EXISTS (SELECT 1 FROM feed_sync_commands
+			WHERE userId = :userId AND commandType = 'SHOWN' AND clientActionId = :impressionId)
+	""")
+	suspend fun enqueueShown(userId: String, postId: String, impressionId: String, shownAt: Long, now: Long)
+
+	@Query("SELECT postId FROM feed_sync_commands WHERE userId = :userId AND commandType = 'SWIPE' ORDER BY id DESC LIMIT :limit")
+	suspend fun pendingSwipePostIds(userId: String, limit: Int): List<String>
 
 	@Query(
 		"""
 		SELECT c.* FROM feed_sync_commands AS c
 		WHERE c.userId = :userId
 		  AND c.nextAttemptAt <= :nowMs
-		  AND NOT EXISTS (
+		  AND (c.commandType = 'SHOWN' OR NOT EXISTS (
 		      SELECT 1 FROM feed_sync_commands AS prior
-		      WHERE prior.userId = c.userId AND prior.postId = c.postId AND prior.id < c.id
-		  )
-		ORDER BY c.nextAttemptAt ASC, c.id ASC
+		      WHERE prior.userId = c.userId AND prior.id < c.id AND prior.commandType != 'SHOWN'
+		  ))
+		ORDER BY c.id ASC
 		LIMIT 1
 		"""
 	)
@@ -34,10 +46,10 @@ interface FeedSyncCommandsDao {
 
 	@Query("""
 		SELECT MIN(c.nextAttemptAt) FROM feed_sync_commands AS c
-		WHERE c.userId = :userId AND NOT EXISTS (
+		WHERE c.userId = :userId AND (c.commandType = 'SHOWN' OR NOT EXISTS (
 		    SELECT 1 FROM feed_sync_commands AS prior
-		    WHERE prior.userId = c.userId AND prior.postId = c.postId AND prior.id < c.id
-		)
+		    WHERE prior.userId = c.userId AND prior.id < c.id AND prior.commandType != 'SHOWN'
+		))
 	""")
 	suspend fun nextAttemptAt(userId: String): Long?
 

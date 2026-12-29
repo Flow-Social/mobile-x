@@ -23,6 +23,7 @@ fun SharedRepliesRoute(
 	openMode: ChatOpenMode = ChatOpenMode.FROM_UNREAD,
 	anchorSeq: Long? = null,
 	modifier: Modifier = Modifier,
+	isVisible: Boolean = true,
 ) {
 	val state by stateHolder.state.collectAsState()
 
@@ -36,7 +37,8 @@ fun SharedRepliesRoute(
 		}
 	}
 
-	LaunchedEffect(stateHolder) {
+	LaunchedEffect(stateHolder, isVisible) {
+		if (!isVisible) return@LaunchedEffect
 		stateHolder.events.collectLatest { event ->
 			when (event) {
 				is RepliesStateHolder.Event.OpenThread -> onOpenThread(event.target)
@@ -56,10 +58,11 @@ fun SharedRepliesRoute(
 			onThreadClick = stateHolder::openThread,
 			onActorClick = stateHolder::openActorProfile,
 			onSeeAllClick = stateHolder::seeAll,
-			onUserStartedScroll = stateHolder::onUserStartedScroll,
-			onViewportSnapshotChanged = stateHolder::onViewportSnapshotChanged,
-			onAnchorRestoreSettled = stateHolder::onAnchorRestoreSettled,
-			onRetry = { stateHolder.load(openMode = openMode, anchorSeq = anchorSeq) },
+			onUserStartedScroll = { if (isVisible) stateHolder.onUserStartedScroll() },
+			onViewportSnapshotChanged = { if (isVisible) stateHolder.onViewportSnapshotChanged(it) },
+			onAnchorRestoreSettled = { id, offset -> if (isVisible) stateHolder.onAnchorRestoreSettled(id, offset) },
+			onLoadOlder = { if (isVisible) stateHolder.loadOlder() },
+		onRetry = { stateHolder.load(openMode = openMode, anchorSeq = anchorSeq) },
 			modifier = modifier,
 		)
 	}

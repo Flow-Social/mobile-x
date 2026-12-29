@@ -20,6 +20,39 @@ interface DirectChatsDao {
     suspend fun insertProgress(row: DirectChatProgressEntity)
 
     @Query("""
+        UPDATE direct_chat_progress SET pending_forward_payload = :payload
+        WHERE account_id = :accountId AND conversation_id = :conversationId
+          AND (pending_forward_payload IS NULL OR pending_forward_payload = :payload)
+    """)
+    suspend fun savePendingForward(accountId: String, conversationId: Long, payload: String): Int
+
+    @Query("""
+        UPDATE direct_chat_progress SET pending_forward_payload = NULL
+        WHERE account_id = :accountId AND conversation_id = :conversationId AND pending_forward_payload = :payload
+    """)
+    suspend fun clearPendingForward(accountId: String, conversationId: Long, payload: String): Int
+
+    @Query("""
+        UPDATE direct_chat_progress SET last_event_seq = MAX(last_event_seq, :seq)
+        WHERE account_id = :accountId AND conversation_id = :conversationId
+    """)
+    suspend fun advanceTimelineCheckpoint(accountId: String, conversationId: Long, seq: Long)
+
+    @Query("""
+        UPDATE direct_chat_progress
+        SET last_event_seq = :seq, oldest_cached_id = NULL, newest_cached_id = NULL,
+            cache_has_older = 0, cache_has_newer = 0
+        WHERE account_id = :accountId AND conversation_id = :conversationId
+    """)
+    suspend fun replaceTimelineCheckpoint(accountId: String, conversationId: Long, seq: Long)
+
+    @Query("""
+        DELETE FROM direct_chat_messages
+        WHERE conversation_id = :conversationId AND id > 0 AND local_id NOT IN (:protectedLocalIds)
+    """)
+    suspend fun evictServerMessagesForTimelineReset(conversationId: Long, protectedLocalIds: List<Long>)
+
+    @Query("""
         UPDATE direct_chat_progress
         SET anchor_message_id = :messageId, anchor_offset_px = :offset, bottom_pinned = :bottom,
             oldest_cached_id = :oldest, newest_cached_id = :newest, cache_has_older = :hasOlder, cache_has_newer = :hasNewer
@@ -78,6 +111,9 @@ interface DirectChatsDao {
 	@Query("SELECT * FROM direct_chat_conversations WHERE id = :conversationId LIMIT 1")
 	suspend fun getConversationById(conversationId: Long): DirectChatConversationEntity?
 
+	@Query("SELECT * FROM direct_chat_conversations WHERE peer_id = :peerUserId ORDER BY updated_at DESC, id DESC LIMIT 1")
+	suspend fun getConversationByPeerId(peerUserId: String): DirectChatConversationEntity?
+
 	@Query("SELECT * FROM direct_chat_conversations WHERE id = :conversationId LIMIT 1")
 	fun observeConversationById(conversationId: Long): Flow<DirectChatConversationEntity?>
 
@@ -106,7 +142,9 @@ interface DirectChatsDao {
 		SELECT *
 		FROM direct_chat_messages
 		WHERE conversation_id = :conversationId
-		ORDER BY created_at DESC, local_id DESC
+		ORDER BY CASE WHEN id <= 0 THEN 1 ELSE 0 END DESC,
+		         CASE WHEN id > 0 THEN id ELSE 0 END DESC,
+		         created_at DESC, id ASC, local_id DESC
 		LIMIT :limit
 		"""
 	)
@@ -121,7 +159,9 @@ interface DirectChatsDao {
 		FROM direct_chat_messages
 		WHERE conversation_id = :conversationId
 		  AND (:beforeId <= 0 OR (id > 0 AND id < :beforeId))
-		ORDER BY created_at DESC, local_id DESC
+		ORDER BY CASE WHEN id <= 0 THEN 1 ELSE 0 END DESC,
+		         CASE WHEN id > 0 THEN id ELSE 0 END DESC,
+		         created_at DESC, id ASC, local_id DESC
 		LIMIT :limit
 		"""
 	)
@@ -136,7 +176,7 @@ interface DirectChatsDao {
 		SELECT *
 		FROM direct_chat_messages
 		WHERE conversation_id = :conversationId
-		  AND id < :anchorMessageId
+		  AND id > 0 AND id > 0 AND id < :anchorMessageId
 		ORDER BY id DESC
 		LIMIT :limit
 		"""
@@ -152,7 +192,7 @@ interface DirectChatsDao {
 		SELECT *
 		FROM direct_chat_messages
 		WHERE conversation_id = :conversationId
-		  AND id > :anchorMessageId
+		  AND id > 0 AND id > :anchorMessageId
 		ORDER BY id ASC
 		LIMIT :limit
 		"""
@@ -168,7 +208,7 @@ interface DirectChatsDao {
 		SELECT COUNT(*)
 		FROM direct_chat_messages
 		WHERE conversation_id = :conversationId
-		  AND id > :anchorMessageId
+		  AND id > 0 AND id > :anchorMessageId
 		"""
 	)
 	suspend fun countNewerMessages(
@@ -181,7 +221,7 @@ interface DirectChatsDao {
 		SELECT COUNT(*)
 		FROM direct_chat_messages
 		WHERE conversation_id = :conversationId
-		  AND id < :anchorMessageId
+		  AND id > 0 AND id < :anchorMessageId
 		"""
 	)
 	suspend fun countOlderMessages(
@@ -196,12 +236,12 @@ interface DirectChatsDao {
 		"""
 		SELECT *
 		FROM direct_chat_messages
-		WHERE conversation_id = :conversationId
-		ORDER BY created_at DESC, local_id DESC
+		WHERE conversation_id = :conversationId AND id > 0
+		ORDER BY id DESC
 		LIMIT :limit
 		"""
 	)
-	suspend fun getLatestMessages(
+	suspend fun getLatestConfirmedMessages(
 		conversationId: Long,
 		limit: Int
 	): List<DirectChatMessageEntity>
@@ -233,6 +273,7 @@ interface DirectChatsDao {
 		SELECT *
 		FROM direct_chat_outbox_commands
 		WHERE state IN ('QUEUED', 'FAILED', 'SENDING')
+		  AND (content_type IS NULL OR content_type IN ('', 'text'))
 		  AND next_attempt_at <= :now
 		ORDER BY next_attempt_at ASC, created_at ASC
 		LIMIT :limit
@@ -242,6 +283,16 @@ interface DirectChatsDao {
 		now: Long,
 		limit: Int
 	): List<DirectChatOutboxCommandEntity>
+
+	@Query(
+		"""
+		SELECT MIN(next_attempt_at)
+		FROM direct_chat_outbox_commands
+		WHERE state IN ('QUEUED', 'FAILED', 'SENDING')
+		  AND (content_type IS NULL OR content_type IN ('', 'text'))
+		"""
+	)
+	fun observeNextTextOutgoingAttempt(): Flow<Long?>
 
 	@Query(
 		"""
@@ -293,33 +344,80 @@ interface DirectChatsDao {
 
 	@Query(
 		"""
-		SELECT *
-		FROM direct_chat_outbox_commands
-		WHERE (content_type IS NOT NULL AND content_type != 'text')
-		  AND upload_stage NOT IN ('SENT', 'CANCELLED')
-		  AND state != 'CANCELLED'
-		ORDER BY created_at ASC
+		SELECT command.*
+		FROM direct_chat_outbox_commands AS command
+		WHERE command.content_type IS NOT NULL AND command.content_type NOT IN ('', 'text')
+		  AND command.state != 'CANCELLED' AND command.upload_stage != 'CANCELLED'
+		  AND (command.upload_stage != 'SENT' OR EXISTS (
+		    SELECT 1 FROM direct_chat_outbox_commands AS sibling
+		    WHERE sibling.conversation_id = command.conversation_id AND sibling.group_id = command.group_id
+		      AND sibling.state NOT IN ('SENT', 'CANCELLED') AND sibling.upload_stage NOT IN ('SENT', 'CANCELLED')
+		  ))
+		ORDER BY command.created_at ASC
 		"""
 	)
 	suspend fun getActiveMediaCommands(): List<DirectChatOutboxCommandEntity>
 
 	@Query(
 		"""
-		SELECT *
-		FROM direct_chat_outbox_commands
-		WHERE (content_type IS NOT NULL AND content_type != 'text')
-		  AND upload_stage NOT IN ('SENT', 'CANCELLED')
-		  AND state != 'CANCELLED'
-		ORDER BY created_at ASC
+		SELECT command.*
+		FROM direct_chat_outbox_commands AS command
+		WHERE command.content_type IS NOT NULL AND command.content_type NOT IN ('', 'text')
+		  AND command.state != 'CANCELLED' AND command.upload_stage != 'CANCELLED'
+		  AND (command.upload_stage != 'SENT' OR EXISTS (
+		    SELECT 1 FROM direct_chat_outbox_commands AS sibling
+		    WHERE sibling.conversation_id = command.conversation_id AND sibling.group_id = command.group_id
+		      AND sibling.state NOT IN ('SENT', 'CANCELLED') AND sibling.upload_stage NOT IN ('SENT', 'CANCELLED')
+		  ))
+		ORDER BY command.created_at ASC
 		"""
 	)
 	fun observeActiveMediaCommands(): Flow<List<DirectChatOutboxCommandEntity>>
 
 	@Query("""
+		SELECT * FROM direct_chat_outbox_commands
+		WHERE conversation_id = :conversationId AND group_id = :groupId
+		ORDER BY media_position ASC
+	""")
+	suspend fun getOutgoingAlbum(conversationId: Long, groupId: String): List<DirectChatOutboxCommandEntity>
+
+	@Query("""
+		UPDATE direct_chat_outbox_commands
+		SET local_file_path = :path, media_size_bytes = :sizeBytes,
+		    media_width = :width, media_height = :height,
+		    media_mime_type = 'image/jpeg', media_thumbnail_url = :thumbnailUrl,
+		    upload_stage = 'QUEUED', updated_at = :now
+		WHERE client_message_id = :clientMessageId AND state NOT IN ('SENT', 'CANCELLED')
+	""")
+	suspend fun recordPreparedOutgoingImage(
+		clientMessageId: String, path: String, sizeBytes: Long,
+		width: Int, height: Int, thumbnailUrl: String?, now: Long,
+	): Int
+
+	@Query("""
+		UPDATE direct_chat_outbox_commands
+		SET attempt_count = attempt_count + 1, next_attempt_at = :nextAttemptAt,
+		    last_error = :error, updated_at = :now,
+		    upload_stage = CASE WHEN :terminal THEN 'FAILED' ELSE upload_stage END,
+		    state = CASE WHEN :terminal THEN 'FAILED' ELSE state END
+		WHERE client_message_id = :clientMessageId AND state NOT IN ('SENT', 'CANCELLED')
+	""")
+	suspend fun recordOutgoingMediaFailure(
+		clientMessageId: String, error: String, nextAttemptAt: Long, terminal: Boolean, now: Long,
+	): Int
+
+	@Query("""
+		UPDATE direct_chat_outbox_commands
+		SET state = 'QUEUED', upload_stage = 'QUEUED', attempt_count = 0, next_attempt_at = 0, last_error = NULL
+		WHERE client_message_id = :clientMessageId AND upload_stage = 'FAILED' AND state NOT IN ('SENT', 'CANCELLED')
+	""")
+	suspend fun resetOutgoingMediaRetry(clientMessageId: String): Int
+
+	@Query("""
 		UPDATE direct_chat_outbox_commands
 		SET upload_stage = 'UPLOADED', media_url = :mediaUrl,
 		    media_object_key = :objectKey, media_size_bytes = :sizeBytes, updated_at = :now
-		WHERE client_message_id = :clientMessageId AND state != 'CANCELLED'
+		WHERE client_message_id = :clientMessageId AND state NOT IN ('SENT', 'CANCELLED')
 	""")
 	suspend fun recordUploadedMedia(clientMessageId: String, mediaUrl: String, objectKey: String, sizeBytes: Long, now: Long): Int
 
@@ -331,7 +429,7 @@ interface DirectChatsDao {
 		    media_thumbnail_url = COALESCE(:mediaThumbnailUrl, media_thumbnail_url),
 		    last_error = :error,
 		    updated_at = :now
-		WHERE client_message_id = :clientMessageId
+		WHERE client_message_id = :clientMessageId AND state NOT IN ('SENT', 'CANCELLED')
 		"""
 	)
 	suspend fun updateOutboxMediaStage(
@@ -487,6 +585,7 @@ interface DirectChatsDao {
 		    reply_to_message_id = :replyToMessageId,
 		    reply_to_message_text = :replyToMessageText,
 		    forwarded_from = :forwardedFrom,
+		    forwarded_user_id = :forwardedUserId,
 		    is_pinned = CASE WHEN :isPinned THEN 1 ELSE 0 END,
 		    pinned_at = :pinnedAt,
 		    pinned_by_user_id = :pinnedByUserId,
@@ -518,6 +617,7 @@ interface DirectChatsDao {
 		replyToMessageId: Long?,
 		replyToMessageText: String?,
 		forwardedFrom: String? = null,
+		forwardedUserId: String? = null,
 		isPinned: Boolean,
 		pinnedAt: Long?,
 		pinnedByUserId: String?,
@@ -551,6 +651,7 @@ interface DirectChatsDao {
 		    reply_to_message_id = :replyToMessageId,
 		    reply_to_message_text = :replyToMessageText,
 		    forwarded_from = :forwardedFrom,
+		    forwarded_user_id = :forwardedUserId,
 		    is_pinned = CASE WHEN :isPinned THEN 1 ELSE 0 END,
 		    pinned_at = :pinnedAt,
 		    pinned_by_user_id = :pinnedByUserId,
@@ -585,6 +686,7 @@ interface DirectChatsDao {
 		replyToMessageId: Long?,
 		replyToMessageText: String?,
 		forwardedFrom: String? = null,
+		forwardedUserId: String? = null,
 		isPinned: Boolean,
 		pinnedAt: Long?,
 		pinnedByUserId: String?,
@@ -663,6 +765,12 @@ interface DirectChatsDao {
 		clientMessageId: String
 	)
 
+	@Query("""
+		DELETE FROM direct_chat_messages
+		WHERE conversation_id = :conversationId AND client_message_id = :clientMessageId AND id <= 0
+	""")
+	suspend fun deletePendingMessageByClientMessageId(conversationId: Long, clientMessageId: String)
+
 	@Query(
 		"""
 		DELETE FROM direct_chat_messages
@@ -701,16 +809,29 @@ interface DirectChatsDao {
 		localIds: List<Long>
 	)
 
-	@Query(
-		"""
-		SELECT *
-		FROM direct_chat_messages
-		WHERE conversation_id = :conversationId
-		ORDER BY created_at DESC, local_id DESC
+	// Match the unanchored timeline: pending is a separate tail, confirmed uses server ID.
+	@Query("""
+		SELECT * FROM direct_chat_messages
+		WHERE conversation_id = :conversationId AND id <= 0
+		ORDER BY created_at DESC, id ASC, local_id DESC
 		LIMIT 1
-		"""
-	)
+	""")
+	suspend fun getLastPendingMessage(conversationId: Long): DirectChatMessageEntity?
+
+	@Query("""
+		SELECT * FROM direct_chat_messages WHERE local_id = COALESCE(
+			(SELECT local_id FROM direct_chat_messages
+			 WHERE conversation_id = :conversationId AND id <= 0
+			 ORDER BY created_at DESC, id ASC, local_id DESC LIMIT 1),
+			(SELECT local_id FROM direct_chat_messages
+			 WHERE conversation_id = :conversationId AND id > 0
+			 ORDER BY id DESC LIMIT 1)
+		)
+	""")
 	suspend fun getLastMessage(conversationId: Long): DirectChatMessageEntity?
+
+	@Query("SELECT MAX(id) FROM direct_chat_messages WHERE conversation_id = :conversationId AND id > 0")
+	suspend fun getLatestConfirmedMessageId(conversationId: Long): Long?
 
 	@Insert(onConflict = OnConflictStrategy.REPLACE)
 	suspend fun upsertReadState(state: DirectChatReadStateEntity)
@@ -808,8 +929,47 @@ interface DirectChatsDao {
 	@Query("DELETE FROM direct_chat_read_state WHERE conversation_id = :conversationId")
 	suspend fun clearReadStateForConversation(conversationId: Long)
 
-	@Query("DELETE FROM direct_chat_outbox_commands WHERE conversation_id = :conversationId")
-	suspend fun clearOutgoingCommandsForConversation(conversationId: Long)
+	@Query("""
+		UPDATE direct_chat_outbox_commands SET state = 'CANCELLED', upload_stage = 'CANCELLED', updated_at = :now
+		WHERE conversation_id = :conversationId AND local_file_path IS NOT NULL AND state NOT IN ('SENT', 'CANCELLED')
+	""")
+	suspend fun cancelStagedMediaForDeletedConversation(conversationId: Long, now: Long)
+
+	@Query("DELETE FROM direct_chat_outbox_commands WHERE conversation_id = :conversationId AND local_file_path IS NULL")
+	suspend fun clearUnstagedCommandsForConversation(conversationId: Long)
+
+    @Query("""
+        SELECT terminal.* FROM direct_chat_outbox_commands terminal
+        WHERE terminal.state IN ('SENT', 'CANCELLED') AND terminal.local_file_path IS NOT NULL
+          AND (terminal.group_id IS NULL OR NOT EXISTS (
+            SELECT 1 FROM direct_chat_outbox_commands active
+            WHERE active.conversation_id = terminal.conversation_id AND active.group_id = terminal.group_id
+              AND active.state NOT IN ('SENT', 'CANCELLED')
+          ))
+        ORDER BY terminal.updated_at ASC, terminal.client_message_id ASC LIMIT :limit
+    """)
+    suspend fun getTerminalMediaCommandsWithFiles(limit: Int): List<DirectChatOutboxCommandEntity>
+
+    @Query("""
+        UPDATE direct_chat_outbox_commands SET local_file_path = NULL
+        WHERE client_message_id = :clientMessageId AND state IN ('SENT', 'CANCELLED')
+    """)
+    suspend fun markTerminalMediaFilesRemoved(clientMessageId: String): Int
+
+    @Query("""
+        DELETE FROM direct_chat_outbox_commands WHERE client_message_id IN (
+            SELECT finished.client_message_id FROM direct_chat_outbox_commands finished
+            WHERE finished.state IN ('SENT','CANCELLED') AND finished.updated_at < :before
+              AND finished.local_file_path IS NULL
+              AND (finished.group_id IS NULL OR NOT EXISTS (
+                  SELECT 1 FROM direct_chat_outbox_commands active
+                  WHERE active.conversation_id = finished.conversation_id AND active.group_id = finished.group_id
+                    AND active.state NOT IN ('SENT','CANCELLED')
+              ))
+            ORDER BY finished.updated_at ASC, finished.client_message_id ASC LIMIT :limit
+        )
+    """)
+    suspend fun pruneTerminalOutgoing(before: Long, limit: Int): Int
 
 	@Query("DELETE FROM direct_chat_conversations")
 	suspend fun clearConversations()

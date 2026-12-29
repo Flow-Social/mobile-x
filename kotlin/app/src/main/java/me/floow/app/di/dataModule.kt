@@ -34,7 +34,10 @@ import org.koin.dsl.module
 
 val dataModule = module {
     single<me.floow.shared.push.PushTokenRegistrar> {
-        me.floow.shared.push.PushTokenRegistrarImpl(get(), get())
+        val context = androidContext()
+        me.floow.shared.push.PushTokenRegistrarImpl(get(), get(), get()) {
+            me.floow.app.push.PushTokenStorage.get(context)
+        }
     }
 	single<me.floow.domain.media.MediaDownloadController> { MediaDownloadManager(androidContext()) }
 	single { get<me.floow.domain.media.MediaDownloadController>() as MediaDownloadManager }
@@ -42,13 +45,13 @@ val dataModule = module {
 	single<ProfileRepository> { ProfileRepositoryImpl(get(), get()) }
 	single<UserProfileRepository> { UserProfileRepositoryImpl(get()) }
 	single<CategoryCatalogRepository> { CategoryCatalogRepositoryImpl(get(), get()) }
-	single<FeedRepository> { FeedRepositoryImpl(get(), get()) }
-	single<ChatsRepository> { ChatsRepositoryImpl(get(), get(), get(), get(), get(), get()) }
+	single<FeedRepository> { FeedRepositoryImpl(get(), get(), get()) }
+	single<ChatsRepository> { ChatsRepositoryImpl(get(), get(), get(), get(), get(), get(), get()) }
 	single<UsersRepository> { UsersRepositoryImpl(get(), get()) }
 	single<PostsRepository> { PostsRepositoryImpl(get(), get()) }
 	single<CommentsRepository> { CommentsRepositoryImpl(get(), get(), get()) }
 	single<NotificationsRepository> { NotificationsRepositoryImpl(get(), get()) }
-	single<NotificationsRealtimeRepository> { NotificationsRealtimeRepositoryImpl(get(), get(), get(), get(), get()) }
+	single<NotificationsRealtimeRepository> { NotificationsRealtimeRepositoryImpl(get(), get(), get(), get(), get(), accountWork = get()) }
 	single<PresenceRepository> { PresenceRepositoryImpl(get(), get(), get(), get(), get()) }
 	single<PushTokensRepository> { PushTokensRepositoryImpl(get(), get()) }
 	single<UploadsRepository> { UploadsRepositoryImpl(get(), get()) }

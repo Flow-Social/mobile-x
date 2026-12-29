@@ -21,6 +21,10 @@ interface TokenStorage {
     suspend fun saveTokens(accessToken: String, refreshToken: String? = null)
     suspend fun clearTokens()
 
+    /** Durable logout intent: restoration must not expose a session before its cleanup finishes. */
+    fun hasPendingAccountCleanup(): Boolean = false
+    suspend fun setPendingAccountCleanup(pending: Boolean) {}
+
     suspend fun getUserId(): String? = null
     suspend fun saveUserId(userId: String) {}
 

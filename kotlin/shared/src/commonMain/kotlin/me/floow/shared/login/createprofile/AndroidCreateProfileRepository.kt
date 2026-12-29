@@ -1,5 +1,6 @@
 package me.floow.shared.login.createprofile
 
+import kotlinx.coroutines.CancellationException
 import me.floow.domain.api.AuthApi
 import me.floow.domain.api.models.CompleteGoogleRegistrationResult
 import me.floow.domain.api.models.EditProfileData
@@ -24,9 +25,15 @@ class AndroidCreateProfileRepository(
             )
             return when (result) {
                 is CompleteGoogleRegistrationResult.Success -> {
-                    result.userId?.takeIf(String::isNotBlank)?.let(authenticationManager::saveSelfUserId)
-                    authenticationManager.writeAuthToken(result.token)
-                    CreateProfileSubmissionResult.Success
+                    try {
+                        if (authenticationManager.completePendingRegistration(pendingToken, result.token)) {
+                            CreateProfileSubmissionResult.Success
+                        } else CreateProfileSubmissionResult.Failure
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        CreateProfileSubmissionResult.Failure
+                    }
                 }
                 is CompleteGoogleRegistrationResult.UsernameAlreadyExists -> {
                     CreateProfileSubmissionResult.UsernameAlreadyExists

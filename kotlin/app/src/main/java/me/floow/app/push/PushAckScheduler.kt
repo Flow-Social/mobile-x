@@ -16,6 +16,7 @@ object PushAckScheduler {
 	private const val KEY_NOTIFICATION_ID = "notification_id"
 	private const val KEY_CONVERSATION_ID = "conversation_id"
 	private const val KEY_MESSAGE_ID = "message_id"
+	private const val KEY_RECIPIENT_USER_ID = "recipient_user_id"
 	private const val KEY_DEVICE_TOKEN = "device_token"
 
 	fun enqueue(
@@ -23,14 +24,16 @@ object PushAckScheduler {
 		notificationId: String,
 		conversationId: Long,
 		messageId: Long,
-		deviceToken: String?
-	) {
-		if (notificationId.isBlank() || conversationId <= 0L || messageId <= 0L) return
+		deviceToken: String?,
+		recipientUserId: String?
+	): Boolean {
+		if (notificationId.isBlank() || conversationId <= 0L || messageId <= 0L || recipientUserId.isNullOrBlank()) return false
 		val input = workDataOf(
 			KEY_NOTIFICATION_ID to notificationId,
 			KEY_CONVERSATION_ID to conversationId,
 			KEY_MESSAGE_ID to messageId,
-			KEY_DEVICE_TOKEN to deviceToken?.trim().orEmpty()
+			KEY_DEVICE_TOKEN to deviceToken?.trim().orEmpty(),
+			KEY_RECIPIENT_USER_ID to recipientUserId.orEmpty()
 		)
 		val work = OneTimeWorkRequestBuilder<PushAckWorker>()
 			.setInputData(input)
@@ -38,12 +41,16 @@ object PushAckScheduler {
 			.setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
 			.setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10, TimeUnit.SECONDS)
 			.build()
-		WorkManager.getInstance(context)
-			.enqueueUniqueWork(
-				WORK_NAME_PREFIX + notificationId,
-				ExistingWorkPolicy.KEEP,
-				work
-			)
+		// Called on FCM's worker thread or the WS IO coordinator, never the UI thread.
+		// Wait for WorkManager's transaction, not just for scheduling to return.
+		return try {
+			WorkManager.getInstance(context)
+				.enqueueUniqueWork(WORK_NAME_PREFIX + notificationId, ExistingWorkPolicy.KEEP, work)
+				.result.get(2, TimeUnit.SECONDS)
+			true
+		} catch (_: Exception) {
+			false
+		}
 	}
 
 	internal fun extractInput(data: androidx.work.Data): PushAckInput? {
@@ -56,7 +63,8 @@ object PushAckScheduler {
 			notificationId = notificationId,
 			conversationId = conversationId,
 			messageId = messageId,
-			deviceToken = deviceToken.ifBlank { null }
+			deviceToken = deviceToken.ifBlank { null },
+			recipientUserId = data.getString(KEY_RECIPIENT_USER_ID).orEmpty()
 		)
 	}
 
@@ -64,7 +72,8 @@ object PushAckScheduler {
 		val notificationId: String,
 		val conversationId: Long,
 		val messageId: Long,
-		val deviceToken: String?
+		val deviceToken: String?,
+		val recipientUserId: String
 	)
 
 	private fun defaultConstraints(): Constraints {

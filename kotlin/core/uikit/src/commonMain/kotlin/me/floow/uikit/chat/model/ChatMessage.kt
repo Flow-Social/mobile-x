@@ -251,3 +251,12 @@ data class ImageMessage(
 	val groupId: String? = null,
     override val quote: ChatQuote? = null,
 ) : ChatMessage
+
+/** An album is read only when the peer's receipt covers each message in it. */
+internal fun ChatMessage.isReadByPeer(lastReadMessageId: Long): Boolean {
+	if (deliveryStatus != ChatMessageDeliveryStatus.SENT || id <= 0L || id > lastReadMessageId) {
+		return false
+	}
+	return this !is ImageMessage || groupId == null ||
+		images.all { it.id > 0L && it.id <= lastReadMessageId }
+}

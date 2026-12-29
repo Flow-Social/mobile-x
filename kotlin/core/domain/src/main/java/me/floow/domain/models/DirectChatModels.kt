@@ -93,6 +93,7 @@ data class DirectChatMessage(
 	val replyToMessageId: Long?,
 	val replyToMessageText: String?,
 	val forwardedFrom: String? = null,
+	val forwardedUserId: String? = null,
 	val isPinned: Boolean,
 	val pinnedAt: Long?,
 	val pinnedByUserId: String?,
@@ -128,6 +129,7 @@ data class DirectChatConversation(
 	val peerLastReadMessageId: Long? = null,
 	val createdAt: Long,
 	val updatedAt: Long,
+	val isMuted: Boolean = false,
 	val isPinned: Boolean = false,
 	val pinnedAt: Long? = null,
 	val firstUnreadId: Long? = null,
@@ -196,6 +198,7 @@ sealed interface DirectChatRealtimeEvent {
 		val unreadCount: Int,
 		val firstUnreadId: Long?,
 		val maxMessageId: Long,
+		val isMuted: Boolean = false,
 		val isReplay: Boolean,
 		val readStateVersion: Long = 0L
 	) : DirectChatRealtimeEvent
@@ -286,3 +289,13 @@ sealed interface DirectChatRealtimeEvent {
 		val readStateVersion: Long = 0L
 	) : DirectChatRealtimeEvent
 }
+
+
+/** A single message, selected photos from one album, or a whole server-side album. */
+@kotlinx.serialization.Serializable
+data class ChatForwardUnit(val messageIds: List<Long>, val wholeAlbum: Boolean = false) {
+	val requiresAlbumForwarding: Boolean
+		get() = wholeAlbum || messageIds.size > 1
+}
+
+enum class ChatForwardResult { Sent, Partial, Unsupported, Failed }

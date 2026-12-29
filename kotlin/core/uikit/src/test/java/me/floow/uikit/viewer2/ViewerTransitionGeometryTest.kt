@@ -2,15 +2,27 @@ package me.floow.uikit.viewer2
 
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.ContentScale
+import me.floow.uikit.components.media.viewer2.SharedImageOrigin
+import me.floow.uikit.components.media.viewer2.resolveViewerCloseOrigin
 import me.floow.uikit.components.media.viewer2.computeFitRect
 import me.floow.uikit.components.media.viewer2.computeCropRectInBounds
 import me.floow.uikit.components.media.viewer2.lerpRect
 import me.floow.uikit.components.media.viewer2.viewerImageGeometry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class ViewerTransitionGeometryTest {
+
+    @Test
+    fun photoCloseUsesTheCurrentOriginOrFallsBackWithoutReusingAStaleOne() {
+        val opening = SharedImageOrigin("avatar", Rect(60f, 100f, 200f, 240f), 1f)
+        val live = opening.copy(rectInWindow = Rect(60f, 180f, 200f, 320f))
+        assertEquals(live, resolveViewerCloseOrigin(live, opening, allowOpenOrigin = false))
+        assertNull(resolveViewerCloseOrigin(null, opening, allowOpenOrigin = false))
+        assertEquals(opening, resolveViewerCloseOrigin(null, opening, allowOpenOrigin = true))
+    }
 
     @Test
     fun documents_old_late_resize_when_transition_and_content_use_different_aspects() {

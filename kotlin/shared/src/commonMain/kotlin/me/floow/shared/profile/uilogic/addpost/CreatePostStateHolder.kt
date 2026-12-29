@@ -11,11 +11,11 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import me.floow.domain.models.PostCategories
 import me.floow.domain.utils.currentTimeMillis
 import me.floow.shared.profile.image.LocalImageFileReader
 import me.floow.shared.profile.image.LocalImageReadError
 import me.floow.shared.profile.image.LocalImageReadResult
-import me.floow.shared.profile.ui.addpost.CreatePostCategoryItem
 import me.floow.shared.profile.ui.addpost.CreatePostImageItem
 import me.floow.shared.profile.ui.addpost.CreatePostUiState
 import me.floow.shared.profile.uilogic.ProfileImageVariant
@@ -46,45 +46,6 @@ class CreatePostStateHolder(
     private val _events = MutableSharedFlow<Event>(extraBufferCapacity = 1)
     val events: SharedFlow<Event> = _events.asSharedFlow()
 
-    init {
-        reloadCategories()
-    }
-
-    fun reloadCategories() {
-        scope.launch {
-            _state.update { it.copy(isCategoriesLoading = true, isCategoriesError = false, errorMessage = null) }
-            try {
-            repository.loadCategories()
-                .onSuccess { categories ->
-                    _state.update { current ->
-                        val selectedCode = current.selectedCategoryCode
-                            ?.takeIf { code -> categories.any { it.code == code } }
-                            ?: categories.firstOrNull()?.code
-                        current.copy(
-                            categories = categories.map { item ->
-                                CreatePostCategoryItem(
-                                    code = item.code,
-                                    title = item.title,
-                                )
-                            },
-                            selectedCategoryCode = selectedCode,
-                            isCategoriesLoading = false,
-                            isCategoriesError = categories.isEmpty(),
-                            canPublish = current.selectedImages.isNotEmpty() && !selectedCode.isNullOrBlank(),
-                        )
-                    }
-                }
-                .onFailure {
-                    _state.update { it.copy(isCategoriesLoading = false, isCategoriesError = true) }
-                }
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                _state.update { it.copy(isCategoriesLoading = false, isCategoriesError = true) }
-            }
-        }
-    }
-
     fun pickImages() {
         val availableSlots = (_state.value.maxImages - pickedImagesById.size).coerceAtLeast(0)
         if (availableSlots == 0) return
@@ -111,12 +72,11 @@ class CreatePostStateHolder(
                     )
                 }
                 .take(current.maxImages - current.selectedImages.size)
+            val updated = current.selectedImages + appended
             current.copy(
-                selectedImages = current.selectedImages + appended,
+                selectedImages = updated,
                 errorMessage = null,
-                canPublish = (current.selectedImages + appended).isNotEmpty() &&
-                    !current.selectedCategoryCode.isNullOrBlank() &&
-                    !current.isCategoriesLoading,
+                canPublish = updated.isNotEmpty(),
             )
         }
     }
@@ -128,7 +88,7 @@ class CreatePostStateHolder(
             current.copy(
                 selectedImages = updated,
                 errorMessage = null,
-                canPublish = updated.isNotEmpty() && !current.selectedCategoryCode.isNullOrBlank() && !current.isCategoriesLoading,
+                canPublish = updated.isNotEmpty(),
             )
         }
     }
@@ -147,23 +107,15 @@ class CreatePostStateHolder(
         _state.update { it.copy(description = value, errorMessage = null) }
     }
 
-    fun updateCategory(code: String) {
-        _state.update { current ->
-            current.copy(
-                selectedCategoryCode = code,
-                canPublish = current.selectedImages.isNotEmpty() && code.isNotBlank() && !current.isCategoriesLoading,
-            )
-        }
-    }
-
     fun publish() {
         val snapshot = _state.value
-        if (!snapshot.canPublish || snapshot.selectedCategoryCode.isNullOrBlank()) return
+        if (!snapshot.canPublish) return
 
         val now = currentTimeMillis()
         val localPostId = "pending_create_${now}_${(1000..9999).random()}"
         val selectedUris = snapshot.selectedImages.map { it.uri }
-        val categoryCode = snapshot.selectedCategoryCode
+        // POST /posts still requires a category. Lifestyle is seeded and protected by the backend.
+        val categoryCode = PostCategories.LIFESTYLE
         val description = snapshot.description.trim().ifBlank { null }
 
         val optimisticPost = ProfilePost(
@@ -194,7 +146,6 @@ class CreatePostStateHolder(
         // Instant UI reset and sheet dismissal
         _state.value = emptyCreatePostState()
         pickedImagesById.clear()
-        reloadCategories()
         _events.tryEmit(Event.Created(optimisticPost))
 
         // Background worker handles file reading and queueing
@@ -243,10 +194,6 @@ private fun emptyCreatePostState(): CreatePostUiState {
     return CreatePostUiState(
         description = "",
         selectedImages = emptyList(),
-        categories = emptyList(),
-        selectedCategoryCode = null,
-        isCategoriesLoading = false,
-        isCategoriesError = false,
         isPublishing = false,
         publishingStage = null,
         uploadProgress = 0,

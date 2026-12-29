@@ -13,6 +13,7 @@ data class RecordedClip(
     val width: Int,
     val height: Int,
     val thumbnailPath: String? = null,
+    val draftClientMessageId: String? = null,
 )
 
 data class RecordedVoiceClip(

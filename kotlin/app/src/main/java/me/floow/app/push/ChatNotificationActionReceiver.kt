@@ -8,9 +8,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
+import me.floow.domain.auth.models.AuthState
+import me.floow.domain.data.GetDataResponse
 import me.floow.app.notifications.DirectMessagesReadSyncScheduler
 import me.floow.domain.data.repos.ChatsRepository
-import me.floow.domain.data.repos.DirectMessagesReadCursorStore
+import me.floow.domain.auth.AuthenticationManager
+import me.floow.shared.chats.uilogic.direct.ChatThreadRepository
 import org.koin.core.context.GlobalContext
 import java.util.UUID
 
@@ -27,6 +32,13 @@ class ChatNotificationActionReceiver : BroadcastReceiver() {
 		val conversationId = intent.getLongExtra(EXTRA_CONVERSATION_ID, 0L)
 		val messageId = intent.getLongExtra(EXTRA_MESSAGE_ID, 0L)
 
+		val recipient = intent.getStringExtra(EXTRA_RECIPIENT_USER_ID)
+		val auth = koin.get<AuthenticationManager>()
+		suspend fun isCurrentAccount(): Boolean {
+			withTimeoutOrNull(5_000) { auth.authenticationStateFlow.first { it != AuthState.Restoring } } ?: return false
+			return auth.isSignedIn() && recipient != null && auth.getSelfUserIdOrNull() == recipient
+		}
+
 		val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 		when (intent.action) {
 			ACTION_REPLY -> {
@@ -39,15 +51,22 @@ class ChatNotificationActionReceiver : BroadcastReceiver() {
 					return
 				}
 				scope.launch {
-					val chatsRepository = koin.get<ChatsRepository>()
-					chatsRepository.sendMessage(
-						conversationId = conversationId,
-						text = replyText,
-						clientMessageId = UUID.randomUUID().toString(),
-						replyToMessageId = messageId.takeIf { it > 0L }
-					)
-					DirectChatNotificationCenter.cancelConversationNotifications(appContext, conversationId)
-					pendingResult.finish()
+					try {
+						if (!isCurrentAccount()) return@launch
+						val chatsRepository = koin.get<ChatsRepository>()
+						chatsRepository.withAccountWork {
+							if (!isCurrentAccount()) return@withAccountWork
+							val result = chatsRepository.sendMessage(
+								conversationId = conversationId,
+								text = replyText,
+								clientMessageId = UUID.randomUUID().toString(),
+								replyToMessageId = messageId.takeIf { it > 0L }
+							)
+							if (result is GetDataResponse.Success && isCurrentAccount()) {
+								DirectChatNotificationCenter.cancelConversationNotifications(appContext, conversationId)
+							}
+						}
+					} finally { pendingResult.finish() }
 				}
 			}
 			ACTION_MARK_READ -> {
@@ -56,14 +75,17 @@ class ChatNotificationActionReceiver : BroadcastReceiver() {
 					return
 				}
 				scope.launch {
-					val cursorStore = koin.get<DirectMessagesReadCursorStore>()
-					val chatsRepository = koin.get<ChatsRepository>()
-					cursorStore.enqueueReadUpTo(conversationId, messageId)
-					chatsRepository.applyLocalReadUpTo(conversationId, messageId)
-					cursorStore.setLocalLastReadMessageId(conversationId, messageId)
-					DirectMessagesReadSyncScheduler.enqueueNow(appContext, conversationId)
-					DirectChatNotificationCenter.cancelConversationNotifications(appContext, conversationId)
-					pendingResult.finish()
+					try {
+						if (!isCurrentAccount()) return@launch
+						koin.get<ChatsRepository>().withAccountWork {
+							if (!isCurrentAccount()) return@withAccountWork
+							val result = koin.get<ChatThreadRepository>().markReadUpTo(conversationId, messageId)
+							if (result.isSuccess && isCurrentAccount()) {
+								DirectMessagesReadSyncScheduler.enqueueNow(appContext, conversationId)
+								DirectChatNotificationCenter.cancelConversationNotifications(appContext, conversationId)
+							}
+						}
+					} finally { pendingResult.finish() }
 				}
 			}
 			else -> pendingResult.finish()
@@ -75,6 +97,7 @@ class ChatNotificationActionReceiver : BroadcastReceiver() {
 		const val ACTION_MARK_READ = "me.floow.app.push.ACTION_MARK_READ"
 
 		const val EXTRA_CONVERSATION_ID = "extra_conversation_id"
+		const val EXTRA_RECIPIENT_USER_ID = "extra_recipient_user_id"
 		const val EXTRA_MESSAGE_ID = "extra_message_id"
 		const val KEY_TEXT_REPLY = "key_text_reply"
 	}

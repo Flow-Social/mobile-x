@@ -37,6 +37,7 @@ import me.floow.shared.profile.ui.model.ProfilePostItem
 import androidx.compose.material3.TextButton
 import me.floow.uikit.components.loading.FlowInlineLoadingIndicator
 import me.floow.uikit.components.media.transfer.PostMediaSourceSnapshot
+import me.floow.uikit.components.menu.FloatingContextMenuForeground
 
 private val ProfilePostsGridContentPadding = PaddingValues(bottom = 24.dp, start = 12.dp, end = 12.dp, top = 0.dp)
 private val ProfilePostsGridItemSpacing = 10.dp
@@ -46,14 +47,17 @@ private const val ProfileLoadMoreThreshold = 6
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun ProfileContentSegment(
+internal fun ProfileContentSegment(
     posts: List<ProfilePostItem>,
     arePostsLoading: Boolean,
     arePostsError: Boolean,
     canLoadMorePosts: Boolean,
     isLoadingMorePosts: Boolean,
     onLoadMorePosts: () -> Unit = {},
-    onPostLongClick: (String, PostMediaSourceSnapshot?) -> Unit = { _, _ -> },
+    onPostLongClick: (String, PostMediaSourceSnapshot?, ProfilePostMenuAnchor) -> Unit = { _, _, _ -> },
+    isSelf: Boolean = false,
+    elevatedPostId: String? = null,
+    activeForeground: FloatingContextMenuForeground? = null,
     onPostClick: (String, PostMediaSourceSnapshot?) -> Unit = { _, _ -> },
     onRetryPendingPost: (String) -> Unit = {},
     onCancelPendingPost: (String) -> Unit = {},
@@ -97,7 +101,8 @@ fun ProfileContentSegment(
                     ProfilePostCard(
                         post = post,
                         onClick = onPostClick,
-                        onLongClick = onPostLongClick,
+                        onLongClick = onPostLongClick.takeIf { profilePostMenuActions(post, isSelf).isNotEmpty() },
+                        activeForeground = activeForeground.takeIf { post.id == elevatedPostId },
                         onRetry = onRetryPendingPost,
                         onCancel = onCancelPendingPost,
                         modifier = Modifier.fillMaxWidth()

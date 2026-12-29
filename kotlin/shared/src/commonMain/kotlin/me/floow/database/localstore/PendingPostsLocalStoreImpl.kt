@@ -2,15 +2,21 @@ package me.floow.database.localstore
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import me.floow.database.AppDatabase
+import me.floow.database.withTransaction
 import me.floow.database.dao.PendingPostMutationDao
 import me.floow.database.dbo.PendingPostMutationEntity
 import me.floow.domain.cache.PendingPostMutation
 import me.floow.domain.cache.PendingPostMutationState
 import me.floow.domain.cache.PendingPostMutationType
 import me.floow.domain.cache.PendingPostsLocalStore
+import me.floow.domain.cache.PostsLocalStore
+import me.floow.domain.models.Post
 
 class PendingPostsLocalStoreImpl(
 	private val dao: PendingPostMutationDao,
+	private val database: AppDatabase,
+	private val posts: PostsLocalStore,
 ) : PendingPostsLocalStore {
 	private companion object {
 		const val DEFAULT_DUE_LIMIT = 20
@@ -52,13 +58,27 @@ class PendingPostsLocalStoreImpl(
 		dao.updateUploadedPayload(commandId, imagePayloadJson, updatedAt)
 	}
 
-	override suspend fun delete(commandId: String) {
-		dao.delete(commandId)
+	override suspend fun retire(commandId: String, ownerId: String, now: Long, confirmedPost: Post?) {
+		database.withTransaction {
+			if (dao.getByCommandId(commandId) == null) return@withTransaction
+			confirmedPost?.let { posts.upsertPost(userId = "me", post = it, updatedAt = now) }
+			dao.enqueueTerminalPostCleanup(commandId, ownerId, now)
+			dao.delete(commandId)
+		}
 	}
 
-	override suspend fun deleteByLocalPostId(localPostId: String) {
-		dao.deleteByLocalPostId(localPostId)
-	}
+	override suspend fun getDuePostCleanupIds(ownerId: String, now: Long, limit: Int): List<String> =
+		dao.getDuePostCleanup(ownerId, now, limit).map { it.commandId }
+
+	override fun observeHasPendingPostCleanup(ownerId: String): Flow<Boolean> = dao.observeHasPendingPostCleanup(ownerId)
+
+	override suspend fun getNextPostCleanupAt(ownerId: String): Long? = dao.getNextPostCleanupAt(ownerId)
+
+	override suspend fun deferPostCleanup(commandId: String, ownerId: String, nextAttemptAt: Long) =
+		dao.deferPostCleanup(commandId, ownerId, nextAttemptAt)
+
+	override suspend fun confirmPostCleanup(commandId: String, ownerId: String) =
+		dao.confirmPostCleanup(commandId, ownerId)
 
 	override suspend fun retry(commandId: String, nextRetryAt: Long, updatedAt: Long): Boolean {
 		return dao.retry(commandId, nextRetryAt, updatedAt) > 0
@@ -66,10 +86,6 @@ class PendingPostsLocalStoreImpl(
 
 	override suspend fun retryByLocalPostId(localPostId: String, nextRetryAt: Long, updatedAt: Long): Boolean {
 		return dao.retryByLocalPostId(localPostId, nextRetryAt, updatedAt) > 0
-	}
-
-	override suspend fun cleanupExpiredFailed(cutoffMs: Long) {
-		dao.cleanupExpiredFailed(cutoffMs)
 	}
 }
 

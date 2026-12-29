@@ -62,6 +62,7 @@ import kotlinx.coroutines.launch
 import me.floow.uikit.platform.PlatformBackHandler
 import me.floow.uikit.util.FlowPreview
 import me.floow.uikit.util.Preview
+import me.floow.uikit.util.SetSheetStatusBarStyle
 import androidx.compose.material3.Text
 
 interface FlowModalSheetScope {
@@ -92,6 +93,8 @@ fun FlowModalSheetOverlay(
     smoothScrollExpand: Boolean = true,
     twoStageDismiss: Boolean = true,
     observeIme: Boolean = true,
+    statusBarSheetSurface: Color? = null,
+    exposesBlackUnderlay: ((viewportHeight: Dp, statusBarHeight: Dp, reveal: Float) -> Boolean)? = null,
     content: @Composable FlowModalSheetScope.() -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -118,7 +121,10 @@ fun FlowModalSheetOverlay(
     BoxWithConstraints(
         modifier = modifier.fillMaxSize()
     ) {
-        val statusBarTopPx = if (respectStatusBar) WindowInsets.statusBars.getTop(density).toFloat() else 0f
+        val statusBarInsetPx = WindowInsets.statusBars.getTop(density).toFloat()
+        val statusBarTopPx = if (respectStatusBar) statusBarInsetPx else 0f
+        val statusBarHeight = with(density) { statusBarInsetPx.toDp() }
+        val viewportHeight = maxHeight
         val maxHeightPx = with(density) { maxHeight.toPx() }
         val navBarBottomDp = with(density) {
             maxOf(
@@ -466,6 +472,21 @@ fun FlowModalSheetOverlay(
                 sheetGestureImeDismissRequested = false
             }
         }
+
+        SetSheetStatusBarStyle(
+            scrimOpacity = { scrimMaxAlpha * currentRevealProgress() },
+            surfaceAtStatusBar = {
+                val revealed = currentRevealProgress()
+                val actualSheetTop = maxHeightPx - effectiveBottomPaddingPx - currentContainerHeightPx +
+                    (if (sheetOffsetY.isNaN()) hiddenOffsetPx else sheetOffsetY.coerceAtLeast(-30f))
+                when {
+                    statusBarSheetSurface != null && statusBarInsetPx > 0f && actualSheetTop <= statusBarInsetPx / 2f ->
+                        statusBarSheetSurface
+                    exposesBlackUnderlay?.invoke(viewportHeight, statusBarHeight, revealed) == true -> Color.Black
+                    else -> null
+                }
+            },
+        )
 
         Box(
             modifier = Modifier

@@ -35,7 +35,6 @@ import me.floow.mock.data.MockUserProfileRepository
 import me.floow.mock.data.MockUsersRepository
 import me.floow.mock.interfaces.MockStorage
 import me.floow.shared.di.sharedCommonModule
-import me.floow.shared.di.sharedModule
 import org.koin.android.ext.koin.androidContext
 import org.koin.core.module.Module
 import org.koin.dsl.module
@@ -72,7 +71,6 @@ class MockFlowModuleProvider : FlowModuleProvider {
             mockDataModule,
             domainModule,
             sharedCommonModule,
-            sharedModule,
             usersearchModule,
             commentsModule,
         )

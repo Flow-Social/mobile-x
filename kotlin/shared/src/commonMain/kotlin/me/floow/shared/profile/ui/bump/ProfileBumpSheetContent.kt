@@ -25,12 +25,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Send
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -85,54 +81,16 @@ private fun ProfileBumpContentDarkPreview() {
 fun ProfileBumpSheetContent(
     profileQrData: String?,
     onShareLinkClick: () -> Unit,
-    onImpactDetected: (Float) -> Unit = {},
+    onImpactDetected: ((Float) -> Unit)? = null,
     dragHandleModifier: Modifier = Modifier,
     modifier: Modifier = Modifier,
 ) {
-    var isQrMode by remember { mutableStateOf(false) }
+    val bumpAvailable = onImpactDetected != null
+    var isQrMode by remember(bumpAvailable) { mutableStateOf(!bumpAvailable) }
 
-    BumpDetectorEffect(
-        enabled = !isQrMode,
-        onImpactDetected = onImpactDetected,
-    )
-
-    val bumpTransition = rememberInfiniteTransition(label = "bump_collide_transition")
-    val cycleMs = 4000
-    val restOffset = 0.24f
-    val leftOffsetFraction = bumpTransition.animateFloat(
-        initialValue = -restOffset,
-        targetValue = -restOffset,
-        animationSpec = infiniteRepeatable(
-            animation = keyframes {
-                durationMillis = cycleMs
-                -restOffset at 0
-                0f at 500 using FastOutSlowInEasing
-                0.05f at 620
-                0f at 740
-                0f at 2740
-                -restOffset at 3300 using FastOutSlowInEasing
-                -restOffset at cycleMs
-            },
-        ),
-        label = "bump_left_offset",
-    )
-    val rightOffsetFraction = bumpTransition.animateFloat(
-        initialValue = restOffset,
-        targetValue = restOffset,
-        animationSpec = infiniteRepeatable(
-            animation = keyframes {
-                durationMillis = cycleMs
-                restOffset at 0
-                0f at 500 using FastOutSlowInEasing
-                -0.05f at 620
-                0f at 740
-                0f at 2740
-                restOffset at 3300 using FastOutSlowInEasing
-                restOffset at cycleMs
-            },
-        ),
-        label = "bump_right_offset",
-    )
+    if (onImpactDetected != null) {
+        BumpDetectorEffect(enabled = !isQrMode, onImpactDetected = onImpactDetected)
+    }
 
     Column(
         modifier = modifier
@@ -223,6 +181,43 @@ fun ProfileBumpSheetContent(
                             .padding(8.dp),
                     )
                 } else {
+                    val bumpTransition = rememberInfiniteTransition(label = "bump_collide_transition")
+                    val cycleMs = 4000
+                    val restOffset = 0.24f
+                    val leftOffsetFraction = bumpTransition.animateFloat(
+                        initialValue = -restOffset,
+                        targetValue = -restOffset,
+                        animationSpec = infiniteRepeatable(
+                            animation = keyframes {
+                                durationMillis = cycleMs
+                                -restOffset at 0
+                                0f at 500 using FastOutSlowInEasing
+                                0.05f at 620
+                                0f at 740
+                                0f at 2740
+                                -restOffset at 3300 using FastOutSlowInEasing
+                                -restOffset at cycleMs
+                            },
+                        ),
+                        label = "bump_left_offset",
+                    )
+                    val rightOffsetFraction = bumpTransition.animateFloat(
+                        initialValue = restOffset,
+                        targetValue = restOffset,
+                        animationSpec = infiniteRepeatable(
+                            animation = keyframes {
+                                durationMillis = cycleMs
+                                restOffset at 0
+                                0f at 500 using FastOutSlowInEasing
+                                -0.05f at 620
+                                0f at 740
+                                0f at 2740
+                                restOffset at 3300 using FastOutSlowInEasing
+                                restOffset at cycleMs
+                            },
+                        ),
+                        label = "bump_right_offset",
+                    )
                     Box(
                         modifier = Modifier
                             .fillMaxSize(),
@@ -270,16 +265,18 @@ fun ProfileBumpSheetContent(
             }
         }
 
-        OutlinedButton(
-            onClick = { isQrMode = !isQrMode },
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
-        ) {
-            Text(
-                text = if (isQrMode) "Скрыть QR-код" else "Показать QR-код",
-                style = LocalTypography.current.labelMedium,
-                modifier = Modifier.padding(vertical = 8.dp),
-            )
+        if (bumpAvailable) {
+            OutlinedButton(
+                onClick = { isQrMode = !isQrMode },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp),
+            ) {
+                Text(
+                    text = if (isQrMode) "Скрыть QR-код" else "Показать QR-код",
+                    style = LocalTypography.current.labelMedium,
+                    modifier = Modifier.padding(vertical = 8.dp),
+                )
+            }
         }
 
         Button(

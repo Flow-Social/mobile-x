@@ -21,7 +21,17 @@ interface NotificationsRealtimeRepository {
 
 	fun stop(resetState: Boolean = false)
 
+	/** Account transition barrier; never detach a storage clear from logout. */
+	suspend fun stopAccountWork() = stop(resetState = true)
+
+	suspend fun <T> withAccountWork(block: suspend () -> T): T = block()
+	suspend fun ensureAccountCurrent() = Unit
+
 	suspend fun refresh()
+
+	suspend fun loadOlderReplies(): Boolean = false
+
+	fun releaseOlderReplies() {}
 
 	suspend fun applyLocalReadState(lastReadSeq: Long)
 }

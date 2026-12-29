@@ -14,17 +14,17 @@ object CommentsReadSyncScheduler {
 	private const val WORK_NAME_PREFIX = "comments_read_sync:"
 	private const val INPUT_POST_ID = "post_id"
 
-	fun enqueueNow(context: Context, postId: String) {
+	fun enqueueNow(context: Context, owner: String, postId: String) {
 		val normalizedPostId = normalizePostId(postId)
 		val work = OneTimeWorkRequestBuilder<CommentsReadSyncWorker>()
-			.setInputData(workDataOf(INPUT_POST_ID to normalizedPostId))
+			.setInputData(workDataOf(INPUT_POST_ID to normalizedPostId, COMMENTS_SYNC_OWNER to owner))
 			.setConstraints(defaultConstraints())
 			.setBackoffCriteria(BackoffPolicy.LINEAR, 10, TimeUnit.SECONDS)
 			.build()
 		WorkManager
 			.getInstance(context)
 			.enqueueUniqueWork(
-				WORK_NAME_PREFIX + normalizedPostId,
+				"$WORK_NAME_PREFIX$owner:$normalizedPostId",
 				ExistingWorkPolicy.REPLACE,
 				work
 			)

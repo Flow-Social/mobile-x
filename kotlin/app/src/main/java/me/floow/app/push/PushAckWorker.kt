@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import me.floow.domain.api.PushApi
+import me.floow.domain.auth.AuthenticationManager
+import me.floow.domain.auth.models.AuthState
 import me.floow.domain.api.models.PushAckRequest
 import me.floow.domain.api.models.PushAckResponse
 import me.floow.domain.utils.Logger
@@ -15,8 +17,13 @@ class PushAckWorker(
 ) : CoroutineWorker(appContext, workerParams) {
 
 	override suspend fun doWork(): Result {
+		if (runAttemptCount >= 8) return Result.failure()
 		val input = PushAckScheduler.extractInput(inputData) ?: return Result.success()
 		val koin = GlobalContext.getKoinApplicationOrNull()?.koin ?: return Result.retry()
+		val auth = koin.get<AuthenticationManager>()
+		if (auth.authenticationStateFlow.value == AuthState.Restoring) return Result.retry()
+		if (!auth.isSignedIn() || input.recipientUserId.isBlank() ||
+			auth.getSelfUserIdOrNull() != input.recipientUserId) return Result.success()
 		val logger = koin.get<Logger>()
 		val pushApi = koin.get<PushApi>()
 

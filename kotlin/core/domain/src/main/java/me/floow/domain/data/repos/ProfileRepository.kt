@@ -1,5 +1,6 @@
 package me.floow.domain.data.repos
 
+import me.floow.domain.api.models.AppliedProfileMedia
 import me.floow.domain.api.models.EditProfileData
 import me.floow.domain.data.GetDataResponse
 import me.floow.domain.data.UpdateDataResponse
@@ -13,9 +14,7 @@ interface ProfileRepository {
 
 	suspend fun edit(data: EditProfileData): UpdateDataResponse
 
-	suspend fun updateAvatarUrl(avatarUrl: String): UpdateDataResponse
-
-	suspend fun updateBackgroundUrl(backgroundUrl: String): UpdateDataResponse
+	suspend fun updateProfileMedia(kind: String, mediaUrl: String): AppliedProfileMedia?
 
 	suspend fun checkUsername(username: String): Boolean
 }

@@ -1,8 +1,19 @@
 package me.floow.data.repos
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flow
+import me.floow.domain.auth.AuthenticationManager
+import me.floow.domain.auth.models.AuthState
+import me.floow.domain.auth.models.AuthenticationResult
+import me.floow.domain.auth.models.PendingRegistrationInitialData
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import me.floow.domain.api.ChatsApi
@@ -22,15 +33,19 @@ class ChatsRepositoryIdempotencyTest {
 
 	private class FakeChatsApi : ChatsApi {
 		var conflictResponse = false
+		var sendResponse: ChatsSendMessageResponse = ChatsSendMessageResponse.Error
 		var latestMessages: List<ChatMessageItem> = emptyList()
+		val sentClientIds = mutableListOf<String?>()
+		var lastReplyId: Long? = null
 		override suspend fun sendMessage(
 			conversationId: Long,
 			text: String,
 			clientMessageId: String?,
 			replyToMessageId: Long?
 		): ChatsSendMessageResponse {
-			if (conflictResponse) return ChatsSendMessageResponse.Conflict(latestMessages.firstOrNull())
-			throw NotImplementedError()
+			sentClientIds += clientMessageId
+			lastReplyId = replyToMessageId
+			return if (conflictResponse) ChatsSendMessageResponse.Conflict(latestMessages.firstOrNull()) else sendResponse
 		}
 
 		override suspend fun getMessageByClientMessageId(
@@ -92,12 +107,15 @@ class ChatsRepositoryIdempotencyTest {
 		override suspend fun getOrCreateDirectConversation(peerUserId: String): ChatsGetOrCreateDirectResponse = throw NotImplementedError()
 		override suspend fun getConversations(limit: Int, cursor: String?): ChatsGetConversationsResponse = throw NotImplementedError()
 		override suspend fun getConversation(conversationId: Long): ChatsGetConversationResponse = throw NotImplementedError()
+		override suspend fun setConversationMuted(conversationId: Long, isMuted: Boolean): ChatsGetConversationResponse = throw NotImplementedError()
 		override suspend fun setConversationPinned(conversationId: Long, isPinned: Boolean): ChatsGetConversationResponse = throw NotImplementedError()
 		override suspend fun getMessages(conversationId: Long, limit: Int, beforeId: Long?): ChatsGetMessagesResponse =
 			ChatsGetMessagesResponse.Success(latestMessages, nextBeforeId = null, peerLastReadMessageId = null)
 		override suspend fun getMessagesAround(conversationId: Long, anchorId: Long, olderLimit: Int, newerLimit: Int): ChatsGetMessagesAroundResponse = throw NotImplementedError()
 		override suspend fun deleteMessage(conversationId: Long, messageId: Long): ChatsDeleteMessageResponse = throw NotImplementedError()
-		override suspend fun deleteMessagesBatch(conversationId: Long, messageIds: List<Long>): me.floow.domain.api.models.ChatsDeleteMessagesBatchResponse = throw NotImplementedError()
+		var batchResponse: me.floow.domain.api.models.ChatsDeleteMessagesBatchResponse =
+            me.floow.domain.api.models.ChatsDeleteMessagesBatchResponse.Error
+        override suspend fun deleteMessagesBatch(conversationId: Long, messageIds: List<Long>) = batchResponse
 		override suspend fun updateMessage(conversationId: Long, messageId: Long, text: String): ChatsUpdateMessageResponse = throw NotImplementedError()
 		override suspend fun getPinnedMessages(conversationId: Long, limit: Int): ChatsGetPinnedMessagesResponse = throw NotImplementedError()
 		override suspend fun pinMessage(conversationId: Long, messageId: Long): ChatsPinMessageResponse = throw NotImplementedError()
@@ -187,8 +205,12 @@ class ChatsRepositoryIdempotencyTest {
 		override suspend fun getOutgoingCommand(clientMessageId: String): DirectChatOutboxCommand? {
 			return outboxCommand?.takeIf { it.clientMessageId == clientMessageId }
 		}
+		override fun observeNextTextOutgoingAttempt(): Flow<Long?> =
+			flowOf(outboxCommand?.takeUnless { it.state == DirectChatOutboxState.SENT || it.state == DirectChatOutboxState.CANCELLED }?.nextAttemptAt)
 		override suspend fun getDueOutgoingCommands(now: Long, limit: Int): List<DirectChatOutboxCommand> =
-			listOfNotNull(outboxCommand)
+			listOfNotNull(outboxCommand?.takeIf {
+				it.nextAttemptAt <= now && it.state != DirectChatOutboxState.SENT && it.state != DirectChatOutboxState.CANCELLED
+			})
 		override suspend fun markOutgoingSending(clientMessageId: String, now: Long): DirectChatOutboxCommand? {
 			outboxCommand = outboxCommand?.copy(state = DirectChatOutboxState.SENDING, updatedAt = now)
 			stubbedExistingMessage = stubbedExistingMessage?.copy(deliveryStatus = MessageDeliveryStatus.SENDING)
@@ -234,7 +256,8 @@ class ChatsRepositoryIdempotencyTest {
 		}
 		override suspend fun updateMessageDeliveryStatus(conversationId: Long, messageId: Long, deliveryStatus: me.floow.domain.models.MessageDeliveryStatus) = throw NotImplementedError()
 		override suspend fun deleteMessage(conversationId: Long, messageId: Long) {}
-		override suspend fun deleteMessages(conversationId: Long, messageIds: List<Long>) {}
+		val deleted = mutableListOf<Long>()
+        override suspend fun deleteMessages(conversationId: Long, messageIds: List<Long>) { deleted.addAll(messageIds) }
 		override suspend fun updateMessageDeliveryStatusByClientMessageId(conversationId: Long, clientMessageId: String, deliveryStatus: me.floow.domain.models.MessageDeliveryStatus) = throw NotImplementedError()
 		override suspend fun clear() = throw NotImplementedError()
 	}
@@ -262,7 +285,83 @@ class ChatsRepositoryIdempotencyTest {
 		outgoingRetryScheduler = stubRetryScheduler
 	)
 
+	private class SessionAuth : AuthenticationManager {
+		override val authenticationStateFlow = MutableStateFlow<AuthState>(AuthState.NoIdToken)
+		override suspend fun handleGoogleOAuthCode(code: String) = Unit
+		override suspend fun getAuthTokenOrNull(): String? =
+			((authenticationStateFlow.value as? AuthState.HasResult)?.authenticationResult as? AuthenticationResult.Success)?.token
+		override fun getSelfUserIdOrNull(): String? =
+			((authenticationStateFlow.value as? AuthState.HasResult)?.authenticationResult as? AuthenticationResult.Success)?.token
+		override fun saveSelfUserId(userId: String) = Unit
+		override fun isSignedIn(): Boolean = getSelfUserIdOrNull() != null
+		override fun hasPendingRegistration(): Boolean = false
+		override fun getPendingRegistrationTokenOrNull(): String? = null
+		override fun getPendingRegistrationInitialDataOrNull(): PendingRegistrationInitialData? = null
+		override suspend fun startGoogleAuthentication() = Unit
+		override suspend fun writeAuthToken(token: String) {
+			authenticationStateFlow.value = AuthState.HasResult(AuthenticationResult.Success(token, false))
+		}
+		override suspend fun clearPendingRegistration() = Unit
+		override suspend fun clearAuth() { authenticationStateFlow.value = AuthState.NoIdToken }
+	}
+
 	@Test
+	fun oneSharedRealtimeStreamClosesAtLogoutAndReopensForNextAccount() = runBlocking {
+		withTimeout(5_000) {
+			val auth = SessionAuth()
+			val opened = Channel<String>(Channel.UNLIMITED)
+			val closed = Channel<String>(Channel.UNLIMITED)
+			val transport = object : ChatsRealtimeApi by stubRealtimeApi {
+				override fun subscribeAllConversations(afterSeq: Long, replayLimit: Int): Flow<ChatsRealtimeEvent> = flow {
+					val account = requireNotNull(auth.getAuthTokenOrNull())
+					opened.trySend(account)
+					try { awaitCancellation() } finally { closed.trySend(account) }
+				}
+			}
+			val subject = ChatsRepositoryImpl(stubLogger, mockChatsApi, transport, mockLocalStore, stubRetryScheduler,
+				authenticationManager = auth)
+			val first = launch(start = CoroutineStart.UNDISPATCHED) { subject.subscribeAllConversations(0, 200).collect {} }
+			val second = launch(start = CoroutineStart.UNDISPATCHED) { subject.subscribeAllConversations(0, 200).collect {} }
+			try {
+				assertTrue(opened.tryReceive().isFailure)
+				auth.writeAuthToken("account-a")
+				assertEquals("account-a", opened.receive())
+				auth.clearAuth()
+				subject.stopAccountWork()
+				assertEquals("account-a", closed.receive())
+				assertTrue(opened.tryReceive().isFailure)
+				auth.writeAuthToken("account-b")
+				assertEquals("account-b", opened.receive())
+				auth.clearAuth()
+				subject.stopAccountWork()
+				assertEquals("account-b", closed.receive())
+				assertTrue(opened.tryReceive().isFailure)
+				// Reuse the same synthetic token without waiting for logout emission delivery.
+				auth.writeAuthToken("account-b")
+				assertEquals("account-b", opened.receive())
+				auth.clearAuth()
+				subject.stopAccountWork()
+				assertEquals("account-b", closed.receive())
+			} finally {
+				first.cancel()
+				second.cancel()
+			}
+		}
+	}
+
+	@Test
+    fun batchDeleteOnlyRemovesConfirmedRequestedMessages() = runBlocking {
+        val ids = listOf(5L, 6L)
+        repository.deleteMessagesBatch(1L, ids)
+        assertTrue(mockLocalStore.deleted.isEmpty())
+        mockChatsApi.batchResponse = me.floow.domain.api.models.ChatsDeleteMessagesBatchResponse.Success(
+            deletedMessageIds = listOf(6L, 99L), readState = null,
+        )
+        repository.deleteMessagesBatch(1L, ids)
+        assertEquals(listOf(6L), mockLocalStore.deleted)
+    }
+
+    @Test
 	fun `sendMessage resolves HTTP 409 Conflict through server message with same client id`() = runBlocking {
 		// Given
 		val conversationId = 1L
@@ -313,6 +412,93 @@ class ChatsRepositoryIdempotencyTest {
 		assertEquals(MessageDeliveryStatus.SENT, lastValue.deliveryStatus)
 		assertEquals(clientMessageId, lastValue.clientMessageId)
 	}
+
+	@Test
+	fun offlineSendRemainsFailedAndRestartsWithSameKeyAfterDeadline() = runBlocking {
+		val id = "persistent-client-id"
+		val response = repository.sendMessage(4L, "queued", id, 11L) as GetDataResponse.Success<DirectChatMessage>
+		assertTrue(response.data.id <= 0L)
+		assertEquals(MessageDeliveryStatus.FAILED, response.data.deliveryStatus)
+		assertTrue(mockLocalStore.upsertedMessage == null)
+		val failed = requireNotNull(mockLocalStore.outboxCommand)
+		assertEquals(DirectChatOutboxState.FAILED, failed.state)
+		assertEquals(1, failed.attemptCount)
+		assertTrue(failed.nextAttemptAt > failed.updatedAt)
+
+		// Same persistent store, new repository (no in-memory sender state survives).
+		val restarted = ChatsRepositoryImpl(stubLogger, mockChatsApi, stubRealtimeApi, mockLocalStore, stubRetryScheduler)
+		mockLocalStore.outboxCommand = failed.copy(nextAttemptAt = Long.MAX_VALUE)
+		restarted.flushPendingOutgoingMessages()
+		assertEquals(listOf(id), mockChatsApi.sentClientIds)
+
+		mockLocalStore.outboxCommand = failed.copy(nextAttemptAt = 0)
+		// Simulate a commit whose response was lost: retry gives 409, then lookup gives the stored row.
+		mockChatsApi.sendResponse = ChatsSendMessageResponse.Conflict(null)
+		mockChatsApi.latestMessages = listOf(serverMessage(id))
+		restarted.flushPendingOutgoingMessages()
+		assertEquals(listOf(id, id), mockChatsApi.sentClientIds)
+		assertEquals(11L, mockChatsApi.lastReplyId)
+		assertEquals(123L, mockLocalStore.upsertedMessage?.id)
+		assertEquals(DirectChatOutboxState.SENT, mockLocalStore.outboxCommand?.state)
+		restarted.flushPendingOutgoingMessages()
+		assertEquals(2, mockChatsApi.sentClientIds.size)
+	}
+
+	@Test
+	fun successEnvelopeWithMismatchedServerRowCannotAcknowledgeText() = runBlocking {
+		mockChatsApi.sendResponse = ChatsSendMessageResponse.Success(serverMessage("other-key"), deduped = false)
+		val response = repository.sendMessage(4L, "queued", "expected-key", null) as GetDataResponse.Success<DirectChatMessage>
+		assertEquals(MessageDeliveryStatus.FAILED, response.data.deliveryStatus)
+		assertTrue(mockLocalStore.upsertedMessage == null)
+	}
+
+	@Test
+	fun missingClientIdIsBoundOnlyToCorrelatedSuccessOrExactKeyLookup() = runBlocking {
+		val auth = SessionAuth().also { it.writeAuthToken("self") }
+		val valid = serverMessage("unused").copy(clientMessageId = null)
+		val cases = listOf(
+			Triple(ChatsSendMessageResponse.Success(valid, deduped = false), null, true),
+			Triple(ChatsSendMessageResponse.Success(valid.copy(sender = valid.sender.copy(id = "peer")), deduped = false), null, false),
+			Triple(ChatsSendMessageResponse.Success(valid.copy(replyToMessageId = null), deduped = false), null, false),
+			Triple(ChatsSendMessageResponse.Success(valid.copy(text = "different"), deduped = false), null, false),
+			Triple(ChatsSendMessageResponse.Success(valid.copy(id = -1), deduped = false), null, false),
+			Triple(ChatsSendMessageResponse.Success(valid.copy(conversationId = 5), deduped = false), null, false),
+			Triple(ChatsSendMessageResponse.Conflict(valid), null, false),
+			Triple(ChatsSendMessageResponse.Conflict(valid), valid, true),
+		)
+		for ((reply, resolved, expectSent) in cases) {
+			val store = FakeDirectChatsLocalStore()
+			val transport = object : ChatsApi by FakeChatsApi() {
+				override suspend fun sendMessage(conversationId: Long, text: String, clientMessageId: String?, replyToMessageId: Long?) = reply
+				override suspend fun getMessageByClientMessageId(conversationId: Long, clientMessageId: String): ChatsGetMessageByClientMessageIdResponse {
+					assertEquals("key", clientMessageId)
+					assertEquals(4L, conversationId)
+					return resolved?.let { ChatsGetMessageByClientMessageIdResponse.Success(it) }
+						?: ChatsGetMessageByClientMessageIdResponse.NotFound
+				}
+			}
+			val subject = ChatsRepositoryImpl(stubLogger, transport, stubRealtimeApi, store, stubRetryScheduler, authenticationManager = auth)
+			val result = subject.sendMessage(4, " queued ", "key", 11) as GetDataResponse.Success<DirectChatMessage>
+			assertEquals(if (expectSent) MessageDeliveryStatus.SENT else MessageDeliveryStatus.FAILED, result.data.deliveryStatus)
+			assertEquals("key", result.data.clientMessageId)
+			assertEquals(expectSent, result.data.id > 0L)
+		}
+	}
+
+	private fun serverMessage(clientId: String) = ChatMessageItem(
+		id = 123L,
+		conversationId = 4L,
+		sender = ChatUserItem("self", null, null, null),
+		text = "queued",
+		clientMessageId = clientId,
+		replyToMessageId = 11L,
+		replyToMessageText = null,
+		isPinned = false,
+		pinnedAt = null,
+		pinnedByUserId = null,
+		createdAt = 100L,
+		updatedAt = 100L,
+	)
 
 	@Test
 	fun `storeOutgoingOptimisticMessage with media enqueues media command in local store`() = runBlocking {

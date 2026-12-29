@@ -9,7 +9,11 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.graphics.Matrix
+import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
@@ -17,6 +21,8 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 
 data class ViewerImageGeometry(
     val layoutRect: Rect,
@@ -34,7 +40,10 @@ fun ViewerImageRenderer(
     cornerRadiusPx: Float = 0f,
     rotationZ: Float = 0f,
     alpha: Float = 1f,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    sourceShape: Shape? = null,
+    sourceShapeReferenceSize: Size? = null,
+    outsideShapeAlpha: Float = 1f,
 ) {
     if (
         geometry.layoutRect.width <= 0f ||
@@ -44,6 +53,19 @@ fun ViewerImageRenderer(
     ) return
 
     val reusablePath = remember { Path() }
+    val transform = remember { Matrix() }
+    val density = LocalDensity.current
+    val direction = LocalLayoutDirection.current
+    val sourcePath = remember(sourceShape, sourceShapeReferenceSize, density, direction) {
+        if (sourceShape == null || sourceShapeReferenceSize == null) null
+        else Path().apply {
+            when (val outline = sourceShape.createOutline(sourceShapeReferenceSize, direction, density)) {
+                is Outline.Rectangle -> addRect(outline.rect)
+                is Outline.Rounded -> addRoundRect(outline.roundRect)
+                is Outline.Generic -> addPath(outline.path)
+            }
+        }
+    }
 
     Canvas(
         modifier = modifier
@@ -53,40 +75,39 @@ fun ViewerImageRenderer(
         val layout = geometry.layoutRect
         val draw = geometry.drawRect
 
+        val drawImage = { opacity: Float ->
+            translate(left = draw.left, top = draw.top) {
+                with(painter) { draw(size = Size(draw.width, draw.height), alpha = opacity) }
+            }
+        }
         val renderBlock = {
-            if (cornerRadiusPx > 0.5f) {
-                reusablePath.rewind()
-                reusablePath.addRoundRect(
-                    RoundRect(
-                        rect = layout,
-                        cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx)
-                    )
-                )
-                clipPath(reusablePath) {
-                    translate(left = draw.left, top = draw.top) {
-                        with(painter) {
-                            draw(
-                                size = Size(draw.width, draw.height),
-                                alpha = 1f
-                            )
+            when {
+                sourcePath != null && sourceShapeReferenceSize != null && outsideShapeAlpha < 1f -> {
+                    // Carry the original star outline at uniform scale. Only the photo's
+                    // viewport changes aspect, so neither the pixels nor the frame stretch.
+                    val scale = minOf(layout.width / sourceShapeReferenceSize.width, layout.height / sourceShapeReferenceSize.height)
+                    val maskWidth = sourceShapeReferenceSize.width * scale
+                    val maskHeight = sourceShapeReferenceSize.height * scale
+                    transform.reset()
+                    transform.translate(layout.center.x - maskWidth / 2f, layout.center.y - maskHeight / 2f)
+                    transform.scale(scale, scale)
+                    reusablePath.rewind()
+                    reusablePath.addPath(sourcePath)
+                    reusablePath.transform(transform)
+                    clipRect(layout.left, layout.top, layout.right, layout.bottom) {
+                        clipPath(reusablePath) { drawImage(1f) }
+                        if (outsideShapeAlpha > 0f) {
+                            clipPath(reusablePath, ClipOp.Difference) { drawImage(outsideShapeAlpha) }
                         }
                     }
                 }
-            } else {
-                clipRect(
-                    left = layout.left,
-                    top = layout.top,
-                    right = layout.right,
-                    bottom = layout.bottom
-                ) {
-                    translate(left = draw.left, top = draw.top) {
-                        with(painter) {
-                            draw(
-                                size = Size(draw.width, draw.height),
-                                alpha = 1f
-                            )
-                        }
-                    }
+                cornerRadiusPx > 0.5f -> {
+                    reusablePath.rewind()
+                    reusablePath.addRoundRect(RoundRect(layout, CornerRadius(cornerRadiusPx)))
+                    clipPath(reusablePath) { drawImage(1f) }
+                }
+                else -> {
+                    clipRect(layout.left, layout.top, layout.right, layout.bottom) { drawImage(1f) }
                 }
             }
         }

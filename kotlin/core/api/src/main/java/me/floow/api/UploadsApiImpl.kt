@@ -115,40 +115,28 @@ class UploadsApiImpl(
 			runCatching { ContentType.parse(contentType) }.getOrElse { resolveMimeFromPath(uploadUrl) }
 		}
 
-		val maxAttempts = 3
-		var currentDelayMs = 500L
-		for (attempt in 1..maxAttempts) {
-			val success = safeApiCall(errorResponse = false) {
-				val response = httpClient.put(uploadUrl) {
-					timeout { requestTimeoutMillis = 5 * 60_000L; socketTimeoutMillis = 60_000L }
-					contentType(parsedContentType)
-					headers {
-						set(HttpHeaders.ContentType, parsedContentType.toString())
-						set(HttpHeaders.ContentLength, bytes.size.toString())
-					}
-					setBody(bytes)
+		return safeApiCall(errorResponse = false) {
+			val response = httpClient.put(uploadUrl) {
+				timeout { requestTimeoutMillis = 5 * 60_000L; socketTimeoutMillis = 60_000L }
+				contentType(parsedContentType)
+				headers {
+					set(HttpHeaders.ContentType, parsedContentType.toString())
+					set(HttpHeaders.ContentLength, bytes.size.toString())
 				}
-
-				logger.logKtorRequest("UploadsApiImpl uploadFile attempt=$attempt", response.call.request)
-
-				if (!response.status.isSuccess()) {
-					val bodyText = response.bodyAsText()
-					logger.logFailureResponse("UploadsApiImpl uploadFile attempt=$attempt", response.status, bodyText)
-					return@safeApiCall false
-				}
-
-				onProgress?.invoke(1f)
-				return@safeApiCall true
+				setBody(bytes)
 			}
 
-			if (success) return true
-			if (attempt < maxAttempts) {
-				logger.d("UploadsApiImpl", "uploadFile retry attempt=$attempt failed, backoff ${currentDelayMs}ms")
-				kotlinx.coroutines.delay(currentDelayMs)
-				currentDelayMs *= 2
+			logger.logKtorRequest("UploadsApiImpl uploadFile", response.call.request)
+
+			if (!response.status.isSuccess()) {
+				val bodyText = response.bodyAsText()
+				logger.logFailureResponse("UploadsApiImpl uploadFile", response.status, bodyText)
+				return@safeApiCall false
 			}
+
+			onProgress?.invoke(1f)
+			return@safeApiCall true
 		}
-		return false
 	}
 
 	override suspend fun uploadFilePath(
@@ -169,75 +157,63 @@ class UploadsApiImpl(
 		}
 
 		val totalBytes = fileReader.length
-		val maxAttempts = 3
-		var currentDelayMs = 500L
+		return safeApiCall(errorResponse = false) {
+			val content = object : OutgoingContent.WriteChannelContent() {
+				override val contentLength: Long = totalBytes
+				override val contentType: ContentType = parsedContentType
 
-		for (attempt in 1..maxAttempts) {
-			val success = safeApiCall(errorResponse = false) {
-				val content = object : OutgoingContent.WriteChannelContent() {
-					override val contentLength: Long = totalBytes
-					override val contentType: ContentType = parsedContentType
+				override suspend fun writeTo(channel: ByteWriteChannel) {
+					val stream = checkNotNull(fileReader.openStream()) { "Upload source is unavailable" }
+					try {
+						val buffer = ByteArray(256 * 1024)
+						var totalWritten = 0L
+						var unwrittenSinceFlush = 0L
+						while (true) {
+							val read = stream.read(buffer)
+							if (read <= 0) break
+							totalWritten += read
+							check(totalWritten <= totalBytes) { "Upload source changed" }
+							channel.writeFully(buffer, 0, read)
+							unwrittenSinceFlush += read
 
-					override suspend fun writeTo(channel: ByteWriteChannel) {
-						val stream = fileReader.openStream() ?: return
-						try {
-							val buffer = ByteArray(256 * 1024)
-							var totalWritten = 0L
-							var unwrittenSinceFlush = 0L
-							while (true) {
-								val read = stream.read(buffer)
-								if (read <= 0) break
-								channel.writeFully(buffer, 0, read)
-								totalWritten += read
-								unwrittenSinceFlush += read
-
-								if (unwrittenSinceFlush >= 1024 * 1024) {
-									channel.flush()
-									unwrittenSinceFlush = 0L
-								}
-
-								if (totalBytes > 0L) {
-									val fraction = (totalWritten.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
-									onProgress?.invoke(fraction)
-								}
+							if (unwrittenSinceFlush >= 1024 * 1024) {
+								channel.flush()
+								unwrittenSinceFlush = 0L
 							}
-							channel.flush()
-						} finally {
-							stream.close()
+
+							if (totalBytes > 0L) {
+								val fraction = (totalWritten.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+								onProgress?.invoke(fraction)
+							}
 						}
+						channel.flush()
+					} finally {
+						stream.close()
 					}
 				}
-
-				val response = httpClient.put(uploadUrl) {
-					timeout { requestTimeoutMillis = 5 * 60_000L; socketTimeoutMillis = 60_000L }
-					contentType(parsedContentType)
-					headers {
-						set(HttpHeaders.ContentType, parsedContentType.toString())
-						set(HttpHeaders.ContentLength, totalBytes.toString())
-					}
-					setBody(content)
-				}
-
-				logger.logKtorRequest("UploadsApiImpl uploadFilePath attempt=$attempt", response.call.request)
-
-				if (!response.status.isSuccess()) {
-					val bodyText = response.bodyAsText()
-					logger.logFailureResponse("UploadsApiImpl uploadFilePath attempt=$attempt", response.status, bodyText)
-					return@safeApiCall false
-				}
-
-				onProgress?.invoke(1f)
-				return@safeApiCall true
 			}
 
-			if (success) return true
-			if (attempt < maxAttempts) {
-				logger.d("UploadsApiImpl", "uploadFilePath retry attempt=$attempt failed, backoff ${currentDelayMs}ms")
-				kotlinx.coroutines.delay(currentDelayMs)
-				currentDelayMs *= 2
+			val response = httpClient.put(uploadUrl) {
+				timeout { requestTimeoutMillis = 5 * 60_000L; socketTimeoutMillis = 60_000L }
+				contentType(parsedContentType)
+				headers {
+					set(HttpHeaders.ContentType, parsedContentType.toString())
+					set(HttpHeaders.ContentLength, totalBytes.toString())
+				}
+				setBody(content)
 			}
+
+			logger.logKtorRequest("UploadsApiImpl uploadFilePath", response.call.request)
+
+			if (!response.status.isSuccess()) {
+				val bodyText = response.bodyAsText()
+				logger.logFailureResponse("UploadsApiImpl uploadFilePath", response.status, bodyText)
+				return@safeApiCall false
+			}
+
+			onProgress?.invoke(1f)
+			return@safeApiCall true
 		}
-		return false
 	}
 
 	private fun resolveMimeFromPath(path: String): ContentType {

@@ -1,11 +1,19 @@
 package me.floow.shared
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.uikit.ComposeUIViewControllerDelegate
+import androidx.compose.ui.uikit.LocalUIViewController
 import androidx.compose.ui.window.ComposeUIViewController
+import me.floow.uikit.theme.LocalIosStatusBarOverride
+import platform.UIKit.UIStatusBarStyleDarkContent
+import platform.UIKit.UIStatusBarStyleLightContent
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
 import coil3.network.ktor3.KtorNetworkFetcherFactory
+import kotlinx.cinterop.ExperimentalForeignApi
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import me.floow.app.FlowApp
@@ -46,6 +54,7 @@ private fun registerIosLifecycleObservers() {
     }
 }
 
+@OptIn(ExperimentalComposeUiApi::class, ExperimentalForeignApi::class)
 fun MainViewController(): UIViewController {
     println("==> [Flow] MainViewController called")
     try {
@@ -75,7 +84,7 @@ fun MainViewController(): UIViewController {
                 .diskCache {
                     DiskCache.Builder()
                         .directory(diskCachePath)
-                        .maxSizeBytes(256L * 1024L * 1024L)
+                        .maxSizeBytes(me.floow.domain.media.MediaCacheBudget.IMAGES_BYTES)
                         .build()
                 }
                 .build()
@@ -85,7 +94,28 @@ fun MainViewController(): UIViewController {
         println("==> [Flow CRASH in setup]: ${t.message}")
         t.printStackTrace()
     }
-    return ComposeUIViewController {
-        FlowApp()
+    var statusBarOverride: Long? = null
+    return ComposeUIViewController(configure = {
+        delegate = object : ComposeUIViewControllerDelegate {
+            override val preferredStatusBarStyle: Long?
+                get() = statusBarOverride
+        }
+    }) {
+        val statusBarController = LocalUIViewController.current
+        CompositionLocalProvider(
+            LocalIosStatusBarOverride provides { darkIcons ->
+                val style = when (darkIcons) {
+                    true -> UIStatusBarStyleDarkContent
+                    false -> UIStatusBarStyleLightContent
+                    null -> null
+                }
+                if (statusBarOverride != style) {
+                    statusBarOverride = style
+                    statusBarController.setNeedsStatusBarAppearanceUpdate()
+                }
+            },
+        ) {
+            FlowApp()
+        }
     }
 }

@@ -4,12 +4,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import me.floow.domain.auth.AuthTokenState
-import me.floow.domain.auth.AuthTokens
-import me.floow.domain.auth.TokenStorage
 
-typealias AuthTokens = AuthTokens
-typealias AuthTokenState = AuthTokenState
-typealias TokenStorage = TokenStorage
+typealias AuthTokens = me.floow.domain.auth.AuthTokens
+typealias TokenStorage = me.floow.domain.auth.TokenStorage
 
 class InMemoryTokenStorage(
     initialTokens: AuthTokens? = null,
@@ -30,9 +27,13 @@ class InMemoryTokenStorage(
     override suspend fun saveTokens(accessToken: String, refreshToken: String?) {
         val tokens = AuthTokens(accessToken = accessToken, refreshToken = refreshToken)
         currentTokens = tokens
-        currentUserId = JwtPayloadParser.extractUserId(accessToken) ?: currentUserId
+        currentUserId = JwtPayloadParser.extractUserId(accessToken)
         _authState.value = AuthTokenState.Authenticated(tokens)
     }
+
+    private var cleanupPending = false
+    override fun hasPendingAccountCleanup(): Boolean = cleanupPending
+    override suspend fun setPendingAccountCleanup(pending: Boolean) { cleanupPending = pending }
 
     override suspend fun clearTokens() {
         currentTokens = null

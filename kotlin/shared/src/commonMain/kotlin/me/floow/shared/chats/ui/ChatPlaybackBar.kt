@@ -131,21 +131,21 @@ private fun ChatPlaybackBar(
             .background(colors.surfaceContainerHigh),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().height(44.dp),
+            modifier = Modifier.fillMaxWidth().height(FlowIconSize.Control),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = onPlayPause, modifier = Modifier.size(44.dp)) {
+            IconButton(onClick = onPlayPause, modifier = Modifier.size(FlowIconSize.Control)) {
                 Icon(
                     if (isPlaying) me.floow.assetboard.shared.AssetIconsFilledPause else me.floow.assetboard.shared.AssetIconsFilledPlayArrow,
                     contentDescription = stringResource(
                         if (isPlaying) Res.string.chat_playback_pause else Res.string.chat_playback_play,
                     ),
                     tint = colors.primary,
-                    modifier = Modifier.size(FlowIconSize.Default),
+                    modifier = Modifier.size(FlowIconSize.Compact),
                 )
             }
             Box(
-                modifier = Modifier.weight(1f).height(44.dp).clickable(onClick = onOpenMessage),
+                modifier = Modifier.weight(1f).height(FlowIconSize.Control).clickable(onClick = onOpenMessage),
                 contentAlignment = Alignment.CenterStart,
             ) {
                 Text(
@@ -157,7 +157,7 @@ private fun ChatPlaybackBar(
                 )
             }
             Box(
-                modifier = Modifier.size(48.dp, 44.dp)
+                modifier = Modifier.size(48.dp, FlowIconSize.Control)
                     .clickable(role = Role.Button, onClick = onChangeSpeed)
                     .semantics { contentDescription = speedDescription },
                 contentAlignment = Alignment.Center,
@@ -171,12 +171,12 @@ private fun ChatPlaybackBar(
                         .padding(horizontal = 7.dp, vertical = 3.dp),
                 )
             }
-            IconButton(onClick = onClose, modifier = Modifier.size(44.dp)) {
+            IconButton(onClick = onClose, modifier = Modifier.size(FlowIconSize.Control)) {
                 Icon(
                     me.floow.assetboard.shared.AssetIconsFilledClose,
                     contentDescription = stringResource(Res.string.chat_playback_close),
                     tint = colors.onSurfaceVariant,
-                    modifier = Modifier.size(FlowIconSize.Default),
+                    modifier = Modifier.size(FlowIconSize.Compact),
                 )
             }
         }

@@ -1,9 +1,6 @@
 package me.floow.shared.media.ui
 
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -48,44 +45,6 @@ import platform.Foundation.NSNotificationCenter
 import platform.UIKit.UIView
 import platform.UIKit.UIColor
 import platform.darwin.NSObject
-
-@Composable
-actual fun NativeCameraRecordingPreview(
-    isRecording: Boolean,
-    modifier: Modifier
-) {
-    val infiniteTransition = rememberInfiniteTransition(label = "recording_pulse_ios")
-    val borderAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.4f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(600),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "border_alpha_ios"
-    )
-
-    val borderColor = if (isRecording) {
-        Color(0xFFFF3B30).copy(alpha = borderAlpha)
-    } else {
-        Color.White.copy(alpha = 0.3f)
-    }
-
-    Box(
-        modifier = modifier
-            .clip(CircleShape)
-            .background(Color(0xFF1C1C1E))
-            .border(3.dp, borderColor, CircleShape),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            imageVector = me.floow.assetboard.shared.AssetIconsFilledVideocam,
-            contentDescription = "Camera Preview",
-            tint = Color.White.copy(alpha = 0.7f),
-            modifier = Modifier.size(48.dp)
-        )
-    }
-}
 
 @OptIn(ExperimentalForeignApi::class)
 private class IosVideoCircleContainerView : UIView(frame = platform.CoreGraphics.CGRectZero.readValue()) {

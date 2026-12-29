@@ -1,5 +1,9 @@
 package me.floow.data.repos
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import me.floow.domain.auth.AccountWork
 import me.floow.domain.api.FeedApi
 import me.floow.domain.api.models.GetFeedResponse
 import me.floow.domain.api.models.RecordSwipeResponse
@@ -21,11 +25,28 @@ import me.floow.domain.values.util.RawValueObjectCreate
 class FeedRepositoryImpl(
 	private val logger: Logger,
 	private val feedApi: FeedApi,
+	private val accountWork: AccountWork,
 ) : FeedRepository {
 	private val buffer = ArrayDeque<FeedPost>()
+	private val bufferLock = Mutex()
+	private var bufferOwner: AccountWork.Session? = null
 
 	@OptIn(RawValueObjectCreate::class)
 	override suspend fun getNextPosts(limit: Int): GetDataResponse<List<FeedPost>> {
+		val session = accountWork.currentSession() ?: throw CancellationException("No authenticated session")
+		return accountWork.run(session) {
+			bufferLock.withLock {
+				accountWork.ensureCurrent()
+				if (bufferOwner != session) {
+					buffer.clear()
+					bufferOwner = session
+				}
+				loadNextPosts(limit)
+			}
+		}
+	}
+
+	private suspend fun loadNextPosts(limit: Int): GetDataResponse<List<FeedPost>> {
 		val requestedLimit = limit.coerceAtLeast(1)
 		logger.d("FeedRepositoryImpl.getNextPosts", "Loading next $requestedLimit posts")
 
@@ -38,7 +59,9 @@ class FeedRepositoryImpl(
 		}
 
 		val fetchLimit = maxOf(requestedLimit - result.size, 10)
-		return when (val resp = feedApi.getFeed(limit = fetchLimit)) {
+		val resp = feedApi.getFeed(limit = fetchLimit)
+		accountWork.ensureCurrent()
+		return when (resp) {
 			is GetFeedResponse.Success -> {
 				val mapped = resp.items.map(::mapToFeedPost)
 				if (mapped.isEmpty() && result.isEmpty()) {
@@ -96,31 +119,36 @@ class FeedRepositoryImpl(
 				commentsCount = item.commentsCount,
 				commentersPreview = item.commentersPreview
 			),
-			reason = item.reason
+			reason = item.reason,
+			impressionId = item.impressionId
 		)
 	}
 	
-	override suspend fun recordSwipe(postId: String, isLiked: Boolean): UpdateDataResponse {
+	override suspend fun recordSwipe(postId: String, isLiked: Boolean, clientActionId: String?): UpdateDataResponse = accountWork.run {
 		logger.d("FeedRepositoryImpl.recordSwipe", "Recording swipe for post $postId, liked: $isLiked")
 		
-		return when (feedApi.recordSwipe(postId = postId, isLiked = isLiked)) {
+		when (feedApi.recordSwipe(postId = postId, isLiked = isLiked, clientActionId = clientActionId)) {
 			RecordSwipeResponse.Success -> UpdateDataResponse.Success()
 			RecordSwipeResponse.Rejected -> UpdateDataResponse.Failure(FailureError.SwipeRejected)
 			RecordSwipeResponse.Error -> UpdateDataResponse.Failure(FailureError.Other)
 		}
 	}
 
-	override suspend fun undoSwipe(postId: String): UpdateDataResponse {
+	override suspend fun undoSwipe(postId: String, clientActionId: String?): UpdateDataResponse = accountWork.run {
 		logger.d("FeedRepositoryImpl.undoSwipe", "Undo swipe for post $postId")
 
-		return when (feedApi.undoSwipe(postId = postId)) {
+		when (feedApi.undoSwipe(postId = postId, clientActionId = clientActionId)) {
 			RecordSwipeResponse.Success -> UpdateDataResponse.Success()
 			RecordSwipeResponse.Rejected -> UpdateDataResponse.Failure(FailureError.SwipeRejected)
 			RecordSwipeResponse.Error -> UpdateDataResponse.Failure(FailureError.Other)
 		}
 	}
 
-	override fun clearSession() {
-		buffer.clear()
+	override suspend fun markShown(impressionId: String, shownAtMillis: Long?): UpdateDataResponse = accountWork.run {
+		when (feedApi.markShown(impressionId, shownAtMillis)) {
+			RecordSwipeResponse.Success -> UpdateDataResponse.Success()
+			RecordSwipeResponse.Rejected -> UpdateDataResponse.Failure(FailureError.SwipeRejected)
+			RecordSwipeResponse.Error -> UpdateDataResponse.Failure(FailureError.Other)
+		}
 	}
 }

@@ -62,6 +62,7 @@ fun FeedRoute(
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             routeStateHolder.onFeedScreenHidden()
+            if (stateHolder == null) routeStateHolder.dispose()
         }
     }
 

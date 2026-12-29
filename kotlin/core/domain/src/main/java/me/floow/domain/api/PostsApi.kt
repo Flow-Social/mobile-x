@@ -12,7 +12,8 @@ interface PostsApi {
 		userId: String,
 		forceNetwork: Boolean = false,
 		limit: Int = 50,
-		offset: Int = 0
+		offset: Int = 0,
+		before: String? = null,
 	): GetUserPostsResponse
 
 	suspend fun createPost(data: CreatePostData): CreatePostResponse

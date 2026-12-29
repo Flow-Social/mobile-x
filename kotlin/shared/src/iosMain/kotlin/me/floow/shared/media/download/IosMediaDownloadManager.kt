@@ -27,12 +27,15 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import me.floow.domain.media.DownloadableMediaType
 import me.floow.domain.media.MediaDownloadController
+import me.floow.domain.media.MediaCacheBudget
 import me.floow.domain.media.MediaDownloadPriority
 import me.floow.domain.media.MediaDownloadState
 import platform.Foundation.NSCachesDirectory
@@ -81,7 +84,8 @@ class IosMediaDownloadManager(
     private val pendingAutoDownloads = linkedMapOf<String, Pair<DownloadableMediaType, Long>>()
     private val downloadLimit = Semaphore(3)
     private val cacheTrimMutex = Mutex()
-    private val fileCacheLimitBytes = 256L * 1024L * 1024L
+    private val fileCacheLimitBytes = MediaCacheBudget.DOWNLOADS_BYTES
+    private var clearingDownloads = false
     private val fileManager = NSFileManager.defaultManager
     private val networkKind = MutableStateFlow(0) // Unknown is deliberately treated as disallowed.
     private val networkMonitor = nw_path_monitor_create().also { monitor ->
@@ -158,15 +162,19 @@ class IosMediaDownloadManager(
         val cleanPath = if (localPath.startsWith("file://")) localPath.removePrefix("file://") else localPath
         if (!isUsableFile(cleanPath)) return
 
-        withJobsLock { activeJobs.remove(url) }?.cancel()
-
         val targetPath = getTargetFilePath(url, mediaType)
-        if (cleanPath != targetPath) {
-            fileManager.removeItemAtPath(targetPath, error = null)
-            fileManager.copyItemAtPath(cleanPath, toPath = targetPath, error = null)
+        val accepted = withJobsLock {
+            if (clearingDownloads) return@withJobsLock false
+            activeJobs.remove(url)?.cancel()
+            if (cleanPath != targetPath && !isUsableFile(targetPath)) {
+                fileManager.removeItemAtPath(targetPath, error = null)
+                fileManager.copyItemAtPath(cleanPath, toPath = targetPath, error = null)
+            }
+            val finalPath = if (isUsableFile(targetPath)) targetPath else cleanPath
+            _states.update { it + (url to MediaDownloadState.Completed(finalPath)) }
+            true
         }
-        val finalPath = if (isUsableFile(targetPath)) targetPath else cleanPath
-        _states.update { it + (url to MediaDownloadState.Completed(finalPath)) }
+        if (!accepted) return
         scope.launch(Dispatchers.IO) { trimFileCache(targetPath) }
     }
 
@@ -272,7 +280,7 @@ class IosMediaDownloadManager(
           }
         }
         val inserted = withJobsLock {
-            if (activeJobs.containsKey(url)) false else { activeJobs[url] = job; true }
+            if (clearingDownloads || activeJobs.containsKey(url)) false else { activeJobs[url] = job; true }
         }
         if (!inserted) { job.cancel(); return }
         _states.update { it + (url to MediaDownloadState.Downloading(0f, 0L, 0L)) }
@@ -292,7 +300,7 @@ class IosMediaDownloadManager(
         // cellular downloads until that status is available from the platform.
         if (!networkAllowsAutoDownload(config)) {
             withJobsLock {
-                if (pendingAutoDownloads.size < 100 || pendingAutoDownloads.containsKey(url)) {
+                if (!clearingDownloads && (pendingAutoDownloads.size < 100 || pendingAutoDownloads.containsKey(url))) {
                     pendingAutoDownloads[url] = mediaType to sizeBytes
                 }
             }
@@ -319,15 +327,40 @@ class IosMediaDownloadManager(
         _states.value = emptyMap()
     }
 
+    override suspend fun downloadCacheSizeBytes(): Long = withContext(Dispatchers.IO) {
+        cacheEntries(includeTemporary = true).sumOf { it.second }
+    }
+
+    override suspend fun clearDownloadCache() = withContext(Dispatchers.IO) {
+        val jobs = withJobsLock {
+            if (clearingDownloads) return@withJobsLock null
+            clearingDownloads = true
+            pendingAutoDownloads.clear()
+            activeJobs.values.toList().also { activeJobs.clear() }
+        } ?: return@withContext
+        try {
+            jobs.forEach { it.cancel() }
+            jobs.joinAll()
+            cacheTrimMutex.withLock {
+                val paths = cacheEntries(includeTemporary = true).map { it.first }
+                paths.forEach { fileManager.removeItemAtPath(it, error = null) }
+                _states.value = emptyMap()
+                check(paths.none { fileManager.fileExistsAtPath(it) }) { "Download cache could not be cleared" }
+            }
+        } finally {
+            withJobsLock { clearingDownloads = false }
+        }
+    }
+
     private fun <T> withJobsLock(block: () -> T): T {
         jobsLock.lock()
         return try { block() } finally { jobsLock.unlock() }
     }
 
-    private suspend fun trimFileCache(keepPath: String) = cacheTrimMutex.withLock {
-        val names = fileManager.contentsOfDirectoryAtPath(cacheBaseDir, error = null) ?: return@withLock
-        val files = names.filterIsInstance<String>()
-            .filter { it.startsWith("media_") && !it.endsWith(".tmp") }
+    private fun cacheEntries(includeTemporary: Boolean): List<Triple<String, Long, Double>> {
+        val names = fileManager.contentsOfDirectoryAtPath(cacheBaseDir, error = null) ?: return emptyList()
+        return names.filterIsInstance<String>()
+            .filter { it.startsWith("media_") && (includeTemporary || !it.endsWith(".tmp")) }
             .mapNotNull { name ->
                 val path = cacheBaseDir + name
                 val attributes = fileManager.attributesOfItemAtPath(path, error = null) ?: return@mapNotNull null
@@ -336,10 +369,17 @@ class IosMediaDownloadManager(
                 val date = (attributes[NSFileModificationDate] as? NSDate)?.timeIntervalSince1970 ?: 0.0
                 Triple(path, size, date)
             }
+    }
+
+    private suspend fun trimFileCache(keepPath: String) = cacheTrimMutex.withLock {
+        val files = cacheEntries(includeTemporary = false)
         var total = files.sumOf { it.second }
-        for ((path, size) in files.sortedBy { it.third }) {
-            if (total <= fileCacheLimitBytes) break
-            if (path != keepPath && fileManager.removeItemAtPath(path, error = null)) total -= size
+        if (total <= fileCacheLimitBytes) return@withLock
+        val target = fileCacheLimitBytes * 7 / 8
+        val queue = me.floow.domain.media.OldestFirst(files.filterNot { it.first == keepPath }, compareBy { it.third })
+        while (total > target) {
+            val (path, size) = queue.pop() ?: break
+            if (fileManager.removeItemAtPath(path, error = null)) total -= size
         }
     }
 

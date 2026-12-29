@@ -8,9 +8,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import kotlinx.cinterop.ExperimentalForeignApi
-import platform.AVFAudio.AVAudioSession
-import platform.AVFAudio.AVAudioSessionCategoryPlayback
-import platform.AVFAudio.AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation
+import me.floow.shared.media.IosAudioSessionOwners
 import platform.AVFAudio.setActive
 import platform.AVFoundation.*
 import platform.CoreMedia.CMTimeGetSeconds
@@ -32,7 +30,10 @@ internal actual class NativeVideoCirclePlayback(private val onPlaybackEnded: (St
     actual fun play(uiKey: String, messageId: Long, source: String, speed: Float) {
         val preparedPlayer = player?.takeIf { activeKey == uiKey && activeSource == source }
         if (preparedPlayer != null) {
-            AVAudioSession.sharedInstance().setActive(true, error = null)
+            if (!IosAudioSessionOwners.acquire(this, IosAudioSessionOwners.Mode.Playback)) {
+                onPlaybackEnded(uiKey)
+                return
+            }
             preparedPlayer.rate = speed
             return
         }
@@ -44,8 +45,10 @@ internal actual class NativeVideoCirclePlayback(private val onPlaybackEnded: (St
             onPlaybackEnded(uiKey)
             return
         }
-        AVAudioSession.sharedInstance().setCategory(AVAudioSessionCategoryPlayback, error = null)
-        AVAudioSession.sharedInstance().setActive(true, error = null)
+        if (!IosAudioSessionOwners.acquire(this, IosAudioSessionOwners.Mode.Playback)) {
+            onPlaybackEnded(uiKey)
+            return
+        }
         val item = AVPlayerItem(uRL = url)
         val newPlayer = AVPlayer(playerItem = item)
         newPlayer.audiovisualBackgroundPlaybackPolicy = AVPlayerAudiovisualBackgroundPlaybackPolicyContinuesIfPossible
@@ -65,6 +68,7 @@ internal actual class NativeVideoCirclePlayback(private val onPlaybackEnded: (St
 
     actual fun pause() {
         player?.pause()
+        IosAudioSessionOwners.release(this)
     }
 
     actual fun stop() {
@@ -72,8 +76,8 @@ internal actual class NativeVideoCirclePlayback(private val onPlaybackEnded: (St
         observers = emptyList()
         player?.let {
             it.pause()
-            AVAudioSession.sharedInstance().setActive(false, withOptions = AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation, error = null)
         }
+        IosAudioSessionOwners.release(this)
         player = null
         activeKey = null
         activeSource = null

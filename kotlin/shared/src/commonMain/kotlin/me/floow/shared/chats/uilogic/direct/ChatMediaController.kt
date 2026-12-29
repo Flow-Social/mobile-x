@@ -18,6 +18,7 @@ import me.floow.domain.utils.Logger
 import me.floow.shared.chats.model.ChatDeliveryState
 import me.floow.shared.chats.model.ChatMessageContent
 import me.floow.shared.chats.model.ChatMessageItemModel
+import me.floow.shared.chats.model.ChatReplyDraft
 import me.floow.shared.chats.model.ChatThreadHeaderModel
 import me.floow.shared.chats.model.VideoUploadState
 import me.floow.shared.chats.ui.currentChatEpochMillis
@@ -50,15 +51,19 @@ class ChatMediaController(
 	val localVideoCircleMessages = LinkedHashMap<String, ChatMessageItemModel>()
 	val localVoiceMessages = LinkedHashMap<String, ChatMessageItemModel>()
 	val localImageMessages = LinkedHashMap<String, ChatMessageItemModel>()
+	private val pendingImageReplies = mutableMapOf<String, ChatReplyDraft>()
 
-	init {
-		mediaOutboxEngine?.tasks?.let { tasksFlow ->
-			scope.launch {
-				tasksFlow.map { tasks ->
-					tasks.filterValues { it.status == MediaOutboxStatus.Sent || it.status == MediaOutboxStatus.Failed }
-				}.distinctUntilChanged().collect(::onMediaOutboxTasksChanged)
-			}
+	private var outboxObservation = mediaOutboxEngine?.tasks?.let { tasksFlow ->
+		scope.launch {
+			tasksFlow.map { tasks ->
+				tasks.filterValues { it.status == MediaOutboxStatus.Sent || it.status == MediaOutboxStatus.Failed }
+			}.distinctUntilChanged().collect(::onMediaOutboxTasksChanged)
 		}
+	}
+
+	fun stopObservingOutbox() {
+		outboxObservation?.cancel()
+		outboxObservation = null
 	}
 
 	fun downloadImage(url: String) {
@@ -103,7 +108,7 @@ class ChatMediaController(
 				val task = tasks[cmid] ?: return@map msg
 				when (task.status) {
 					MediaOutboxStatus.Sent -> {
-						if (msg.deliveryState != ChatDeliveryState.SENT) {
+						if (msg.id > 0L && msg.deliveryState != ChatDeliveryState.SENT && msg.deliveryState != ChatDeliveryState.READ) {
 							hasChanges = true
 							val updatedContent = when (val c = msg.content) {
 								is ChatMessageContent.Image -> c.copy(
@@ -127,7 +132,7 @@ class ChatMediaController(
 						} else msg
 					}
 					MediaOutboxStatus.Failed -> {
-						if (msg.deliveryState != ChatDeliveryState.FAILED) {
+						if (msg.id <= 0L && msg.deliveryState != ChatDeliveryState.FAILED) {
 							hasChanges = true
 							val updatedContent = when (val c = msg.content) {
 								is ChatMessageContent.Image -> c.copy(uploadState = VideoUploadState.Failed)
@@ -181,97 +186,48 @@ class ChatMediaController(
 	}
 
 	fun retryMediaMessage(clientMessageId: String): Boolean {
-		val normalizedClientMessageId = clientMessageId.trim().takeIf(String::isNotEmpty) ?: return false
+		val id = clientMessageId.trim().takeIf(String::isNotEmpty) ?: return false
 		val current = stateFlow.value as? DirectChatScreenState.HasData ?: return false
-		val targetMessage = current.messages.firstOrNull { it.clientMessageId == normalizedClientMessageId }
-			?: localImageMessages[normalizedClientMessageId]
-			?: localVoiceMessages[normalizedClientMessageId]
-			?: localVideoCircleMessages[normalizedClientMessageId]
-			?: return false
-
-		val activeConversationId = current.conversationId.takeIf { it > 0L } ?: return false
-
-		when (val content = targetMessage.content) {
-			is ChatMessageContent.Image -> {
-				markLocalImageUploading(normalizedClientMessageId)
-				val outboxTask = mediaOutboxEngine?.tasks?.value?.get(normalizedClientMessageId)
-				if (outboxTask != null) {
-					mediaOutboxEngine.retry(normalizedClientMessageId)
-				} else {
-					val localPath = content.localPath ?: return false
-					mediaOutboxEngine?.enqueue(
-						clientMessageId = normalizedClientMessageId,
-						conversationId = activeConversationId,
-						filePath = localPath,
-						mimeType = "image/jpeg",
-						width = content.width,
-						height = content.height,
-						caption = targetMessage.text.takeIf(String::isNotBlank),
-						groupId = content.groupId,
-						position = content.position,
-						replyToMessageId = targetMessage.replyToMessageId,
-					)
-				}
-				return true
-			}
-			is ChatMessageContent.Voice -> {
-				markLocalVoiceUploading(normalizedClientMessageId)
-				val outboxTask = mediaOutboxEngine?.tasks?.value?.get(normalizedClientMessageId)
-				if (outboxTask != null) {
-					mediaOutboxEngine.retry(normalizedClientMessageId)
-				} else {
-					val localPath = content.localPath ?: return false
-					mediaOutboxEngine?.enqueue(
-						clientMessageId = normalizedClientMessageId,
-						conversationId = activeConversationId,
-						filePath = localPath,
-						mimeType = "audio/m4a",
-						durationMs = content.durationMs,
-						waveform = content.waveform ?: emptyList(),
-						replyToMessageId = targetMessage.replyToMessageId,
-					)
-				}
-				return true
-			}
-			is ChatMessageContent.VideoCircle -> {
-				markLocalVideoCircleUploading(normalizedClientMessageId)
-				val outboxTask = mediaOutboxEngine?.tasks?.value?.get(normalizedClientMessageId)
-				if (outboxTask != null) {
-					mediaOutboxEngine.retry(normalizedClientMessageId)
-				} else {
-					val localPath = content.localPath ?: return false
-					mediaOutboxEngine?.enqueue(
-						clientMessageId = normalizedClientMessageId,
-						conversationId = activeConversationId,
-						filePath = localPath,
-						mimeType = "video/mp4",
-						durationMs = content.durationMs,
-						width = content.width,
-						height = content.height,
-						replyToMessageId = targetMessage.replyToMessageId,
-					)
-				}
-				return true
-			}
+		val engine = mediaOutboxEngine ?: return false
+		val target = current.messages.firstOrNull { it.clientMessageId == id }
+			?: localImageMessages[id] ?: localVoiceMessages[id] ?: localVideoCircleMessages[id] ?: return false
+		if (current.conversationId <= 0L) return false
+		when (target.content) {
+			is ChatMessageContent.Image -> markLocalImageUploading(id)
+			is ChatMessageContent.Voice -> markLocalVoiceUploading(id)
+			is ChatMessageContent.VideoCircle -> markLocalVideoCircleUploading(id)
 			else -> return false
 		}
+		if (target.content is ChatMessageContent.Image || engine.tasks.value.containsKey(id)) {
+			engine.retry(id)
+		} else {
+			// A recording can fail before it ever reaches Room. Retry through staging, not its temporary file.
+			scope.launch {
+				if (repository.storeOptimisticOutgoingMessage(current.conversationId, current.header, target).isFailure) {
+					if (target.content is ChatMessageContent.Voice) markLocalVoiceFailed(id) else markLocalVideoCircleFailed(id)
+				} else if (timelineReducer.isCancelledClientMessageId(id)) {
+					repository.deleteLocalMessageByClientMessageId(current.conversationId, id)
+				} else engine.retry(id)
+			}
+		}
+		return true
 	}
 
-	fun addLocalVideoCircle(clip: RecordedClip, enqueueOutbox: Boolean = true): String {
+	suspend fun persistLocalVideoCircle(clip: RecordedClip): String? {
 		val videoPath = clip.path
 		val current = stateFlow.value
         val draft = (current as? DirectChatScreenState.HasData)?.replyDraft
 		val header = when (current) {
 			is DirectChatScreenState.HasData -> current.header
 			is DirectChatScreenState.NoMessages -> current.header
-			else -> return ""
+			else -> return null
 		}
 		val conversationId = when (current) {
 			is DirectChatScreenState.HasData -> current.conversationId
 			is DirectChatScreenState.NoMessages -> current.conversationId
 		}
 		val optimisticId = timelineReducer.nextOptimisticMessageId()
-		val clientMessageId = timelineReducer.nextClientMessageId(optimisticId)
+		val clientMessageId = clip.draftClientMessageId ?: timelineReducer.nextClientMessageId(optimisticId)
 		val currentMessages = when (current) {
 			is DirectChatScreenState.HasData -> current.messages
 			is DirectChatScreenState.NoMessages -> emptyList()
@@ -295,35 +251,14 @@ class ChatMediaController(
 				uploadState = VideoUploadState.Pending,
 			),
 		)
+		val confirmedConversationId = conversationId?.takeIf { it > 0L } ?: return null
+		val result = repository.storeOptimisticOutgoingMessage(confirmedConversationId, header, message)
+		result.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
+		if (result.isFailure) return null
+		if (activeConversationIdOrNull() != confirmedConversationId) return null
 		localVideoCircleMessages[clientMessageId] = message
-		if (enqueueOutbox) {
-			conversationId?.takeIf { it > 0L }?.let { activeConversationId ->
-				scope.launch {
-					if (repository.storeOptimisticOutgoingMessage(activeConversationId, header, message).isFailure) {
-						markLocalVideoCircleFailed(clientMessageId)
-						return@launch
-					}
-					if (timelineReducer.isCancelledClientMessageId(clientMessageId)) {
-						repository.deleteLocalMessageByClientMessageId(activeConversationId, clientMessageId)
-						return@launch
-					}
-					val fileReader = PlatformFileReader(videoPath)
-					mediaOutboxEngine?.enqueue(
-					clientMessageId = clientMessageId,
-					conversationId = activeConversationId,
-					filePath = videoPath,
-					mimeType = "video/mp4",
-					sizeBytes = fileReader.length,
-					durationMs = clip.durationMs.coerceAtLeast(500L),
-					width = if (clip.width > 0) clip.width else 480,
-					height = if (clip.height > 0) clip.height else 480,
-					thumbnailUrl = clip.thumbnailPath,
-                    replyToMessageId = message.replyToMessageId,
-					)
-				}
-			}
-		}
 		stateFlow.update { state ->
+			if (activeConversationIdOrNull() != confirmedConversationId) return@update state
 			when (state) {
 				is DirectChatScreenState.HasData -> state.copy(
 					messages = timelineReducer.upsertMessage(state.messages, message),
@@ -344,64 +279,6 @@ class ChatMediaController(
 			}
 		}
 		return "cmid_$clientMessageId"
-	}
-
-	fun updateLocalVideoCircleClip(clientMessageId: String, clip: RecordedClip) {
-		updateLocalVideoCircleMessage(clientMessageId) { message ->
-			val content = message.content as? ChatMessageContent.VideoCircle
-			if (content != null) {
-				message.copy(
-					content = content.copy(
-						localPath = clip.path,
-						durationMs = clip.durationMs.coerceAtLeast(500L),
-						thumbnailPath = clip.thumbnailPath ?: content.thumbnailPath,
-						width = if (clip.width > 0) clip.width else 480,
-						height = if (clip.height > 0) clip.height else 480,
-					),
-				)
-			} else {
-				message
-			}
-		}
-
-		activeConversationIdOrNull()?.let { activeConversationId ->
-			val header = when (val current = stateFlow.value) {
-				is DirectChatScreenState.HasData -> current.header
-				is DirectChatScreenState.NoMessages -> current.header
-				else -> null
-			}
-			val updatedMsg = localVideoCircleMessages[clientMessageId]
-			scope.launch {
-				var fileReader = PlatformFileReader(clip.path)
-				var attempts = 0
-				while ((!fileReader.exists || fileReader.length <= 0L) && attempts < 10) {
-					delay(30)
-					fileReader = PlatformFileReader(clip.path)
-					attempts++
-				}
-				if (header == null || updatedMsg == null || !fileReader.exists || fileReader.length <= 0L ||
-					repository.storeOptimisticOutgoingMessage(activeConversationId, header, updatedMsg).isFailure) {
-					markLocalVideoCircleFailed(clientMessageId)
-					return@launch
-				}
-				if (timelineReducer.isCancelledClientMessageId(clientMessageId)) {
-					repository.deleteLocalMessageByClientMessageId(activeConversationId, clientMessageId)
-					return@launch
-				}
-				val finalLength = fileReader.length
-				mediaOutboxEngine?.enqueue(
-					clientMessageId = clientMessageId,
-					conversationId = activeConversationId,
-					filePath = clip.path,
-					mimeType = "video/mp4",
-					sizeBytes = finalLength,
-					durationMs = clip.durationMs.coerceAtLeast(500L),
-					width = if (clip.width > 0) clip.width else 480,
-					height = if (clip.height > 0) clip.height else 480,
-                    replyToMessageId = updatedMsg?.replyToMessageId,
-				)
-			}
-		}
 	}
 
 	fun markLocalVideoCircleUploading(clientMessageId: String) {
@@ -426,71 +303,6 @@ class ChatMediaController(
 		}
 	}
 
-	fun cancelLocalVideoCircle(clientMessageId: String): Boolean {
-		val normalizedClientMessageId = clientMessageId.trim().takeIf(String::isNotEmpty) ?: return false
-		timelineReducer.addCancelledClientMessageId(normalizedClientMessageId)
-		mediaOutboxEngine?.cancel(normalizedClientMessageId)
-		val localMsg = localVideoCircleMessages.remove(normalizedClientMessageId)
-		val currentMsg = (stateFlow.value as? DirectChatScreenState.HasData)?.messages?.firstOrNull {
-			it.clientMessageId == normalizedClientMessageId
-		} ?: localMsg
-		activeConversationIdOrNull()?.let { conversationId ->
-			scope.launch(NonCancellable) {
-				withContext(NonCancellable) {
-					repository.deleteLocalMessageByClientMessageId(conversationId, normalizedClientMessageId)
-				}
-			}
-		}
-		stateFlow.update { state ->
-			if (state is DirectChatScreenState.HasData) {
-				val remaining = state.messages.filterNot {
-					it.clientMessageId == normalizedClientMessageId || (currentMsg != null && it.id == currentMsg.id)
-				}
-				if (remaining.isEmpty()) {
-					DirectChatScreenState.NoMessages(
-						conversationId = state.conversationId,
-						header = state.header,
-						input = state.input,
-						scrollToBottomRequestToken = state.scrollToBottomRequestToken,
-						peerIsOnline = state.peerIsOnline,
-						peerLastSeenAtMillis = state.peerLastSeenAtMillis,
-					)
-				} else {
-					state.copy(messages = remaining)
-				}
-			} else state
-		}
-		return true
-	}
-
-	fun flushPendingLocalVideoOutbox(conversationId: Long, header: ChatThreadHeaderModel) {
-		localVideoCircleMessages.forEach { (clientMessageId, message) ->
-			val content = message.content as? ChatMessageContent.VideoCircle ?: return@forEach
-			val localPath = content.localPath ?: return@forEach
-			if (content.uploadState == VideoUploadState.Pending && mediaOutboxEngine?.tasks?.value?.containsKey(clientMessageId) != true) {
-				val fileReader = PlatformFileReader(localPath)
-				if (fileReader.exists && fileReader.length > 0L) {
-					scope.launch {
-						if (repository.storeOptimisticOutgoingMessage(conversationId, header, message).isFailure) {
-							markLocalVideoCircleFailed(clientMessageId)
-							return@launch
-						}
-						mediaOutboxEngine?.enqueue(
-						clientMessageId = clientMessageId,
-						conversationId = conversationId,
-						filePath = localPath,
-						mimeType = "video/mp4",
-						sizeBytes = fileReader.length,
-						durationMs = content.durationMs.coerceAtLeast(500L),
-						width = if (content.width > 0) content.width else 480,
-						height = if (content.height > 0) content.height else 480,
-                        replyToMessageId = message.replyToMessageId,
-						)
-					}
-				}
-			}
-		}
-	}
 
 	fun resolveLocalVideoCircleSent(
 		clientMessageId: String,
@@ -538,19 +350,20 @@ class ChatMediaController(
 		}
 	}
 
-	fun addLocalVoice(clip: RecordedVoiceClip): String {
+	fun addLocalVoice(clip: RecordedVoiceClip, onPersisted: (Boolean) -> Unit = {}): String {
 		val voicePath = clip.filePath
 		val current = stateFlow.value
         val draft = (current as? DirectChatScreenState.HasData)?.replyDraft
 		val header = when (current) {
 			is DirectChatScreenState.HasData -> current.header
 			is DirectChatScreenState.NoMessages -> current.header
-			else -> return ""
+			else -> { onPersisted(false); return "" }
 		}
 		val conversationId = when (current) {
 			is DirectChatScreenState.HasData -> current.conversationId
 			is DirectChatScreenState.NoMessages -> current.conversationId
 		}
+		if (conversationId == null || conversationId <= 0L) { onPersisted(false); return "" }
 		val optimisticId = timelineReducer.nextOptimisticMessageId()
 		val clientMessageId = timelineReducer.nextClientMessageId(optimisticId)
 		val currentMessages = when (current) {
@@ -579,21 +392,15 @@ class ChatMediaController(
 			scope.launch(start = CoroutineStart.UNDISPATCHED) {
 				if (repository.storeOptimisticOutgoingMessage(activeConversationId, header, message).isFailure) {
 					markLocalVoiceFailed(clientMessageId)
+					onPersisted(false)
 					return@launch
 				}
 				if (timelineReducer.isCancelledClientMessageId(clientMessageId)) {
 					repository.deleteLocalMessageByClientMessageId(activeConversationId, clientMessageId)
+					onPersisted(false)
 					return@launch
 				}
-				mediaOutboxEngine?.enqueue(
-				clientMessageId = clientMessageId,
-				conversationId = activeConversationId,
-				filePath = voicePath,
-				mimeType = "audio/m4a",
-				durationMs = clip.durationMs,
-				waveform = clip.waveform,
-                replyToMessageId = message.replyToMessageId,
-				)
+				onPersisted(true)
 			}
 		}
 		stateFlow.update { state ->
@@ -627,9 +434,6 @@ class ChatMediaController(
 		replyToMessageId: Long? = null,
 		enqueueOutbox: Boolean = true,
 	): List<String> {
-		if (!groupId.isNullOrBlank() && items.size > 1) {
-			mediaOutboxEngine?.registerAlbum(groupId, items.size)
-		}
 		if (items.isEmpty()) return emptyList()
 		val current = stateFlow.value
         val draft = (current as? DirectChatScreenState.HasData)?.replyDraft
@@ -681,28 +485,9 @@ class ChatMediaController(
 			localImageMessages[clientMessageId] = message
 			newMessages += message
 
-			conversationId?.takeIf { it > 0L }?.let { activeConversationId ->
-				if (enqueueOutbox) {
-					scope.launch(start = CoroutineStart.UNDISPATCHED) {
-						repository.storeOptimisticOutgoingMessage(activeConversationId, header, message)
-					}
-					mediaOutboxEngine?.enqueue(
-						clientMessageId = clientMessageId,
-						conversationId = activeConversationId,
-						filePath = item.localPath,
-						mimeType = "image/jpeg",
-						width = item.width,
-						height = item.height,
-						caption = item.caption,
-						groupId = groupId,
-						position = index,
-						replyToMessageId = targetId,
-						thumbnailUrl = item.thumbnailUrl,
-					)
-				}
-			}
 		}
 
+		draft?.takeIf { it.messageId == targetId }?.let { pendingImageReplies[clientMessageIds.first()] = it }
 		stateFlow.update { state ->
 			when (state) {
 				is DirectChatScreenState.HasData -> {
@@ -712,7 +497,7 @@ class ChatMediaController(
 					}
 					state.copy(
 						messages = updatedMessages,
-                        replyDraft = if (state.replyDraft == draft) null else state.replyDraft,
+						replyDraft = if (state.replyDraft == draft) null else state.replyDraft,
 						scrollToBottomRequestToken = nextScrollRequestToken(),
 					)
 				}
@@ -737,6 +522,9 @@ class ChatMediaController(
 			}
 		}
 
+		if (enqueueOutbox && conversationId != null && conversationId > 0L) {
+			scope.launch { persistLocalImages(clientMessageIds) }
+		}
 		return clientMessageIds
 	}
 
@@ -793,48 +581,24 @@ class ChatMediaController(
 		}
 	}
 
-	fun enqueuePreparedImageOutbox(
-		clientMessageId: String,
-		filePath: String,
-		width: Int,
-		height: Int,
-		caption: String? = null,
-		groupId: String? = null,
-		position: Int = 0,
-		replyToMessageId: Long? = null,
-		thumbnailUrl: String? = null,
-	) {
-		val conversationId = activeConversationIdOrNull() ?: return
-		val header = when (val state = stateFlow.value) {
-			is DirectChatScreenState.HasData -> state.header
-			is DirectChatScreenState.NoMessages -> state.header
-			else -> return
+	suspend fun persistLocalImages(clientIds: List<String>): Boolean {
+		val state = stateFlow.value as? DirectChatScreenState.HasData ?: return false
+		val conversationId = state.conversationId
+		if (conversationId <= 0L || clientIds.isEmpty()) return false
+		val images = clientIds.map { localImageMessages[it] ?: return false }
+		val draft = pendingImageReplies.remove(clientIds.first())
+		val result = repository.storeOutgoingImages(conversationId, state.header, images) {
+			clientIds.none(timelineReducer::isCancelledClientMessageId) && activeConversationIdOrNull() == conversationId
 		}
-		val message = localImageMessages[clientMessageId] ?: return
-		scope.launch {
-			val stored = repository.storeOptimisticOutgoingMessage(conversationId, header, message)
-			if (stored.isFailure) {
-				markLocalImageFailed(clientMessageId)
-				return@launch
-			}
-			if (timelineReducer.isCancelledClientMessageId(clientMessageId)) {
-				repository.deleteLocalMessageByClientMessageId(conversationId, clientMessageId)
-				return@launch
-			}
-			mediaOutboxEngine?.enqueue(
-			clientMessageId = clientMessageId,
-			conversationId = conversationId,
-			filePath = filePath,
-			mimeType = "image/jpeg",
-			width = width,
-			height = height,
-			caption = caption,
-			groupId = groupId,
-			position = position,
-			replyToMessageId = replyToMessageId,
-			thumbnailUrl = thumbnailUrl,
-			)
+		if (result.isSuccess) return true
+		result.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
+		clientIds.forEach { localImageMessages.remove(it) }
+		stateFlow.update {
+			if (it is DirectChatScreenState.HasData && it.conversationId == conversationId) {
+				it.copy(messages = it.messages.filterNot { message -> message.clientMessageId in clientIds }, replyDraft = it.replyDraft ?: draft)
+			} else it
 		}
+		return false
 	}
 
 	fun resolveLocalImageSent(
@@ -938,42 +702,6 @@ class ChatMediaController(
 		}
 	}
 
-	fun cancelLocalImage(clientMessageId: String): Boolean {
-		val normalizedClientMessageId = clientMessageId.trim().takeIf(String::isNotEmpty) ?: return false
-		timelineReducer.addCancelledClientMessageId(normalizedClientMessageId)
-		mediaOutboxEngine?.cancel(normalizedClientMessageId)
-		val localMsg = localImageMessages.remove(normalizedClientMessageId)
-		val currentMsg = (stateFlow.value as? DirectChatScreenState.HasData)?.messages?.firstOrNull {
-			it.clientMessageId == normalizedClientMessageId
-		} ?: localMsg
-		activeConversationIdOrNull()?.let { conversationId ->
-			scope.launch(NonCancellable) {
-				withContext(NonCancellable) {
-					repository.deleteLocalMessageByClientMessageId(conversationId, normalizedClientMessageId)
-				}
-			}
-		}
-		stateFlow.update { state ->
-			if (state is DirectChatScreenState.HasData) {
-				val remaining = state.messages.filterNot {
-					it.clientMessageId == normalizedClientMessageId || (currentMsg != null && it.id == currentMsg.id)
-				}
-				if (remaining.isEmpty()) {
-					DirectChatScreenState.NoMessages(
-						conversationId = state.conversationId,
-						header = state.header,
-						input = state.input,
-						scrollToBottomRequestToken = state.scrollToBottomRequestToken,
-						peerIsOnline = state.peerIsOnline,
-						peerLastSeenAtMillis = state.peerLastSeenAtMillis,
-					)
-				} else {
-					state.copy(messages = remaining)
-				}
-			} else state
-		}
-		return true
-	}
 
 	fun markLocalVoiceUploading(clientMessageId: String) {
 		updateLocalVoiceMessage(clientMessageId) { message ->
@@ -997,39 +725,36 @@ class ChatMediaController(
 		}
 	}
 
-	fun cancelLocalVoice(clientMessageId: String): Boolean {
-		val normalizedClientMessageId = clientMessageId.trim().takeIf(String::isNotEmpty) ?: return false
-		timelineReducer.addCancelledClientMessageId(normalizedClientMessageId)
-		mediaOutboxEngine?.cancel(normalizedClientMessageId)
-		val localMsg = localVoiceMessages.remove(normalizedClientMessageId)
-		val currentMsg = (stateFlow.value as? DirectChatScreenState.HasData)?.messages?.firstOrNull {
-			it.clientMessageId == normalizedClientMessageId
-		} ?: localMsg
-		activeConversationIdOrNull()?.let { conversationId ->
-			scope.launch(NonCancellable) {
-				withContext(NonCancellable) {
-					repository.deleteLocalMessageByClientMessageId(conversationId, normalizedClientMessageId)
-				}
-			}
+	suspend fun cancelLocalMedia(clientMessageId: String): Boolean {
+		val id = clientMessageId.trim().takeIf(String::isNotEmpty) ?: return false
+		val current = stateFlow.value as? DirectChatScreenState.HasData ?: return false
+		val item = current.messages.firstOrNull { it.clientMessageId == id } ?: return false
+		if (item.id > 0L) return false
+		val group = (item.content as? ChatMessageContent.Image)?.groupId
+		val ids = if (group == null) setOf(id) else current.messages.mapNotNull { message ->
+			message.clientMessageId?.takeIf { (message.content as? ChatMessageContent.Image)?.groupId == group && message.id <= 0L }
+		}.toSet()
+		val cancelled = try {
+			mediaOutboxEngine?.cancel(id, current.conversationId) == true
+		} catch (cancelled: kotlinx.coroutines.CancellationException) {
+			throw cancelled
+		} catch (_: Exception) {
+			false
 		}
+		if (!cancelled) return false
+		ids.forEach(::removeLocalMessage)
+        repository.forgetCancelledMedia(current.conversationId, current.header.selfUserId, ids)
 		stateFlow.update { state ->
-			if (state is DirectChatScreenState.HasData) {
-				val remaining = state.messages.filterNot {
-					it.clientMessageId == normalizedClientMessageId || (currentMsg != null && it.id == currentMsg.id)
-				}
-				if (remaining.isEmpty()) {
-					DirectChatScreenState.NoMessages(
-						conversationId = state.conversationId,
-						header = state.header,
-						input = state.input,
-						scrollToBottomRequestToken = state.scrollToBottomRequestToken,
-						peerIsOnline = state.peerIsOnline,
-						peerLastSeenAtMillis = state.peerLastSeenAtMillis,
-					)
-				} else {
-					state.copy(messages = remaining)
-				}
-			} else state
+			if (state !is DirectChatScreenState.HasData || state.conversationId != current.conversationId) return@update state
+			val remaining = state.messages.filterNot { it.id <= 0L && it.clientMessageId in ids }
+			if (remaining.isEmpty()) DirectChatScreenState.NoMessages(
+				conversationId = state.conversationId,
+				header = state.header,
+				input = state.input,
+				scrollToBottomRequestToken = state.scrollToBottomRequestToken,
+				peerIsOnline = state.peerIsOnline,
+				peerLastSeenAtMillis = state.peerLastSeenAtMillis,
+			) else state.copy(messages = remaining)
 		}
 		return true
 	}
@@ -1114,24 +839,9 @@ class ChatMediaController(
 	}
 
 	fun mergeLocalMediaMessages(messages: List<ChatMessageItemModel>): List<ChatMessageItemModel> {
-		var result = messages
-		if (localVideoCircleMessages.isNotEmpty()) {
-			result = localVideoCircleMessages.values.fold(result) { current, localMessage ->
-				timelineReducer.upsertMessage(current, localMessage)
-			}
-		}
-		if (localVoiceMessages.isNotEmpty()) {
-			result = localVoiceMessages.values.fold(result) { current, localMessage ->
-				timelineReducer.upsertMessage(current, localMessage)
-			}
-		}
-		if (localImageMessages.isNotEmpty()) {
-			result = localImageMessages.values.fold(result) { current, localMessage ->
-				timelineReducer.upsertMessage(current, localMessage)
-			}
-		}
-		return result
-	}
+        if (localVideoCircleMessages.isEmpty() && localVoiceMessages.isEmpty() && localImageMessages.isEmpty()) return messages
+        return timelineReducer.mergeMessages(messages + localVideoCircleMessages.values + localVoiceMessages.values + localImageMessages.values)
+    }
 
 	fun removeLocalMessage(clientMessageId: String) {
 		localVideoCircleMessages.remove(clientMessageId)
@@ -1143,6 +853,7 @@ class ChatMediaController(
 		localVideoCircleMessages.clear()
 		localVoiceMessages.clear()
 		localImageMessages.clear()
+		pendingImageReplies.clear()
 	}
 
 	fun dispose(clearLocalMedia: Boolean) {

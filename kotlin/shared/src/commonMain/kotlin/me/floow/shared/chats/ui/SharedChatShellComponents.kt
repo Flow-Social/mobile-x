@@ -1,5 +1,6 @@
 package me.floow.shared.chats.ui
 
+import me.floow.uikit.theme.FlowIconSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -63,7 +64,7 @@ internal fun SharedDeleteConfirmationDialog(
 			modifier = Modifier
 				.width(360.dp)
 				.background(Color.Black.copy(alpha = 0.4f))
-				.padding(24.dp),
+				.padding(FlowIconSize.Compact),
 			contentAlignment = Alignment.Center,
 		) {
 			Surface(
@@ -72,7 +73,7 @@ internal fun SharedDeleteConfirmationDialog(
 				tonalElevation = AlertDialogDefaults.TonalElevation,
 				modifier = Modifier.widthIn(min = 280.dp, max = 560.dp),
 			) {
-				Column(modifier = Modifier.padding(24.dp)) {
+				Column(modifier = Modifier.padding(FlowIconSize.Compact)) {
 					Text(
 						text = title,
 						style = MaterialTheme.typography.headlineSmall,
@@ -84,7 +85,7 @@ internal fun SharedDeleteConfirmationDialog(
 						style = MaterialTheme.typography.bodyMedium,
 						color = AlertDialogDefaults.textContentColor,
 					)
-					Spacer(modifier = Modifier.height(24.dp))
+					Spacer(modifier = Modifier.height(FlowIconSize.Compact))
 					Row(
 						modifier = Modifier.fillMaxWidth(),
 						horizontalArrangement = Arrangement.End,
@@ -233,7 +234,7 @@ private fun SharedPinnedMessageItem(
 		Spacer(modifier = Modifier.width(8.dp))
 		IconButton(
 			onClick = onUnpin,
-			modifier = Modifier.size(24.dp),
+			modifier = Modifier.size(FlowIconSize.Compact),
 		) {
 			Icon(
 				painter = painterResource(Res.drawable.ic_delete),

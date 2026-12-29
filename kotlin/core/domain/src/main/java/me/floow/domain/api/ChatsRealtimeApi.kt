@@ -11,6 +11,16 @@ interface ChatsRealtimeApi {
 		replayLimit: Int = 200
 	): Flow<ChatsRealtimeEvent>
 
+	fun subscribeConversationWithCheckpoint(
+		accountId: String,
+		conversationId: Long,
+		afterSeq: Long,
+		replayLimit: Int,
+		afterEventSeq: Long,
+		onCheckpoint: suspend (Long) -> Unit,
+		onReset: suspend (Long) -> Boolean,
+	): Flow<ChatsRealtimeEvent> = subscribeConversation(conversationId, afterSeq, replayLimit)
+
 	fun subscribeAllConversations(
 		afterSeq: Long,
 		replayLimit: Int = 200

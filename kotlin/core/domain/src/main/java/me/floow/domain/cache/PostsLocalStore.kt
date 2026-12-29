@@ -10,6 +10,9 @@ interface PostsLocalStore {
     suspend fun getLastUpdatedAt(userId: String): Long?
     suspend fun replacePosts(userId: String, posts: List<Post>, updatedAt: Long)
     suspend fun upsertPost(userId: String, post: Post, updatedAt: Long)
+    suspend fun upsertPosts(userId: String, posts: List<Post>, updatedAt: Long) {
+        posts.forEach { upsertPost(userId, it, updatedAt) }
+    }
     suspend fun deletePost(userId: String, postId: String)
     suspend fun clearUser(userId: String)
 }

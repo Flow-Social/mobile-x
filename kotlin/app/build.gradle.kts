@@ -14,9 +14,11 @@ extensions.configure<com.android.build.api.dsl.ApplicationExtension>("android") 
     namespace = "me.floow.app"
     compileSdk = 37
 
+    // Genuine production Release (R8/resources/variant checks), with no signing inputs loaded.
+    val unsignedReleaseGate = providers.gradleProperty("flowUnsignedRelease").orNull == "true"
     val localProps = Properties().apply {
         val file = rootProject.file("local.properties")
-        if (file.exists()) {
+        if (!unsignedReleaseGate && file.exists()) {
             file.inputStream().use { load(it) }
         }
     }
@@ -51,26 +53,6 @@ extensions.configure<com.android.build.api.dsl.ApplicationExtension>("android") 
         create("production") {
             dimension = "data"
 
-            buildConfigField(
-				name = "USE_MOCK_DATA",
-				value = "false",
-                type = "boolean"
-			)
-            buildConfigField(
-                type = "boolean",
-                name = "BUMP_ENABLED",
-                value = "true"
-            )
-        }
-
-        create("mock") {
-            dimension = "data"
-			applicationIdSuffix = ".mock"
-            buildConfigField(
-                name = "USE_MOCK_DATA",
-                value = "true",
-                type = "boolean"
-            )
             buildConfigField(
                 type = "boolean",
                 name = "BUMP_ENABLED",
@@ -124,10 +106,12 @@ extensions.configure<com.android.build.api.dsl.ApplicationExtension>("android") 
     }
 }
 
+if (providers.gradleProperty("flowUnsignedRelease").orNull == "true") {
+    // Artifact generation and shrink remain enabled; never upload mapping/symbols in a local gate.
+    tasks.matching { it.name.startsWith("uploadCrashlytics", ignoreCase = true) }.configureEach { enabled = false }
+}
+
 androidComponents {
-    beforeVariants(selector().withFlavor("data" to "mock")) { variantBuilder ->
-        variantBuilder.enable = false
-    }
     beforeVariants(
         selector()
             .withBuildType("fastDebug")
@@ -182,7 +166,6 @@ dependencies {
     implementation(libs.koin.android)
     implementation(libs.koin.androidx.compose)
     implementation(libs.koin.compose)
-    // Decommissioned mock module: add("mockImplementation", project(":core:mock"))
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

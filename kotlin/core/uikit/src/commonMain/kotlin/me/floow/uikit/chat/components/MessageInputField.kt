@@ -109,7 +109,6 @@ import flow.core.uikit.generated.resources.chat_keyboard_icon
 import flow.core.uikit.generated.resources.chat_mic_icon
 import flow.core.uikit.generated.resources.chat_video_round_icon
 import flow.core.uikit.generated.resources.chat_send_arrow
-import flow.core.uikit.generated.resources.send_icon
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.TextStyle
@@ -880,11 +879,11 @@ private fun RecordingButtonContent(
 	) {
 		if (isLocked) {
 			Icon(
-				painter = painterResource(Res.drawable.send_icon),
+				painter = painterResource(Res.drawable.chat_send_arrow),
 				tint = Color.White,
 				contentDescription = "send recording",
 				modifier = Modifier
-					.size(FlowIconSize.Compact)
+					.size(FlowIconSize.Default)
 					.graphicsLayer {
 						scaleX = sendIconScale
 						scaleY = sendIconScale

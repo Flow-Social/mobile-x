@@ -9,6 +9,7 @@ import me.floow.database.dao.DirectChatsDao
 import me.floow.database.dbo.DirectChatConversationEntity
 import me.floow.database.dbo.DirectChatMessageEntity
 import me.floow.database.dbo.DirectChatOutboxCommandEntity
+import me.floow.database.dbo.DirectChatProgressEntity
 import me.floow.database.dbo.DirectChatReadStateEntity
 import me.floow.domain.cache.DirectChatsLocalStore
 import me.floow.domain.models.DirectChatAnchoredMessagesWindow
@@ -27,25 +28,11 @@ class DirectChatsLocalStoreImpl(
 	private val database: AppDatabase,
 	private val dao: DirectChatsDao
 ) : DirectChatsLocalStore {
-	@kotlin.concurrent.Volatile
-	private var cachedConversationsMap: Map<Long, DirectChatConversation> = emptyMap()
+	override suspend fun getConversationByPeerId(peerUserId: String): DirectChatConversation? =
+		peerUserId.takeIf(String::isNotBlank)?.let { dao.getConversationByPeerId(it)?.toDomain() }
 
-	override fun getCachedConversationSync(conversationId: Long): DirectChatConversation? {
-		return cachedConversationsMap[conversationId]
-	}
-
-	override fun getCachedConversationByPeerIdSync(peerUserId: String): DirectChatConversation? {
-		if (peerUserId.isBlank()) return null
-		return cachedConversationsMap.values.firstOrNull { it.peer.id == peerUserId }
-	}
-
-	override fun observeConversations(): Flow<List<DirectChatConversation>> {
-		return dao.observeConversations().map { entities ->
-			val list = entities.map { entity -> entity.toDomain() }
-			cachedConversationsMap = list.associateBy { it.id }
-			list
-		}
-	}
+	override fun observeConversations(): Flow<List<DirectChatConversation>> =
+		dao.observeConversations().map { entities -> entities.map { it.toDomain() } }
 
 	override fun observeLocalReadStates(): Flow<Map<Long, DirectChatReadState>> {
 		return dao.observeReadStates().map { entities ->
@@ -63,114 +50,84 @@ class DirectChatsLocalStoreImpl(
 	}
 
 	override suspend fun getConversations(limit: Int, offset: Int): List<DirectChatConversation> {
-		val list = dao.getConversations(limit = limit, offset = offset)
-			.map { entity -> entity.toDomain() }
-		cachedConversationsMap = cachedConversationsMap + list.associateBy { it.id }
-		return list
+		return dao.getConversations(limit = limit, offset = offset).map { it.toDomain() }
 	}
 
 	override suspend fun upsertConversations(items: List<DirectChatConversation>) {
 		if (items.isEmpty()) return
-		cachedConversationsMap = cachedConversationsMap + items.associateBy { it.id }
 		database.withTransaction {
-			items.forEach { item -> upsertMergedConversation(item.toEntity()) }
-			val readStates = items.map { item -> toMergedReadStateEntity(item) }
-			dao.upsertReadStates(readStates)
+			items.forEach { item ->
+				upsertMergedConversation(item.toEntity())
+				storeReadProjection(item.toReadState())
+			}
 		}
 	}
 
 	override suspend fun upsertConversation(item: DirectChatConversation) {
-		cachedConversationsMap = cachedConversationsMap + (item.id to item)
 		database.withTransaction {
 			upsertMergedConversation(item.toEntity())
-			dao.upsertReadState(toMergedReadStateEntity(item))
+			storeReadProjection(item.toReadState())
 		}
 	}
 
-	private suspend fun toMergedReadStateEntity(item: DirectChatConversation): DirectChatReadStateEntity {
-		val current = dao.getReadState(item.id)
-		val incomingLastReadMessageId = item.lastReadMessageId.coerceAtLeast(0L)
-		val currentLastReadMessageId = current?.lastReadMessageId?.coerceAtLeast(0L) ?: 0L
-		val shouldKeepLocalRead = currentLastReadMessageId > incomingLastReadMessageId ||
-            (current?.readStateVersion ?: 0L) > item.readStateVersion
-		return DirectChatReadStateEntity(
-			conversationId = item.id,
-			lastReadMessageId = if (shouldKeepLocalRead) currentLastReadMessageId else incomingLastReadMessageId,
-			unreadCount = if (shouldKeepLocalRead) {
-				current?.unreadCount?.coerceAtLeast(0) ?: 0
-			} else {
-				item.unreadCount.coerceAtLeast(0)
-			},
-			firstUnreadId = if (shouldKeepLocalRead) current?.firstUnreadId else item.firstUnreadId,
-			maxMessageId = maxOf(current?.maxMessageId ?: 0L, item.lastMessage?.id ?: 0L),
-			readStateVersion = maxOf(current?.readStateVersion ?: 0L, item.readStateVersion),
-			updatedAt = now()
-		)
+	private fun DirectChatConversation.toReadState() = DirectChatReadState(
+		conversationId = id,
+		lastReadMessageId = lastReadMessageId,
+		unreadCount = unreadCount,
+		firstUnreadId = firstUnreadId,
+		maxMessageId = lastMessage?.id ?: 0L,
+		readStateVersion = readStateVersion,
+	)
+
+	private suspend fun storeReadProjection(incoming: DirectChatReadState) {
+		val conversation = dao.getConversationById(incoming.conversationId)
+		val current = dao.getReadState(incoming.conversationId)
+		val decision = resolveReadProjection(incoming, current, conversation?.lastReadMessageId ?: 0L)
+		val cursor = decision.cursor
+		val version = decision.version
+		val useIncoming = decision.useIncoming
+		val unread = when {
+			useIncoming -> incoming.unreadCount
+			decision.keepKnownUnread && current != null -> current.unreadCount
+			conversation != null -> dao.getUnreadIncomingCount(incoming.conversationId, conversation.peerId, cursor)
+			else -> current?.unreadCount ?: 0
+		}.coerceAtLeast(0)
+		val first = when {
+			useIncoming -> incoming.firstUnreadId
+			decision.keepKnownUnread && current != null -> current.firstUnreadId
+			conversation != null -> dao.getFirstUnreadIncomingMessageId(incoming.conversationId, conversation.peerId, cursor)
+			else -> current?.firstUnreadId
+		}?.takeIf { it > cursor && unread > 0 }
+		val merged = DirectChatReadStateEntity(incoming.conversationId, cursor, unread, first,
+			maxOf(incoming.maxMessageId, current?.maxMessageId ?: 0L, cursor), version, now())
+		dao.upsertReadState(merged)
+		dao.applyConversationReadState(incoming.conversationId, cursor, unread)
 	}
 
 	private suspend fun upsertMergedConversation(incoming: DirectChatConversationEntity) {
 		val existing = dao.getConversationById(incoming.id)
-		if (existing == null) {
-			dao.upsertConversation(incoming)
-			return
-		}
-		val existingLastCreatedAt = existing.lastMessageCreatedAt ?: 0L
-		val incomingLastCreatedAt = incoming.lastMessageCreatedAt ?: 0L
-		val shouldPreserveLocalPreview = existingLastCreatedAt > incomingLastCreatedAt &&
-			!existing.lastMessageClientMessageId.isNullOrBlank() &&
-			existing.lastMessageDeliveryStatus != me.floow.domain.models.MessageDeliveryStatus.SENT.name
-		val resolvedPeerAvatarThumb = resolveMergedThumb(
-			newUrl = incoming.peerAvatarUrl,
-			newThumb = incoming.peerAvatarThumb,
-			cachedUrl = existing.peerAvatarUrl,
-			cachedThumb = existing.peerAvatarThumb,
+		val pending = dao.getLastPendingMessage(incoming.id)
+		val merged = incoming.copy(
+			peerAvatarThumb = resolveMergedThumb(
+				newUrl = incoming.peerAvatarUrl,
+				newThumb = incoming.peerAvatarThumb,
+				cachedUrl = existing?.peerAvatarUrl,
+				cachedThumb = existing?.peerAvatarThumb,
+			),
+			lastMessageMediaThumbnailUrl = incoming.lastMessageMediaThumbnailUrl
+				?: existing?.takeIf { it.lastMessageId == incoming.lastMessageId }?.lastMessageMediaThumbnailUrl,
+			isPinned = existing?.isPinned == true || incoming.isPinned,
+			pinnedAt = existing?.pinnedAt ?: incoming.pinnedAt,
+			updatedAt = maxOf(incoming.updatedAt, existing?.updatedAt ?: incoming.updatedAt),
+			lastReadMessageId = maxOf(existing?.lastReadMessageId ?: 0L, incoming.lastReadMessageId),
+			peerLastReadMessageId = maxOf(existing?.peerLastReadMessageId ?: 0L, incoming.peerLastReadMessageId ?: 0L)
+				.takeIf { it > 0L },
 		)
-		val merged = if (shouldPreserveLocalPreview) {
-			incoming.copy(
-				peerAvatarUrl = incoming.peerAvatarUrl,
-				peerAvatarThumb = resolvedPeerAvatarThumb,
-				lastMessageId = existing.lastMessageId,
-				lastMessageSenderId = existing.lastMessageSenderId,
-				lastMessageSenderUsername = existing.lastMessageSenderUsername,
-				lastMessageSenderName = existing.lastMessageSenderName,
-				lastMessageSenderAvatarUrl = existing.lastMessageSenderAvatarUrl,
-				lastMessageText = existing.lastMessageText,
-				lastMessageContentType = existing.lastMessageContentType,
-				lastMessageMediaUrl = existing.lastMessageMediaUrl,
-				lastMessageMediaObjectKey = existing.lastMessageMediaObjectKey,
-				lastMessageMediaMimeType = existing.lastMessageMediaMimeType,
-				lastMessageMediaSizeBytes = existing.lastMessageMediaSizeBytes,
-				lastMessageMediaDurationMs = existing.lastMessageMediaDurationMs,
-				lastMessageMediaWidth = existing.lastMessageMediaWidth,
-				lastMessageMediaHeight = existing.lastMessageMediaHeight,
-				lastMessageMediaThumbnailUrl = existing.lastMessageMediaThumbnailUrl ?: incoming.lastMessageMediaThumbnailUrl,
-				lastMessageClientMessageId = existing.lastMessageClientMessageId,
-				lastMessageDeliveryStatus = existing.lastMessageDeliveryStatus,
-				lastMessageCreatedAt = existing.lastMessageCreatedAt,
-				lastMessageUpdatedAt = existing.lastMessageUpdatedAt,
-				isPinned = existing.isPinned,
-				pinnedAt = existing.pinnedAt,
-				updatedAt = maxOf(incoming.updatedAt, existing.updatedAt)
-			)
-		} else {
-			incoming.copy(
-				peerAvatarUrl = incoming.peerAvatarUrl,
-				peerAvatarThumb = resolvedPeerAvatarThumb,
-				lastMessageMediaThumbnailUrl = incoming.lastMessageMediaThumbnailUrl ?: existing.lastMessageMediaThumbnailUrl,
-				isPinned = existing.isPinned || incoming.isPinned,
-				pinnedAt = existing.pinnedAt ?: incoming.pinnedAt,
-				updatedAt = maxOf(incoming.updatedAt, existing.updatedAt),
-			)
-		}
-		dao.upsertConversation(merged)
+		dao.upsertConversation(if (pending == null) merged else merged.withLastMessage(pending))
 	}
 
 	override suspend fun getConversationById(conversationId: Long): DirectChatConversation? {
-		val item = dao.getConversationById(conversationId)?.toDomain()
-		if (item != null) {
-			cachedConversationsMap = cachedConversationsMap + (item.id to item)
-		}
-		return item
+		return dao.getConversationById(conversationId)?.toDomain()
 	}
 
 	override suspend fun setConversationPinned(
@@ -201,7 +158,7 @@ class DirectChatsLocalStoreImpl(
 				.asReversed()
 				.map { entity -> entity.toDomain() }
 			val nextBeforeId = if (descItems.size == sanitizedLimit) {
-				descItems.lastOrNull()?.id
+				descItems.lastOrNull()?.id?.takeIf { it > 0L }
 			} else {
 				null
 			}
@@ -229,7 +186,7 @@ class DirectChatsLocalStoreImpl(
 			.asReversed()
 			.map { entity -> entity.toDomain() }
 		val nextBeforeId = if (descItems.size == sanitizedLimit) {
-			descItems.lastOrNull()?.id
+			descItems.lastOrNull()?.id?.takeIf { it > 0L }
 		} else {
 			null
 		}
@@ -250,45 +207,48 @@ class DirectChatsLocalStoreImpl(
 		newerLimit: Int
 	): DirectChatAnchoredMessagesWindow? {
 		if (conversationId <= 0L || anchorMessageId <= 0L) return null
-		val anchorEntity = dao.getMessageById(
-			conversationId = conversationId,
-			messageId = anchorMessageId
-		) ?: return null
-		val sanitizedOlderLimit = olderLimit.coerceAtLeast(0)
-		val sanitizedNewerLimit = newerLimit.coerceAtLeast(0)
-		val olderMessages = dao.getMessagesBeforeAnchorDesc(
-			conversationId = conversationId,
-			anchorMessageId = anchorMessageId,
-			limit = sanitizedOlderLimit
-		).asReversed()
-		val newerMessages = dao.getMessagesAfterAnchorAsc(
-			conversationId = conversationId,
-			anchorMessageId = anchorMessageId,
-			limit = sanitizedNewerLimit
-		)
-		val totalOlderCached = dao.countOlderMessages(
-			conversationId = conversationId,
-			anchorMessageId = anchorMessageId
-		).coerceAtLeast(0)
-		val newerCachedCount = dao.countNewerMessages(
-			conversationId = conversationId,
-			anchorMessageId = anchorMessageId
-		).coerceAtLeast(0)
-		val latestCachedMessageId = dao.getLastMessage(conversationId)?.id ?: anchorMessageId
-		val items = buildList {
-			addAll(olderMessages.map { entity -> entity.toDomain() })
-			add(anchorEntity.toDomain())
-			addAll(newerMessages.map { entity -> entity.toDomain() })
+		return database.withTransaction {
+			val anchorEntity = dao.getMessageById(
+				conversationId = conversationId,
+				messageId = anchorMessageId
+			) ?: return@withTransaction null
+			val sanitizedOlderLimit = olderLimit.coerceAtLeast(0)
+			val sanitizedNewerLimit = newerLimit.coerceAtLeast(0)
+			val olderMessages = dao.getMessagesBeforeAnchorDesc(
+				conversationId = conversationId,
+				anchorMessageId = anchorMessageId,
+				limit = sanitizedOlderLimit
+			).asReversed()
+			val newerMessages = dao.getMessagesAfterAnchorAsc(
+				conversationId = conversationId,
+				anchorMessageId = anchorMessageId,
+				limit = sanitizedNewerLimit
+			)
+			val totalOlderCached = dao.countOlderMessages(
+				conversationId = conversationId,
+				anchorMessageId = anchorMessageId
+			).coerceAtLeast(0)
+			val newerCachedCount = dao.countNewerMessages(
+				conversationId = conversationId,
+				anchorMessageId = anchorMessageId
+			).coerceAtLeast(0)
+			val latestCachedMessageId = dao.getLatestConfirmedMessageId(conversationId) ?: anchorMessageId
+			val items = buildList {
+				addAll(olderMessages.map { entity -> entity.toDomain() })
+				add(anchorEntity.toDomain())
+				addAll(newerMessages.map { entity -> entity.toDomain() })
+			}
+			DirectChatAnchoredMessagesWindow(
+				items = items,
+				anchorMessageId = anchorMessageId,
+				anchorIndex = olderMessages.size,
+				hasOlderMessages = totalOlderCached > olderMessages.size,
+				newerCachedCount = newerCachedCount,
+				hasNewerMessages = newerCachedCount > newerMessages.size,
+				latestCachedMessageId = latestCachedMessageId,
+				peerLastReadMessageId = dao.getConversationById(conversationId)?.peerLastReadMessageId
+			)
 		}
-		return DirectChatAnchoredMessagesWindow(
-			items = items,
-			anchorMessageId = anchorMessageId,
-			anchorIndex = olderMessages.size,
-			hasOlderMessages = totalOlderCached > olderMessages.size,
-			newerCachedCount = newerCachedCount,
-			latestCachedMessageId = latestCachedMessageId,
-			peerLastReadMessageId = dao.getConversationById(conversationId)?.peerLastReadMessageId
-		)
 	}
 
 	override suspend fun upsertMessages(conversationId: Long, items: List<DirectChatMessage>) {
@@ -297,7 +257,7 @@ class DirectChatsLocalStoreImpl(
 			items.forEach { item ->
 				upsertMergedMessage(item.toEntity())
 			}
-			upsertConversationLastMessage(conversationId = conversationId, items = items)
+			rebuildConversationLastMessage(conversationId, keepNewerServerPreview = true)
 		}
 	}
 
@@ -309,7 +269,7 @@ class DirectChatsLocalStoreImpl(
 		if (conversationId <= 0L) return
 		val sanitizedLimit = limit.coerceAtLeast(1)
 		database.withTransaction {
-			val currentLatest = dao.getLatestMessages(
+			val currentLatest = dao.getLatestConfirmedMessages(
 				conversationId = conversationId,
 				limit = sanitizedLimit
 			)
@@ -336,10 +296,38 @@ class DirectChatsLocalStoreImpl(
 		}
 	}
 
+	override suspend fun timelineCheckpoint(accountId: String, conversationId: Long): Long =
+		dao.getProgress(accountId, conversationId)?.lastEventSeq ?: 0L
+
+	override suspend fun saveTimelineCheckpoint(accountId: String, conversationId: Long, seq: Long) {
+		database.withTransaction {
+			dao.insertProgress(DirectChatProgressEntity(accountId, conversationId, bottomPinned = false))
+			dao.advanceTimelineCheckpoint(accountId, conversationId, seq)
+		}
+	}
+
+	override suspend fun replaceTimelineSnapshot(
+		accountId: String, conversation: DirectChatConversation, items: List<DirectChatMessage>, seq: Long,
+	) {
+		val conversationId = conversation.id
+		database.withTransaction {
+			// Keep local drafts/active retries and evict confirmed cached pages that
+			// are no longer covered by the retained journal.
+			val protected = dao.getProtectedPendingLocalIds(conversationId)
+			dao.evictServerMessagesForTimelineReset(conversationId, protected)
+			upsertMergedConversation(conversation.toEntity())
+			items.distinctBy(DirectChatMessage::id).forEach { upsertMergedMessage(it.toEntity()) }
+			storeReadProjection(conversation.toReadState())
+			rebuildConversationLastMessage(conversationId)
+			dao.insertProgress(DirectChatProgressEntity(accountId, conversationId, bottomPinned = false))
+			dao.replaceTimelineCheckpoint(accountId, conversationId, seq)
+		}
+	}
+
 	override suspend fun upsertMessage(message: DirectChatMessage) {
 		database.withTransaction {
 			upsertMergedMessage(message.toEntity())
-			upsertConversationLastMessage(conversationId = message.conversationId, items = listOf(message))
+			rebuildConversationLastMessage(message.conversationId, keepNewerServerPreview = true)
 		}
 	}
 
@@ -350,35 +338,34 @@ class DirectChatsLocalStoreImpl(
 		val updatedAt = maxOf(message.updatedAt, createdAt)
 		return database.withTransaction {
 			val existingCommand = dao.getOutgoingCommand(normalizedClientMessageId)
+			if (existingCommand != null) {
+				return@withTransaction existingCommand.takeIf {
+					it.conversationId == message.conversationId && (it.contentType.isNullOrEmpty() || it.contentType == "text")
+				}?.toDomain()
+			}
+			val confirmedMessage = dao.getMessageByClientMessageId(message.conversationId, normalizedClientMessageId)
+				?.takeIf { it.id > 0L }
 			val nextCommand = DirectChatOutboxCommandEntity(
 				clientMessageId = normalizedClientMessageId,
 				conversationId = message.conversationId,
 				text = message.text,
 				contentType = message.contentType?.trim()?.takeIf(String::isNotEmpty),
 				replyToMessageId = message.replyToMessageId?.takeIf { it > 0L },
-				state = when (existingCommand?.state) {
-					DirectChatOutboxState.SENT.name -> DirectChatOutboxState.SENT.name
-					DirectChatOutboxState.CANCELLED.name -> DirectChatOutboxState.CANCELLED.name
-					else -> DirectChatOutboxState.QUEUED.name
-				},
-				attemptCount = existingCommand?.attemptCount ?: 0,
+				state = if (confirmedMessage == null) DirectChatOutboxState.QUEUED.name else DirectChatOutboxState.SENT.name,
+				attemptCount = 0,
 				nextAttemptAt = 0L,
 				lastError = null,
-				createdAt = existingCommand?.createdAt ?: createdAt,
+				createdAt = createdAt,
 				updatedAt = updatedAt
 			)
 			dao.upsertOutgoingCommand(nextCommand)
-			if (nextCommand.state != DirectChatOutboxState.CANCELLED.name) {
+			if (confirmedMessage == null) {
 				upsertMergedMessage(
 					message.copy(
 						clientMessageId = normalizedClientMessageId,
-						deliveryStatus = if (nextCommand.state == DirectChatOutboxState.SENT.name) {
-							MessageDeliveryStatus.SENT
-						} else {
-							MessageDeliveryStatus.SENDING
-						},
+						deliveryStatus = MessageDeliveryStatus.SENDING,
 						createdAt = createdAt,
-						updatedAt = updatedAt
+						updatedAt = updatedAt,
 					).toEntity()
 				)
 				rebuildConversationLastMessage(message.conversationId)
@@ -398,63 +385,181 @@ class DirectChatsLocalStoreImpl(
 		mediaWaveform: String?,
 		groupId: String?,
 		mediaPosition: Int
+	): DirectChatOutboxCommand? = database.withTransaction {
+		enqueueOutgoingMediaRow(message, localFilePath, mediaMimeType, mediaSizeBytes, mediaDurationMs,
+			mediaWidth, mediaHeight, mediaWaveform, groupId, mediaPosition).also {
+			if (it != null) rebuildConversationLastMessage(message.conversationId)
+		}
+	}
+
+	private suspend fun enqueueOutgoingMediaRow(
+		message: DirectChatMessage,
+		localFilePath: String,
+		mediaMimeType: String,
+		mediaSizeBytes: Long,
+		mediaDurationMs: Long?,
+		mediaWidth: Int?,
+		mediaHeight: Int?,
+		mediaWaveform: String?,
+		groupId: String?,
+		mediaPosition: Int
 	): DirectChatOutboxCommand? {
 		val normalizedClientMessageId = message.clientMessageId?.trim()?.takeIf(String::isNotEmpty) ?: return null
 		if (message.conversationId <= 0L) return null
 		val createdAt = message.createdAt.takeIf { it > 0L } ?: now()
 		val updatedAt = maxOf(message.updatedAt, createdAt)
-		return database.withTransaction {
-			val existingCommand = dao.getOutgoingCommand(normalizedClientMessageId)
-			val nextCommand = DirectChatOutboxCommandEntity(
-				clientMessageId = normalizedClientMessageId,
-				conversationId = message.conversationId,
-				text = message.text,
-				contentType = message.contentType?.trim()?.takeIf(String::isNotEmpty),
-				replyToMessageId = message.replyToMessageId?.takeIf { it > 0L },
-				state = when (existingCommand?.state) {
-					DirectChatOutboxState.SENT.name -> DirectChatOutboxState.SENT.name
-					DirectChatOutboxState.CANCELLED.name -> DirectChatOutboxState.CANCELLED.name
-					else -> DirectChatOutboxState.QUEUED.name
-				},
-				attemptCount = existingCommand?.attemptCount ?: 0,
-				nextAttemptAt = 0L,
-				lastError = null,
-				createdAt = existingCommand?.createdAt ?: createdAt,
-				updatedAt = updatedAt,
-				localFilePath = localFilePath,
-				mediaUrl = existingCommand?.mediaUrl ?: message.media?.url?.takeIf { it.isNotBlank() },
-				mediaObjectKey = existingCommand?.mediaObjectKey,
-				mediaThumbnailUrl = existingCommand?.mediaThumbnailUrl ?: message.media?.thumbnailUrl?.takeIf { it.isNotBlank() },
-				mediaMimeType = mediaMimeType,
-				mediaSizeBytes = mediaSizeBytes,
-				mediaDurationMs = mediaDurationMs ?: 0L,
-				mediaWidth = mediaWidth ?: 0,
-				mediaHeight = mediaHeight ?: 0,
-				mediaWaveform = mediaWaveform,
-				groupId = groupId,
-				mediaPosition = mediaPosition,
-				uploadStage = existingCommand?.uploadStage ?: DirectChatUploadStage.QUEUED.name,
-				idempotencyKey = normalizedClientMessageId,
+		val existingCommand = dao.getOutgoingCommand(normalizedClientMessageId)
+		if (existingCommand != null && (existingCommand.conversationId != message.conversationId ||
+			existingCommand.groupId != groupId)
+		) return null
+		val nextCommand = DirectChatOutboxCommandEntity(
+			clientMessageId = normalizedClientMessageId,
+			conversationId = message.conversationId,
+			text = message.text,
+			contentType = message.contentType?.trim()?.takeIf(String::isNotEmpty),
+			replyToMessageId = message.replyToMessageId?.takeIf { it > 0L },
+			state = when (existingCommand?.state) {
+				DirectChatOutboxState.SENT.name -> DirectChatOutboxState.SENT.name
+				DirectChatOutboxState.CANCELLED.name -> DirectChatOutboxState.CANCELLED.name
+				else -> DirectChatOutboxState.QUEUED.name
+			},
+			attemptCount = existingCommand?.attemptCount ?: 0,
+			nextAttemptAt = 0L,
+			lastError = null,
+			createdAt = existingCommand?.createdAt ?: createdAt,
+			updatedAt = updatedAt,
+			localFilePath = localFilePath,
+			mediaUrl = existingCommand?.mediaUrl ?: message.media?.url?.takeIf { it.isNotBlank() },
+			mediaObjectKey = existingCommand?.mediaObjectKey,
+			mediaThumbnailUrl = existingCommand?.mediaThumbnailUrl ?: message.media?.thumbnailUrl?.takeIf { it.isNotBlank() },
+			mediaMimeType = mediaMimeType,
+			mediaSizeBytes = mediaSizeBytes,
+			mediaDurationMs = mediaDurationMs ?: 0L,
+			mediaWidth = mediaWidth ?: 0,
+			mediaHeight = mediaHeight ?: 0,
+			mediaWaveform = mediaWaveform,
+			groupId = groupId,
+			mediaPosition = mediaPosition,
+			uploadStage = existingCommand?.uploadStage ?: DirectChatUploadStage.QUEUED.name,
+			idempotencyKey = normalizedClientMessageId,
+		)
+		dao.upsertOutgoingCommand(nextCommand)
+		if (nextCommand.state != DirectChatOutboxState.CANCELLED.name) {
+			upsertMergedMessage(
+				message.copy(
+					clientMessageId = normalizedClientMessageId,
+					deliveryStatus = if (nextCommand.state == DirectChatOutboxState.SENT.name) {
+						MessageDeliveryStatus.SENT
+					} else {
+						MessageDeliveryStatus.SENDING
+					},
+					createdAt = createdAt,
+					updatedAt = updatedAt
+				).toEntity()
 			)
-			dao.upsertOutgoingCommand(nextCommand)
-			if (nextCommand.state != DirectChatOutboxState.CANCELLED.name) {
-				upsertMergedMessage(
-					message.copy(
-						clientMessageId = normalizedClientMessageId,
-						deliveryStatus = if (nextCommand.state == DirectChatOutboxState.SENT.name) {
-							MessageDeliveryStatus.SENT
-						} else {
-							MessageDeliveryStatus.SENDING
-						},
-						createdAt = createdAt,
-						updatedAt = updatedAt
-					).toEntity()
-				)
-				rebuildConversationLastMessage(message.conversationId)
+		}
+		return nextCommand.toDomain()
+	}
+
+	override suspend fun enqueueOutgoingImages(messages: List<DirectChatMessage>): Boolean {
+		val first = messages.firstOrNull() ?: return false
+		val group = first.media?.groupId
+		if (first.conversationId <= 0L || messages.size !in 1..10 ||
+			(messages.size > 1 && (group.isNullOrBlank() || group.substringAfterLast("_n", "").toIntOrNull() != messages.size)) ||
+			messages.map { it.clientMessageId }.distinct().size != messages.size ||
+			messages.withIndex().any { (index, item) ->
+				item.conversationId != first.conversationId || item.clientMessageId.isNullOrBlank() ||
+				item.media?.groupId != group || item.media?.position != index || item.media?.localPath.isNullOrBlank()
 			}
-			nextCommand.toDomain()
+		) return false
+		return database.withTransaction {
+			if (messages.any { dao.getOutgoingCommand(requireNotNull(it.clientMessageId)) != null }) return@withTransaction false
+			for (message in messages) {
+				val media = requireNotNull(message.media)
+				checkNotNull(enqueueOutgoingMediaRow(
+					message, requireNotNull(media.localPath), media.mimeType, media.sizeBytes ?: 0L,
+					null, media.width, media.height, null, group, media.position,
+				))
+			}
+			rebuildConversationLastMessage(first.conversationId)
+			true
 		}
 	}
+
+	override suspend fun recordPreparedOutgoingImage(
+		clientMessageId: String,
+		path: String,
+		sizeBytes: Long,
+		width: Int,
+		height: Int,
+		thumbnailUrl: String?,
+	): Boolean = database.withTransaction {
+		val command = dao.getOutgoingCommand(clientMessageId) ?: return@withTransaction false
+		val message = dao.getMessageByClientMessageId(command.conversationId, clientMessageId)?.toDomain()
+			?: return@withTransaction false
+		val media = message.media ?: return@withTransaction false
+		if (dao.recordPreparedOutgoingImage(clientMessageId, path, sizeBytes, width, height, thumbnailUrl, now()) != 1) {
+			return@withTransaction false
+		}
+		upsertMergedMessage(message.copy(
+			media = media.copy(localPath = path, mimeType = "image/jpeg", sizeBytes = sizeBytes,
+				width = width, height = height, thumbnailUrl = thumbnailUrl),
+		).toEntity())
+		true
+	}
+
+	override suspend fun recordOutgoingMediaFailure(
+		clientMessageId: String, error: String, nextAttemptAt: Long, terminal: Boolean,
+	) {
+		database.withTransaction {
+			val updated = dao.recordOutgoingMediaFailure(clientMessageId, error.take(400), nextAttemptAt, terminal, now())
+			if (updated != 0 && terminal) {
+				val command = dao.getOutgoingCommand(clientMessageId) ?: return@withTransaction
+				dao.updateMessageDeliveryStatusByClientMessageId(command.conversationId, clientMessageId, MessageDeliveryStatus.FAILED.name)
+				rebuildConversationLastMessage(command.conversationId)
+			}
+		}
+	}
+
+	override suspend fun resetOutgoingMediaRetry(clientMessageId: String) {
+		database.withTransaction {
+			if (dao.resetOutgoingMediaRetry(clientMessageId) != 0) {
+				val command = dao.getOutgoingCommand(clientMessageId) ?: return@withTransaction
+				dao.updateMessageDeliveryStatusByClientMessageId(command.conversationId, clientMessageId, MessageDeliveryStatus.SENDING.name)
+				rebuildConversationLastMessage(command.conversationId)
+			}
+		}
+	}
+
+	override suspend fun cancelOutgoingMediaGroup(conversationId: Long, clientMessageId: String): List<String> =
+		database.withTransaction {
+			val command = dao.getOutgoingCommand(clientMessageId) ?: return@withTransaction emptyList()
+			if (command.contentType !in setOf("video_circle", "voice", "image") ||
+				(conversationId > 0L && conversationId != command.conversationId)) {
+				return@withTransaction emptyList()
+			}
+			val members = command.groupId?.let { dao.getOutgoingAlbum(command.conversationId, it) } ?: listOf(command)
+			for (member in members) {
+				if (member.state == DirectChatOutboxState.SENT.name || member.uploadStage == DirectChatUploadStage.SENT.name ||
+					(dao.getMessageByClientMessageId(command.conversationId, member.clientMessageId)?.id ?: 0L) > 0L
+				) return@withTransaction emptyList()
+			}
+			val cancelledAt = now()
+			val ids = members.map { member ->
+				check(dao.cancelOutgoing(command.conversationId, member.clientMessageId, cancelledAt) == 1)
+				dao.deletePendingMessageByClientMessageId(command.conversationId, member.clientMessageId)
+				member.clientMessageId
+			}
+			rebuildConversationLastMessage(command.conversationId)
+			ids
+		}
+
+    override suspend fun getTerminalMediaCommandsWithFiles(limit: Int): List<String> =
+        dao.getTerminalMediaCommandsWithFiles(limit).map { it.clientMessageId }
+
+    override suspend fun markTerminalMediaFilesRemoved(clientMessageId: String) {
+        dao.markTerminalMediaFilesRemoved(clientMessageId)
+    }
 
 	override suspend fun getActiveMediaCommands(): List<DirectChatOutboxCommand> {
 		return dao.getActiveMediaCommands().map { it.toDomain() }
@@ -498,6 +603,16 @@ class DirectChatsLocalStoreImpl(
 		val normalizedClientMessageId = clientMessageId.trim().takeIf(String::isNotEmpty) ?: return null
 		return dao.getOutgoingCommand(normalizedClientMessageId)?.toDomain()
 	}
+
+	override fun observeNextTextOutgoingAttempt(): Flow<Long?> = dao.observeNextTextOutgoingAttempt()
+
+	override suspend fun pruneTerminalOutbox(now: Long) {
+        // Preserve the server deduplication/replay window and every member of an unfinished album.
+        // Small bounded batches avoid blocking the writer for long on legacy accounts.
+        repeat(4) {
+            if (dao.pruneTerminalOutgoing(now - 30L * 24 * 60 * 60 * 1000, 100) < 100) return
+        }
+    }
 
 	override suspend fun getDueOutgoingCommands(
 		now: Long,
@@ -565,28 +680,62 @@ class DirectChatsLocalStoreImpl(
 		if (serverMessage.conversationId <= 0L || serverMessage.id <= 0L) return null
 		return database.withTransaction {
 			val command = dao.getOutgoingCommand(normalizedClientMessageId) ?: return@withTransaction null
-			if (command.state == DirectChatOutboxState.CANCELLED.name) {
-				dao.deleteMessageByClientMessageId(command.conversationId, normalizedClientMessageId)
-				rebuildConversationLastMessage(command.conversationId)
-				return@withTransaction null
-			}
+			if (serverMessage.conversationId != command.conversationId ||
+				serverMessage.clientMessageId?.trim()?.takeIf(String::isNotEmpty)?.let { it != normalizedClientMessageId } == true
+			) return@withTransaction null
+			if (command.state == DirectChatOutboxState.CANCELLED.name) return@withTransaction null
+			val boundKey = dao.getMessageById(command.conversationId, serverMessage.id)?.clientMessageId
+				?.trim()?.takeIf(String::isNotEmpty)
+			if (boundKey != null && boundKey != normalizedClientMessageId) return@withTransaction null
+
 			val sent = serverMessage.copy(
 				clientMessageId = serverMessage.clientMessageId?.trim()?.takeIf(String::isNotEmpty) ?: normalizedClientMessageId,
 				deliveryStatus = MessageDeliveryStatus.SENT,
 				updatedAt = maxOf(serverMessage.updatedAt, now)
 			)
-			dao.markOutgoingSent(normalizedClientMessageId, now)
+			if (dao.markOutgoingSent(normalizedClientMessageId, now) != 1) return@withTransaction null
 			upsertMergedMessage(sent.toEntity())
 			rebuildConversationLastMessage(sent.conversationId)
-			dao.getMessageByClientMessageId(
+			val stored = checkNotNull(dao.getMessageByClientMessageId(
 				conversationId = sent.conversationId,
 				clientMessageId = normalizedClientMessageId
-			)?.toDomain()
-				?: dao.getMessageById(
-					conversationId = sent.conversationId,
-					messageId = sent.id
-				)?.toDomain()
-				?: sent
+			))
+			check(stored.id == sent.id && stored.deliveryStatus == MessageDeliveryStatus.SENT.name)
+			stored.toDomain()
+		}
+	}
+
+	override suspend fun markOutgoingAlbumSent(
+		conversationId: Long,
+		groupId: String,
+		messages: List<DirectChatMessage>,
+		now: Long,
+	): Boolean {
+		if (conversationId <= 0L || groupId.isBlank() || messages.size !in 2..10) return false
+		if (messages.any { it.id <= 0L || it.conversationId != conversationId || it.groupId != groupId } ||
+			messages.map { it.id }.distinct().size != messages.size
+		) return false
+		val byClientId = messages.associateBy { it.clientMessageId }
+		if (byClientId.size != messages.size) return false
+		val expectedSize = groupId.substringAfterLast("_n", "").toIntOrNull()
+		if (expectedSize != null && expectedSize != messages.size) return false
+		return database.withTransaction {
+			val commands = dao.getOutgoingAlbum(conversationId, groupId)
+			if (commands.size != messages.size ||
+				commands.indices.any { index ->
+					val command = commands[index]
+					command.mediaPosition != index || command.state == DirectChatOutboxState.CANCELLED.name ||
+						byClientId[command.clientMessageId]?.position != index
+				}
+			) return@withTransaction false
+
+			for (command in commands) {
+				check(dao.markOutgoingSent(command.clientMessageId, now) == 1)
+				val server = byClientId.getValue(command.clientMessageId)
+				upsertMergedMessage(server.copy(deliveryStatus = MessageDeliveryStatus.SENT).toEntity())
+			}
+			rebuildConversationLastMessage(conversationId)
+			true
 		}
 	}
 
@@ -596,17 +745,23 @@ class DirectChatsLocalStoreImpl(
 	) {
 		val normalizedClientMessageId = clientMessageId.trim().takeIf(String::isNotEmpty) ?: return
 		database.withTransaction {
-			dao.cancelOutgoing(
-				conversationId = conversationId,
-				clientMessageId = normalizedClientMessageId,
-				now = now()
-			)
+			val existing = dao.getOutgoingCommand(normalizedClientMessageId)
+			if (existing?.state == DirectChatOutboxState.SENT.name ||
+				(conversationId > 0L && existing != null && existing.conversationId != conversationId)
+			) return@withTransaction
+			val resolvedConversationId = existing?.conversationId ?: conversationId
+			// A terminal command may have been pruned while the screen was stale.
+			// Cancelling an outbox item cannot delete a confirmed server message.
+			if (resolvedConversationId > 0L &&
+				dao.getMessageByClientMessageId(resolvedConversationId, normalizedClientMessageId)?.id?.let { it > 0L } == true
+			) return@withTransaction
+			dao.cancelOutgoing(resolvedConversationId, normalizedClientMessageId, now())
 			dao.deleteMessageByClientMessageId(
-				conversationId = conversationId,
+				conversationId = resolvedConversationId,
 				clientMessageId = normalizedClientMessageId
 			)
-			if (conversationId > 0L) {
-				rebuildConversationLastMessage(conversationId)
+			if (resolvedConversationId > 0L) {
+				rebuildConversationLastMessage(resolvedConversationId)
 			}
 		}
 	}
@@ -614,10 +769,15 @@ class DirectChatsLocalStoreImpl(
 	private suspend fun upsertMergedMessage(entity: DirectChatMessageEntity) {
 		val clientMessageId = entity.clientMessageId?.trim()?.takeIf(String::isNotEmpty)
 		val outboxCommand = clientMessageId?.let { dao.getOutgoingCommand(it) }
-		if (outboxCommand?.state == DirectChatOutboxState.CANCELLED.name) {
-			dao.deleteMessageByClientMessageId(entity.conversationId, clientMessageId)
+			?.takeIf { it.conversationId == entity.conversationId }
+		if (outboxCommand?.state == DirectChatOutboxState.CANCELLED.name &&
+			(entity.id <= 0L || outboxCommand.contentType !in setOf("video_circle", "voice", "image"))
+		) {
+			dao.deletePendingMessageByClientMessageId(entity.conversationId, clientMessageId)
 			return
 		}
+		// Cancelling the outbox prevents resends, not an already committed server write.
+		// Retain authoritative media from realtime/history after a lost response.
 		val existingByClient = clientMessageId?.let { id ->
 			dao.getMessageByClientMessageId(
 				conversationId = entity.conversationId,
@@ -631,6 +791,15 @@ class DirectChatsLocalStoreImpl(
 			)
 		}
 		val target = existingByClient ?: existingByServerId
+		if (entity.id <= 0L && target != null && target.id > 0L) return
+		if (clientMessageId != null && outboxCommand != null && entity.id > 0L &&
+			entity.deliveryStatus == MessageDeliveryStatus.SENT.name &&
+			(outboxCommand.contentType.isNullOrEmpty() || outboxCommand.contentType == "text") &&
+			outboxCommand.state != DirectChatOutboxState.SENT.name
+		) {
+			// A matching history/realtime row is also a server acknowledgement, even if the HTTP response was lost.
+			dao.markOutgoingSent(clientMessageId, now())
+		}
 		if (target == null) {
 			dao.upsertMessage(entity.copy(localId = 0L, clientMessageId = clientMessageId))
 			return
@@ -648,7 +817,8 @@ class DirectChatsLocalStoreImpl(
 			mediaObjectKey = entity.mediaObjectKey ?: target.mediaObjectKey,
 			mediaMimeType = entity.mediaMimeType ?: target.mediaMimeType,
 			mediaSizeBytes = entity.mediaSizeBytes ?: target.mediaSizeBytes,
-			mediaLocalPath = entity.mediaLocalPath ?: target.mediaLocalPath,
+			mediaLocalPath = if (entity.id > 0L && !entity.mediaUrl.isNullOrBlank() && outboxCommand?.contentType in setOf("video_circle", "voice", "image")) null
+				else entity.mediaLocalPath ?: target.mediaLocalPath,
 			mediaUrl = entity.mediaUrl ?: target.mediaUrl,
 			mediaThumbnailUrl = entity.mediaThumbnailUrl ?: target.mediaThumbnailUrl,
 			mediaWidth = entity.mediaWidth ?: target.mediaWidth,
@@ -684,6 +854,7 @@ class DirectChatsLocalStoreImpl(
 			replyToMessageId = next.replyToMessageId,
 			replyToMessageText = next.replyToMessageText,
 			forwardedFrom = next.forwardedFrom,
+			forwardedUserId = next.forwardedUserId,
 			isPinned = next.isPinned,
 			pinnedAt = next.pinnedAt,
 			pinnedByUserId = next.pinnedByUserId,
@@ -693,179 +864,79 @@ class DirectChatsLocalStoreImpl(
 		)
 	}
 
-	private suspend fun upsertConversationLastMessage(
-		conversationId: Long,
-		items: List<DirectChatMessage>
-	) {
+	private suspend fun rebuildConversationLastMessage(conversationId: Long, keepNewerServerPreview: Boolean = false) {
 		val existing = dao.getConversationById(conversationId)
-		val latest = items.maxWithOrNull(compareBy<DirectChatMessage> { it.createdAt }.thenBy { it.id }) ?: return
-		if (existing == null) {
-			val baseline = DirectChatConversationEntity(
+		val latest = dao.getLastMessage(conversationId)
+		// Backfill/realtime upserts can contain an older page than the list's server summary.
+		// Only a replacement/deletion can authoritatively lower the confirmed preview.
+		if (keepNewerServerPreview && latest != null && latest.id > 0L &&
+			(existing?.lastMessageId ?: 0L) > latest.id
+		) return
+		val baseline = existing ?: latest?.let {
+			DirectChatConversationEntity(
 				id = conversationId,
 				kind = "direct",
-				peerId = latest.sender.id,
-				peerUsername = latest.sender.username,
-				peerName = latest.sender.name,
-				peerAvatarUrl = latest.sender.avatarUrl,
-				lastMessageId = latest.id,
-				lastMessageSenderId = latest.sender.id,
-				lastMessageSenderUsername = latest.sender.username,
-				lastMessageSenderName = latest.sender.name,
-				lastMessageSenderAvatarUrl = latest.sender.avatarUrl,
-				lastMessageText = latest.text,
-				lastMessageContentType = latest.contentType,
-				lastMessageMediaUrl = latest.media?.url,
-				lastMessageMediaObjectKey = latest.media?.objectKey,
-				lastMessageMediaMimeType = latest.media?.mimeType,
-				lastMessageMediaSizeBytes = latest.media?.sizeBytes,
-				lastMessageMediaDurationMs = latest.media?.durationMs,
-				lastMessageMediaWidth = latest.media?.width,
-				lastMessageMediaHeight = latest.media?.height,
-				lastMessageMediaThumbnailUrl = latest.media?.thumbnailUrl,
-				lastMessageClientMessageId = latest.clientMessageId,
-				lastMessageDeliveryStatus = latest.deliveryStatus.name,
-				lastMessageCreatedAt = latest.createdAt,
-				lastMessageUpdatedAt = latest.updatedAt,
+				peerId = it.senderId,
+				peerUsername = it.senderUsername,
+				peerName = it.senderName,
+				peerAvatarUrl = it.senderAvatarUrl,
+				lastMessageId = null,
+				lastMessageSenderId = null,
+				lastMessageSenderUsername = null,
+				lastMessageSenderName = null,
+				lastMessageSenderAvatarUrl = null,
+				lastMessageText = null,
+				lastMessageContentType = null,
+				lastMessageMediaUrl = null,
+				lastMessageMediaObjectKey = null,
+				lastMessageMediaMimeType = null,
+				lastMessageMediaSizeBytes = null,
+				lastMessageMediaDurationMs = null,
+				lastMessageMediaWidth = null,
+				lastMessageMediaHeight = null,
+				lastMessageMediaThumbnailUrl = null,
+				lastMessageCreatedAt = null,
+				lastMessageUpdatedAt = null,
 				unreadCount = 0,
 				lastReadMessageId = 0L,
 				peerLastReadMessageId = 0L,
 				isPinned = false,
 				pinnedAt = null,
-				createdAt = latest.createdAt,
-				updatedAt = latest.updatedAt
+				createdAt = it.createdAt,
+				updatedAt = it.updatedAt,
 			)
-			dao.upsertConversation(baseline)
-			return
-		}
-		val existingLastCreatedAt = existing.lastMessageCreatedAt ?: 0L
-		if (latest.createdAt < existingLastCreatedAt) return
-
-		val updated = existing.copy(
-			lastMessageId = latest.id,
-			lastMessageSenderId = latest.sender.id,
-			lastMessageSenderUsername = latest.sender.username,
-			lastMessageSenderName = latest.sender.name,
-			lastMessageSenderAvatarUrl = latest.sender.avatarUrl,
-			lastMessageText = latest.text,
-			lastMessageContentType = latest.contentType,
-			lastMessageMediaUrl = latest.media?.url,
-			lastMessageMediaObjectKey = latest.media?.objectKey,
-			lastMessageMediaMimeType = latest.media?.mimeType,
-			lastMessageMediaSizeBytes = latest.media?.sizeBytes,
-			lastMessageMediaDurationMs = latest.media?.durationMs,
-			lastMessageMediaWidth = latest.media?.width,
-			lastMessageMediaHeight = latest.media?.height,
-			lastMessageMediaThumbnailUrl = latest.media?.thumbnailUrl,
-			lastMessageClientMessageId = latest.clientMessageId,
-			lastMessageDeliveryStatus = latest.deliveryStatus.name,
-			lastMessageCreatedAt = latest.createdAt,
-			lastMessageUpdatedAt = latest.updatedAt,
-			updatedAt = maxOf(existing.updatedAt, latest.updatedAt, latest.createdAt)
-		)
-		dao.upsertConversation(updated)
+		} ?: return
+		dao.upsertConversation(baseline.withLastMessage(latest))
 	}
 
-	private suspend fun rebuildConversationLastMessage(conversationId: Long) {
-		val existing = dao.getConversationById(conversationId)
-		val latest = dao.getLastMessage(conversationId)
-		if (existing == null) {
-			if (latest != null) {
-				val baseline = DirectChatConversationEntity(
-					id = conversationId,
-					kind = "direct",
-					peerId = latest.senderId,
-					peerUsername = latest.senderUsername,
-					peerName = latest.senderName,
-					peerAvatarUrl = latest.senderAvatarUrl,
-					lastMessageId = latest.id,
-					lastMessageSenderId = latest.senderId,
-					lastMessageSenderUsername = latest.senderUsername,
-					lastMessageSenderName = latest.senderName,
-					lastMessageSenderAvatarUrl = latest.senderAvatarUrl,
-					lastMessageText = latest.text,
-					lastMessageContentType = latest.contentType,
-					lastMessageMediaUrl = latest.mediaUrl,
-					lastMessageMediaObjectKey = latest.mediaObjectKey,
-					lastMessageMediaMimeType = latest.mediaMimeType,
-					lastMessageMediaSizeBytes = latest.mediaSizeBytes,
-					lastMessageMediaDurationMs = latest.mediaDurationMs,
-					lastMessageMediaWidth = latest.mediaWidth,
-					lastMessageMediaHeight = latest.mediaHeight,
-					lastMessageMediaThumbnailUrl = latest.mediaThumbnailUrl,
-					lastMessageClientMessageId = latest.clientMessageId,
-					lastMessageDeliveryStatus = latest.deliveryStatus,
-					lastMessageCreatedAt = latest.createdAt,
-					lastMessageUpdatedAt = latest.updatedAt,
-					unreadCount = 0,
-					lastReadMessageId = 0L,
-					peerLastReadMessageId = 0L,
-					isPinned = false,
-					pinnedAt = null,
-					createdAt = latest.createdAt,
-					updatedAt = latest.updatedAt
-				)
-				dao.upsertConversation(baseline)
-			}
-			return
-		}
-		if (latest == null) {
-			dao.upsertConversation(
-				existing.copy(
-					lastMessageId = null,
-					lastMessageSenderId = null,
-					lastMessageSenderUsername = null,
-					lastMessageSenderName = null,
-					lastMessageSenderAvatarUrl = null,
-					lastMessageText = null,
-					lastMessageContentType = null,
-					lastMessageMediaUrl = null,
-					lastMessageMediaObjectKey = null,
-					lastMessageMediaMimeType = null,
-					lastMessageMediaSizeBytes = null,
-					lastMessageMediaDurationMs = null,
-					lastMessageMediaWidth = null,
-					lastMessageMediaHeight = null,
-					lastMessageMediaThumbnailUrl = null,
-					lastMessageClientMessageId = null,
-					lastMessageDeliveryStatus = null,
-					lastMessageCreatedAt = null,
-					lastMessageUpdatedAt = null
-				)
-			)
-			return
-		}
-
-		dao.upsertConversation(
-			existing.copy(
-				lastMessageId = latest.id,
-				lastMessageSenderId = latest.senderId,
-				lastMessageSenderUsername = latest.senderUsername,
-				lastMessageSenderName = latest.senderName,
-				lastMessageSenderAvatarUrl = latest.senderAvatarUrl,
-				lastMessageText = latest.text,
-				lastMessageContentType = latest.contentType,
-				lastMessageMediaUrl = latest.mediaUrl,
-				lastMessageMediaObjectKey = latest.mediaObjectKey,
-				lastMessageMediaMimeType = latest.mediaMimeType,
-				lastMessageMediaSizeBytes = latest.mediaSizeBytes,
-				lastMessageMediaDurationMs = latest.mediaDurationMs,
-				lastMessageMediaWidth = latest.mediaWidth,
-				lastMessageMediaHeight = latest.mediaHeight,
-				lastMessageMediaThumbnailUrl = latest.mediaThumbnailUrl,
-				lastMessageClientMessageId = latest.clientMessageId,
-				lastMessageDeliveryStatus = latest.deliveryStatus,
-				lastMessageCreatedAt = latest.createdAt,
-				lastMessageUpdatedAt = latest.updatedAt,
-				updatedAt = maxOf(existing.updatedAt, latest.updatedAt, latest.createdAt)
-			)
-		)
-	}
-
+	private fun DirectChatConversationEntity.withLastMessage(latest: DirectChatMessageEntity?) = copy(
+		lastMessageId = latest?.id,
+		lastMessageSenderId = latest?.senderId,
+		lastMessageSenderUsername = latest?.senderUsername,
+		lastMessageSenderName = latest?.senderName,
+		lastMessageSenderAvatarUrl = latest?.senderAvatarUrl,
+		lastMessageText = latest?.text,
+		lastMessageContentType = latest?.contentType,
+		lastMessageMediaUrl = latest?.mediaUrl,
+		lastMessageMediaObjectKey = latest?.mediaObjectKey,
+		lastMessageMediaMimeType = latest?.mediaMimeType,
+		lastMessageMediaSizeBytes = latest?.mediaSizeBytes,
+		lastMessageMediaDurationMs = latest?.mediaDurationMs,
+		lastMessageMediaWidth = latest?.mediaWidth,
+		lastMessageMediaHeight = latest?.mediaHeight,
+		lastMessageMediaThumbnailUrl = latest?.mediaThumbnailUrl,
+		lastMessageClientMessageId = latest?.clientMessageId,
+		lastMessageDeliveryStatus = latest?.deliveryStatus,
+		lastMessageCreatedAt = latest?.createdAt,
+		lastMessageUpdatedAt = latest?.updatedAt,
+		updatedAt = if (latest == null) updatedAt else maxOf(updatedAt, latest.updatedAt, latest.createdAt),
+	)
 
     override suspend fun replacePinnedMessages(conversationId: Long, items: List<DirectChatMessage>) {
         database.withTransaction {
             dao.clearPinsAbsentFrom(conversationId, items.map { it.id }.ifEmpty { listOf(0L) })
             items.forEach { upsertMergedMessage(it.toEntity()) }
+            if (items.isNotEmpty()) rebuildConversationLastMessage(conversationId, keepNewerServerPreview = true)
         }
     }
 
@@ -962,30 +1033,8 @@ class DirectChatsLocalStoreImpl(
 	}
 
 	override suspend fun applyReadState(state: DirectChatReadState) {
-		database.withTransaction {
-			val currentState = dao.getReadState(state.conversationId)
-			if (currentState != null && currentState.readStateVersion > state.readStateVersion) {
-				return@withTransaction
-			}
-
-			val normalizedUnread = state.unreadCount.coerceAtLeast(0)
-			dao.upsertReadState(
-				DirectChatReadStateEntity(
-					conversationId = state.conversationId,
-					lastReadMessageId = state.lastReadMessageId,
-					unreadCount = normalizedUnread,
-					firstUnreadId = state.firstUnreadId,
-					maxMessageId = state.maxMessageId,
-					readStateVersion = state.readStateVersion,
-					updatedAt = now()
-				)
-			)
-			dao.applyConversationReadState(
-				conversationId = state.conversationId,
-				lastReadMessageId = state.lastReadMessageId,
-				unreadCount = normalizedUnread
-			)
-		}
+		if (state.conversationId <= 0L) return
+		database.withTransaction { storeReadProjection(state) }
 	}
 
 	override suspend fun applyLocalReadUpTo(
@@ -1022,7 +1071,7 @@ class DirectChatsLocalStoreImpl(
 				lastReadMessageId = normalizedReadMessageId,
 				unreadCount = unreadIncomingCount,
 				firstUnreadId = firstUnreadIncomingId,
-				maxMessageId = maxIncomingMessageId,
+				maxMessageId = maxOf(maxIncomingMessageId, currentReadState?.maxMessageId ?: 0L, normalizedReadMessageId),
 				readStateVersion = nextVersion
 			)
 			dao.upsertReadState(
@@ -1097,7 +1146,8 @@ class DirectChatsLocalStoreImpl(
 	override suspend fun deleteConversation(conversationId: Long) {
 		if (conversationId <= 0L) return
 		database.withTransaction {
-			dao.clearOutgoingCommandsForConversation(conversationId)
+			dao.cancelStagedMediaForDeletedConversation(conversationId, now())
+			dao.clearUnstagedCommandsForConversation(conversationId)
 			dao.clearMessagesForConversation(conversationId)
 			dao.clearReadStateForConversation(conversationId)
 			dao.deleteConversation(conversationId)
@@ -1145,6 +1195,7 @@ class DirectChatsLocalStoreImpl(
 			unreadCount = unreadCount.coerceAtLeast(0),
 			lastReadMessageId = lastReadMessageId,
 			peerLastReadMessageId = peerLastReadMessageId,
+			isMuted = isMuted,
 			isPinned = isPinned,
 			pinnedAt = pinnedAt,
 			createdAt = createdAt,
@@ -1206,6 +1257,7 @@ class DirectChatsLocalStoreImpl(
 			unreadCount = unreadCount.coerceAtLeast(0),
 			lastReadMessageId = lastReadMessageId,
 			peerLastReadMessageId = peerLastReadMessageId,
+			isMuted = isMuted,
 			isPinned = isPinned,
 			pinnedAt = pinnedAt,
 			createdAt = createdAt,
@@ -1238,7 +1290,8 @@ class DirectChatsLocalStoreImpl(
 			clientMessageId = clientMessageId?.trim()?.takeIf(String::isNotEmpty),
 			replyToMessageId = replyToMessageId,
 			replyToMessageText = replyToMessageText,
-		forwardedFrom = forwardedFrom,
+			forwardedFrom = forwardedFrom,
+			forwardedUserId = forwardedUserId,
 			isPinned = isPinned,
 			pinnedAt = pinnedAt,
 			pinnedByUserId = pinnedByUserId,
@@ -1277,7 +1330,8 @@ class DirectChatsLocalStoreImpl(
 			clientMessageId = clientMessageId,
 			replyToMessageId = replyToMessageId,
 			replyToMessageText = replyToMessageText,
-		forwardedFrom = forwardedFrom,
+			forwardedFrom = forwardedFrom,
+			forwardedUserId = forwardedUserId,
 			isPinned = isPinned,
 			pinnedAt = pinnedAt,
 			pinnedByUserId = pinnedByUserId,
@@ -1384,4 +1438,21 @@ class DirectChatsLocalStoreImpl(
 	}
 
 	private fun now(): Long = currentTimeMillis()
+}
+
+
+internal data class ReadProjectionDecision(
+    val cursor: Long, val version: Long, val useIncoming: Boolean, val keepKnownUnread: Boolean,
+)
+
+internal fun resolveReadProjection(
+    incoming: DirectChatReadState,
+    current: DirectChatReadStateEntity?,
+    conversationCursor: Long,
+): ReadProjectionDecision {
+    val cursor = maxOf(0L, incoming.lastReadMessageId, current?.lastReadMessageId ?: 0L, conversationCursor)
+    val version = maxOf(incoming.readStateVersion, current?.readStateVersion ?: 0L)
+    val useIncoming = incoming.lastReadMessageId == cursor && incoming.readStateVersion >= (current?.readStateVersion ?: 0L)
+    return ReadProjectionDecision(cursor, version, useIncoming,
+        !useIncoming && current != null && current.lastReadMessageId == cursor && incoming.maxMessageId <= current.maxMessageId)
 }

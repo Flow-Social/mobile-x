@@ -10,23 +10,21 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.layout.onSizeChanged
-import me.floow.uikit.chat.input.ChatInputController
-import me.floow.uikit.chat.input.ChatInputMode
-
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import me.floow.uikit.chat.input.ChatInputController
 
 @Composable
 fun ChatBottomHost(
 	controller: ChatInputController,
 	actualImeHeightPx: Int,
 	modifier: Modifier = Modifier,
-	isRecording: Boolean = false,
 	onComposerHeightChanged: (Int) -> Unit = {},
 	composer: @Composable ColumnScope.() -> Unit,
 	emojiPanel: @Composable BoxScope.() -> Unit,
@@ -34,22 +32,19 @@ fun ChatBottomHost(
 	val density = LocalDensity.current
 	val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
 	val chatBg = if (isDark) Color(0xFF121217) else Color(0xFFF6F6F6)
-	val recordingActive = isRecording || controller.inputMode == ChatInputMode.Recording
+	val panelBackground = if (controller.showEmojiPanel) MaterialTheme.colorScheme.surface else chatBg
 
 	val bottomSpacerHeightPx = controller.bottomPanelHeightPx(actualImeHeightPx)
 	val bottomSpacerHeightDp = with(density) { bottomSpacerHeightPx.toDp() }
 
-	val backgroundModifier = if (recordingActive) {
-		Modifier
-	} else {
-		Modifier.background(
-			Brush.verticalGradient(
-				listOf(
-					chatBg.copy(alpha = 0.0f),
-					chatBg.copy(alpha = 0.45f),
-					chatBg.copy(alpha = 0.90f),
-					if (controller.showEmojiPanel) MaterialTheme.colorScheme.surface else chatBg,
-				),
+	// This layer belongs to the host so switching composer content never removes it.
+	val background = remember(chatBg, panelBackground) {
+		Brush.verticalGradient(
+			listOf(
+				chatBg.copy(alpha = 0.0f),
+				chatBg.copy(alpha = 0.45f),
+				chatBg.copy(alpha = 0.90f),
+				panelBackground,
 			),
 		)
 	}
@@ -57,7 +52,7 @@ fun ChatBottomHost(
 	Column(
 		modifier = modifier
 			.fillMaxWidth()
-			.then(backgroundModifier)
+			.background(background)
 			.navigationBarsPadding(),
 	) {
 		Column(modifier = Modifier.fillMaxWidth().onSizeChanged { onComposerHeightChanged(it.height) }) {
@@ -69,7 +64,7 @@ fun ChatBottomHost(
 				.testTag("chat_bottom_spacer")
 				.fillMaxWidth()
 				.height(bottomSpacerHeightDp)
-				.background(if (recordingActive) Color.Transparent else if (controller.showEmojiPanel) MaterialTheme.colorScheme.surface else chatBg),
+				.background(panelBackground),
 		) {
 			if (controller.showEmojiPanel && bottomSpacerHeightPx > 0) {
 				Box(

@@ -36,16 +36,16 @@ fun SolidOvalIconButton(
     icon: @Composable () -> Unit,
 ) {
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val containerColor = if (isDark) Color(0xFF26282E) else Color(0xFFECEEF2)
+    val containerColor = if (isDark) Color(0xFF26282E) else Color(0xFFF4F4F4)
     val contentColor = if (isDark) Color.White else Color(0xFF1E2024)
-    val borderTop = if (isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.06f)
-    val borderBottom = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.12f)
+    val borderTop = if (isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.04f)
+    val borderBottom = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.08f)
 
     StyledIconButton(
         onClick = onClick,
         modifier = modifier,
         enabled = enabled,
-        buttonSize = 42.dp,
+        buttonSize = FlowIconSize.RoundButton,
         containerColor = containerColor,
         contentColor = contentColor,
         borderTopColor = borderTop,
@@ -65,7 +65,7 @@ fun ImageCircularIconButton(
         onClick = onClick,
         modifier = modifier,
         enabled = enabled,
-        buttonSize = 42.dp,
+        buttonSize = FlowIconSize.RoundButton,
         containerColor = Color.White.copy(alpha = 0.20f),
         contentColor = Color.White,
         borderTopColor = Color.White.copy(alpha = 0.30f),
@@ -79,7 +79,7 @@ private fun StyledIconButton(
     onClick: () -> Unit,
     modifier: Modifier,
     enabled: Boolean,
-    buttonSize: Dp = 42.dp,
+    buttonSize: Dp = FlowIconSize.RoundButton,
     containerColor: Color,
     contentColor: Color,
     borderTopColor: Color,

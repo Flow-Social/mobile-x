@@ -15,4 +15,6 @@ data class DirectChatProgressEntity(
     @ColumnInfo(name = "cache_has_older") val cacheHasOlder: Boolean = false,
     @ColumnInfo(name = "cache_has_newer") val cacheHasNewer: Boolean = false,
     @ColumnInfo(name = "pending_read") val pendingRead: Long = 0L,
+    @ColumnInfo(name = "last_event_seq", defaultValue = "0") val lastEventSeq: Long = 0L,
+    @ColumnInfo(name = "pending_forward_payload") val pendingForwardPayload: String? = null,
 )

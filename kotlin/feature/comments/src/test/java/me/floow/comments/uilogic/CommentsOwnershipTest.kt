@@ -43,8 +43,11 @@ class CommentsOwnershipTest {
 	@Test
 	fun `opening and closing the same discussion never leaves a subscriber behind`(): Unit = runBlocking {
 		val events = kotlinx.coroutines.flow.MutableSharedFlow<CommentRealtimeEvent>()
+		val checkpoints = mutableListOf<Long>()
 		val repo = object : CommentsRepository by TestCommentsRepository(listOf(comment("41", "peer", "Before"))) {
-			override fun subscribePostComments(postId: String, afterSeq: Long, replayLimit: Int) = events
+			override fun subscribePostComments(postId: String, afterSeq: Long, replayLimit: Int) = events.also {
+				checkpoints += afterSeq
+			}
 		}
 		repeat(3) { visit ->
 			val holder = CommentsStateHolder(
@@ -80,6 +83,11 @@ class CommentsOwnershipTest {
 					}
 				}
 				assertEquals(1, events.subscriptionCount.value)
+				holder.setScreenVisible(false)
+				withTimeout(3_000) { events.subscriptionCount.first { it == 0 } }
+				holder.setScreenVisible(true)
+				withTimeout(3_000) { events.subscriptionCount.first { it == 1 } }
+				assertEquals(seq, checkpoints.last())
 			} finally {
 				holder.dispose()
 			}
