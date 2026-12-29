@@ -23,9 +23,30 @@ jobs:
 
     - name: Grant execute permission for gradlew
       run: chmod +x kotlin/gradlew
+    - name: Generate synthetic Google Services configuration
+      shell: bash
+      run: |
+        cat > kotlin/app/google-services.json <<'JSON'
+        {
+          "project_info": {"project_number": "123456789012", "project_id": "flow-ci-fixture"},
+          "client": [{
+            "client_info": {
+              "mobilesdk_app_id": "1:123456789012:android:0000000000000000",
+              "android_client_info": {"package_name": "me.floow.app"}
+            },
+            "api_key": [{"current_key": "flow-ci-fixture-not-a-key"}]
+          }],
+          "configuration_version": "1"
+        }
+        JSON
     - name: Build with Gradle
       working-directory: kotlin
-      run: ./gradlew build
+      run: >-
+        ./gradlew build
+        -PflowUnsignedRelease=true
+        -PAPI_BASE_URL=http://127.0.0.1:14363/api/v1
+        -PGOOGLE_CLIENT_ID=flow-ci-fixture.invalid
+        -PGOOGLE_REDIRECT_URI=flow-ci-fixture:/
     - name: Upload artifacts
       uses: actions/upload-artifact@v4
       with:
