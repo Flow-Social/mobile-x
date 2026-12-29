@@ -1,0 +1,5 @@
+<resources>
+    <string name="profile_post_menu_title">Действия с постом</string>
+    <string name="profile_post_open">Открыть пост</string>
+    <string name="profile_post_retry">Повторить загрузку</string>
+</resources>
