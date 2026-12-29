@@ -18,6 +18,7 @@ import androidx.camera.core.UseCaseGroup
 import androidx.camera.core.ViewPort
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.ExperimentalAudioApi
+import androidx.camera.video.ExperimentalPersistentRecording
 import androidx.camera.video.FallbackStrategy
 import androidx.camera.video.FileOutputOptions
 import androidx.camera.video.Quality
@@ -42,6 +43,7 @@ import me.floow.shared.chats.camera.VideoCirclePreset
 import me.floow.shared.chats.camera.VideoCircleSpec
 import me.floow.shared.chats.uilogic.direct.RecordedClip
 import me.floow.shared.chats.uilogic.direct.VideoRecorderBridge
+import java.io.Closeable
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
@@ -223,6 +225,7 @@ class VideoRecorder(
      * Starts a new recording session. [onComplete] is dispatched on the main
      * thread once the clip is finalized (or `null` on error / cancel).
      */
+    @OptIn(ExperimentalPersistentRecording::class)
     override fun startRecording(
         onAudioLevel: (Float) -> Unit,
         onComplete: (RecordedClip?) -> Unit,
@@ -283,13 +286,15 @@ class VideoRecorder(
                 .build()
             val pendingRecording = capture.output
                 .prepareRecording(context, outputOptions)
-                .apply {
+                .let { pending ->
                     if (PermissionChecker.checkSelfPermission(
                             context,
                             android.Manifest.permission.RECORD_AUDIO
                         ) == PermissionChecker.PERMISSION_GRANTED
                     ) {
-                        withAudioEnabled()
+                        pending.withAudioEnabled()
+                    } else {
+                        pending
                     }
                 }
                 .asPersistentRecording()
@@ -360,6 +365,12 @@ class VideoRecorder(
         }
     }
 
+    private inline fun <T> withMetadataRetriever(block: (MediaMetadataRetriever) -> T): T {
+        val retriever = MediaMetadataRetriever()
+        // The retriever itself only implements AutoCloseable from Android 29.
+        return Closeable { retriever.release() }.use { block(retriever) }
+    }
+
     private fun buildClip(path: String, fallbackDurationMs: Long = 500L): RecordedClip? {
         val file = File(path)
         if (!file.exists() || file.length() == 0L) {
@@ -372,7 +383,7 @@ class VideoRecorder(
         var height = 0
         var thumbnailPath: String? = null
         try {
-            MediaMetadataRetriever().use { mmr ->
+            withMetadataRetriever { mmr ->
                 mmr.setDataSource(path)
                 durationMs = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                     ?.toLongOrNull() ?: 0L
@@ -471,7 +482,7 @@ class VideoRecorder(
 
     private fun recoverClip(file: File): RecordedClip? = runCatching {
         if (!file.isFile || file.length() <= 0L) return null
-        MediaMetadataRetriever().use { metadata ->
+        withMetadataRetriever { metadata ->
             metadata.setDataSource(file.absolutePath)
             val duration = metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: return null
             val width = metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: return null
