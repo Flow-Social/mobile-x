@@ -490,8 +490,8 @@ private fun FlowRootNavigation(
 
             overlayStack.forEachIndexed { index, entry ->
                 if (index < topIndex - 1) return@forEachIndexed
+                val profileHolder = defaultProfileStateHolder ?: return@forEachIndexed
                 key(entry.id) {
-                    val profileHolder = defaultProfileStateHolder ?: return@key
                     val isTop = index == topIndex
                     val isUnderlay = index == topIndex - 1
                     val isForeground = isTop && contentIsForeground
