@@ -61,3 +61,11 @@ docs/CREDENTIALS*.txt
 # Local planning notes
 /fix_circle.md
 /videocircle.md
+
+# Local build outputs and machine-specific files
+/kotlin/app/google-services.json
+*.apk
+*.aab
+*.ipa
+*.xcarchive/
+*.dSYM/
