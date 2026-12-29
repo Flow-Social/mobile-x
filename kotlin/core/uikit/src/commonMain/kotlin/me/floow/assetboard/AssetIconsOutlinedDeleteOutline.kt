@@ -1,0 +1,10 @@
+package me.floow.assetboard.coreuikit
+
+import androidx.compose.ui.unit.dp
+
+// FLOW_ASSET_VECTOR:PD94bWwgdmVyc2lvbj0nMS4wJyBlbmNvZGluZz0ndXRmLTgnPz4KPHZlY3RvciB4bWxuczphbmRyb2lkPSJodHRwOi8vc2NoZW1hcy5hbmRyb2lkLmNvbS9hcGsvcmVzL2FuZHJvaWQiIGFuZHJvaWQ6d2lkdGg9IjI0ZHAiIGFuZHJvaWQ6aGVpZ2h0PSIyNGRwIiBhbmRyb2lkOnZpZXdwb3J0V2lkdGg9IjI0LjAiIGFuZHJvaWQ6dmlld3BvcnRIZWlnaHQ9IjI0LjAiPjxwYXRoIGFuZHJvaWQ6cGF0aERhdGE9Ik00IDYuMDA1NEgyME05IDYuMDA1NFY0LjAwNTRDOSAzLjMzODczIDkuMzMzMzMgMy4wMDU0IDEwIDMuMDA1NEgxNEMxNC42NjY3IDMuMDA1NCAxNSAzLjMzODczIDE1IDQuMDA1NFY2LjAwNTRNNiA2LjAwNTRMNi41IDEyLjUwNTRMNyAxOS4wMDU0QzcgMjAuMzM4NyA3LjY2NjY3IDIxLjAwNTQgOSAyMS4wMDU0SDE1QzE2LjMzMzMgMjEuMDA1NCAxNyAyMC4zMzg3IDE3IDE5LjAwNTRMMTggNi4wMDU0TTEwIDEwLjAwNTRWMTcuMDA1NE0xNCAxMC4wMDU0VjE3LjAwNTQiIGFuZHJvaWQ6ZmlsbENvbG9yPSIjMDAwMDAwMDAiIGFuZHJvaWQ6c3Ryb2tlQ29sb3I9IiMyNDI5MzMiIGFuZHJvaWQ6c3Ryb2tlV2lkdGg9IjIiIGFuZHJvaWQ6c3Ryb2tlTGluZUNhcD0icm91bmQiIGFuZHJvaWQ6c3Ryb2tlTGluZUpvaW49InJvdW5kIiBhbmRyb2lkOmZpbGxUeXBlPSJub25aZXJvIiAvPjwvdmVjdG9yPg==
+val AssetIconsOutlinedDeleteOutline: androidx.compose.ui.graphics.vector.ImageVector by lazy {
+    androidx.compose.ui.graphics.vector.ImageVector.Builder(name = "AssetIconsOutlinedDeleteOutline", defaultWidth = 24.0f.dp, defaultHeight = 24.0f.dp, viewportWidth = 24.0f, viewportHeight = 24.0f, autoMirror = false).apply {
+        addPath(pathData = androidx.compose.ui.graphics.vector.PathParser().parsePathString("M4 6.0054H20M9 6.0054V4.0054C9 3.33873 9.33333 3.0054 10 3.0054H14C14.6667 3.0054 15 3.33873 15 4.0054V6.0054M6 6.0054L6.5 12.5054L7 19.0054C7 20.3387 7.66667 21.0054 9 21.0054H15C16.3333 21.0054 17 20.3387 17 19.0054L18 6.0054M10 10.0054V17.0054M14 10.0054V17.0054").toNodes(), pathFillType = androidx.compose.ui.graphics.PathFillType.NonZero, fill = null, stroke = androidx.compose.ui.graphics.SolidColor(androidx.compose.ui.graphics.Color(0xFF242933L)), fillAlpha = 1.0f, strokeAlpha = 1.0f, strokeLineWidth = 2.0f, strokeLineMiter = 4.0f, strokeLineCap = androidx.compose.ui.graphics.StrokeCap.Round, strokeLineJoin = androidx.compose.ui.graphics.StrokeJoin.Round)
+    }.build()
+}
