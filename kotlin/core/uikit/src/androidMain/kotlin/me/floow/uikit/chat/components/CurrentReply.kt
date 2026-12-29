@@ -16,10 +16,11 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import me.floow.uikit.theme.LocalTypography
 import me.floow.uikit.R
+import me.floow.uikit.theme.LocalTypography
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 
 @Composable
 fun CurrentReply(
@@ -72,12 +73,27 @@ fun CurrentReply(
 @Preview
 @Composable
 fun CurrentReplyPreview() {
-	CurrentReply(
-		userNameToReply = "Bogdan",
-		replyMessageText = "Компот не квасят, а культивируют. даун",
-		onClose = {},
-		onClick = {},
-		modifier = Modifier
-			.fillMaxWidth()
-	)
+	FlowPreview(darkTheme = false) {
+		CurrentReply(
+			userNameToReply = "Богдан",
+			replyMessageText = "Компот не квасят, а культивируют.",
+			onClose = {},
+			onClick = {},
+			modifier = Modifier.fillMaxWidth()
+		)
+	}
+}
+
+@Preview
+@Composable
+fun CurrentReplyDarkPreview() {
+	FlowPreview(darkTheme = true) {
+		CurrentReply(
+			userNameToReply = "Лера",
+			replyMessageText = "Тестируем темную тему для плашки ответа",
+			onClose = {},
+			onClick = {},
+			modifier = Modifier.fillMaxWidth()
+		)
+	}
 }

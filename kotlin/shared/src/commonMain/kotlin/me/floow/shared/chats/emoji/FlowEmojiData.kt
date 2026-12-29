@@ -26,7 +26,7 @@ object FlowEmojiCatalog {
         FlowEmojiCategory(
             key = "smileys",
             title = "Смайлы",
-            icon = Icons.Outlined.Mood,
+            icon = me.floow.assetboard.shared.AssetIconsOutlinedMood,
             emojis = listOf(
                 "😀","😃","😄","😁","😆","😅","😂","🤣","🥲","🥹","😊","😇","🙂","🙃","😉","😌",
                 "😍","🥰","😘","😗","😙","😚","😋","😛","😝","😜","🤪","🤨","🧐","🤓","😎","🥸",
@@ -40,7 +40,7 @@ object FlowEmojiCatalog {
         FlowEmojiCategory(
             key = "people",
             title = "Жесты и люди",
-            icon = Icons.Outlined.Face,
+            icon = me.floow.assetboard.shared.AssetIconsOutlinedFace,
             emojis = listOf(
                 "👋","🤚","🖐️","✋","🖖","🫱","🫲","🫳","🫴","👌","🤌","🤏","✌️","🤞","🫰","🤟",
                 "🤘","🤙","👈","👉","👆","🖕","👇","☝️","🫵","👍","👎","✊","👊","🤛","🤜","👏",
@@ -52,7 +52,7 @@ object FlowEmojiCatalog {
         FlowEmojiCategory(
             key = "nature",
             title = "Природа и животные",
-            icon = Icons.Outlined.Pets,
+            icon = me.floow.assetboard.shared.AssetIconsOutlinedPets,
             emojis = listOf(
                 "🐶","🐱","🐭","🐹","🐰","🦊","🐻","🐼","🐻‍❄️","🐨","🐯","🦁","🐮","🐷","🐽","🐸",
                 "🐵","🙈","🙉","🙊","🐒","🐔","🐧","🐦","🐤","🐣","🐥","🦆","🦅","🦉","🦇","🐺",
@@ -65,7 +65,7 @@ object FlowEmojiCatalog {
         FlowEmojiCategory(
             key = "food",
             title = "Еда и напитки",
-            icon = Icons.Outlined.Fastfood,
+            icon = me.floow.assetboard.shared.AssetIconsOutlinedFastfood,
             emojis = listOf(
                 "🍏","🍎","🍐","🍊","🍋","🍌","🍉","🍇","🍓","🫐","🍈","🍒","🍑","🥭","🍍","🥥",
                 "🥝","🍅","🍆","🥑","🥦","🥬","🥒","🌶️","🫑","🌽","🥕","🫒","🧄","🧅","🥔","🍠",
@@ -79,7 +79,7 @@ object FlowEmojiCatalog {
         FlowEmojiCategory(
             key = "activities",
             title = "Спорт и игры",
-            icon = Icons.Outlined.SportsSoccer,
+            icon = me.floow.assetboard.shared.AssetIconsOutlinedSportsSoccer,
             emojis = listOf(
                 "⚽️","🏀","🏈","⚾️","🥎","🎾","🏐","🏉","🥏","🎱","🪀","🏓","🏸","🏒","🏑","🥍",
                 "🏏","🪃","🥅","⛳️","🪁","🏹","🎣","🤿","🥊","🥋","🎽","🛹","🛼","🛷","⛸️","🥌",
@@ -92,7 +92,7 @@ object FlowEmojiCatalog {
         FlowEmojiCategory(
             key = "travel",
             title = "Путешествия",
-            icon = Icons.Outlined.DirectionsCar,
+            icon = me.floow.assetboard.shared.AssetIconsOutlinedDirectionsCar,
             emojis = listOf(
                 "🚗","🚕","🚙","🚌","🚎","🏎️","🚓","🚑","🚒","🚐","🛻","🚚","🚛","🚜","🦯","🛴",
                 "🚲","🛵","🏍️","🛺","🚨","🚔","🚍","🚘","🚖","🛞","🚡","🚠","🚟","🚃","🚋","🚞",
@@ -105,7 +105,7 @@ object FlowEmojiCatalog {
         FlowEmojiCategory(
             key = "objects",
             title = "Предметы",
-            icon = Icons.Outlined.Lightbulb,
+            icon = me.floow.assetboard.shared.AssetIconsOutlinedLightbulb,
             emojis = listOf(
                 "💡","🔦","🏮","🪔","💰","🪙","💵","💶","💷","💸","💳","💎","⚖️","🪜","🧰","🪛",
                 "🔧","🔨","⚒️","🛠️","⛏️","🪚","🔩","⚙️","🪤","🧱","⛓️","🧲","🔫","💣","🧨","🪓",
@@ -117,7 +117,7 @@ object FlowEmojiCatalog {
         FlowEmojiCategory(
             key = "symbols",
             title = "Символы",
-            icon = Icons.Outlined.FavoriteBorder,
+            icon = me.floow.assetboard.shared.AssetIconsOutlinedFavoriteBorder,
             emojis = listOf(
                 "❤️","🧡","💛","💚","💙","💜","🖤","🤍","🤎","💔","❤️‍🔥","❤️‍🩹","❣️","💕","💞","💓",
                 "💗","💖","💘","💝","💟","☮️","✝️","☪️","🪯","🕉️","☸️","✡️","🔯","🕎","☯️","☦️",
@@ -130,7 +130,7 @@ object FlowEmojiCatalog {
         FlowEmojiCategory(
             key = "flags",
             title = "Флаги",
-            icon = Icons.Outlined.Flag,
+            icon = me.floow.assetboard.shared.AssetIconsOutlinedFlag,
             emojis = listOf(
                 "🏁","🚩","🎌","🏴","🏳️","🏳️‍🌈","🏳️‍⚧️","🏴‍☠️"
             )

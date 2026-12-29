@@ -28,6 +28,8 @@ fun handleFlowDeepLink(
     val pathWithQuery = when {
         clean.startsWith("floow://", ignoreCase = true) -> clean.substring("floow://".length)
         clean.startsWith("me.floow.app://", ignoreCase = true) -> clean.substring("me.floow.app://".length)
+        clean.startsWith("https://flow.setka.cyou/", ignoreCase = true) -> clean.substring("https://flow.setka.cyou/".length)
+        clean.startsWith("https://flow-social.github.io/", ignoreCase = true) -> clean.substring("https://flow-social.github.io/".length)
         clean.startsWith("https://floow.me/", ignoreCase = true) -> clean.substring("https://floow.me/".length)
         clean.startsWith("https://api.floow.me/", ignoreCase = true) -> clean.substring("https://api.floow.me/".length)
         else -> return

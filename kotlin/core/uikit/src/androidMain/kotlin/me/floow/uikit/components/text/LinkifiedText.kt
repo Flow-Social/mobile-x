@@ -20,6 +20,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontWeight
 import me.floow.domain.deeplink.DeepLinkUrls
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 private const val TAG_PROFILE = "profile"
 private const val TAG_POST = "post"
 private const val TAG_TRAILING = "trailing"
@@ -174,4 +176,25 @@ private fun findLinks(text: String): List<LinkMatch> {
 
 private fun overlaps(aStart: Int, aEnd: Int, bStart: Int, bEnd: Int): Boolean {
     return aStart < bEnd && bStart < aEnd
+}
+
+@Preview
+@Composable
+private fun LinkifiedTextPreview() {
+    FlowPreview(darkTheme = false) {
+        LinkifiedText(
+            text = "Привет @lerochka, зацени новый релиз Flow V1!",
+            trailingText = "Подробнее"
+        )
+    }
+}
+
+@Preview
+@Composable
+private fun LinkifiedTextDarkPreview() {
+    FlowPreview(darkTheme = true) {
+        LinkifiedText(
+            text = "Темная тема и тег @bogdan работают отлично!"
+        )
+    }
 }

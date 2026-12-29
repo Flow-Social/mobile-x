@@ -423,6 +423,7 @@ class DirectChatsLocalStoreImpl(
 				updatedAt = updatedAt,
 				localFilePath = localFilePath,
 				mediaUrl = existingCommand?.mediaUrl ?: message.media?.url?.takeIf { it.isNotBlank() },
+				mediaObjectKey = existingCommand?.mediaObjectKey,
 				mediaThumbnailUrl = existingCommand?.mediaThumbnailUrl ?: message.media?.thumbnailUrl?.takeIf { it.isNotBlank() },
 				mediaMimeType = mediaMimeType,
 				mediaSizeBytes = mediaSizeBytes,
@@ -464,6 +465,9 @@ class DirectChatsLocalStoreImpl(
 			list.map { it.toDomain() }
 		}
 	}
+
+	override suspend fun recordUploadedMedia(clientMessageId: String, mediaUrl: String, objectKey: String, sizeBytes: Long): Boolean =
+		dao.recordUploadedMedia(clientMessageId, mediaUrl, objectKey, sizeBytes, now()) > 0
 
 	override suspend fun updateOutboxMediaStage(
 		clientMessageId: String,
@@ -679,6 +683,7 @@ class DirectChatsLocalStoreImpl(
 			clientMessageId = next.clientMessageId,
 			replyToMessageId = next.replyToMessageId,
 			replyToMessageText = next.replyToMessageText,
+			forwardedFrom = next.forwardedFrom,
 			isPinned = next.isPinned,
 			pinnedAt = next.pinnedAt,
 			pinnedByUserId = next.pinnedByUserId,
@@ -1042,10 +1047,12 @@ class DirectChatsLocalStoreImpl(
 
 	override suspend fun applyPeerLastReadUpTo(
 		conversationId: Long,
-		messageId: Long
+		messageId: Long,
+		actorUserId: String?,
 	) {
 		if (conversationId <= 0L || messageId <= 0L) return
 		database.withTransaction {
+			if (actorUserId != null && dao.getConversationById(conversationId)?.peerId != actorUserId) return@withTransaction
 			dao.applyPeerLastReadState(
 				conversationId = conversationId,
 				messageId = messageId
@@ -1231,6 +1238,7 @@ class DirectChatsLocalStoreImpl(
 			clientMessageId = clientMessageId?.trim()?.takeIf(String::isNotEmpty),
 			replyToMessageId = replyToMessageId,
 			replyToMessageText = replyToMessageText,
+		forwardedFrom = forwardedFrom,
 			isPinned = isPinned,
 			pinnedAt = pinnedAt,
 			pinnedByUserId = pinnedByUserId,
@@ -1269,6 +1277,7 @@ class DirectChatsLocalStoreImpl(
 			clientMessageId = clientMessageId,
 			replyToMessageId = replyToMessageId,
 			replyToMessageText = replyToMessageText,
+		forwardedFrom = forwardedFrom,
 			isPinned = isPinned,
 			pinnedAt = pinnedAt,
 			pinnedByUserId = pinnedByUserId,
@@ -1297,6 +1306,7 @@ class DirectChatsLocalStoreImpl(
 			updatedAt = updatedAt,
 			localFilePath = localFilePath,
 			mediaUrl = mediaUrl,
+			mediaObjectKey = mediaObjectKey,
 			mediaThumbnailUrl = mediaThumbnailUrl,
 			mediaMimeType = mediaMimeType,
 			mediaSizeBytes = mediaSizeBytes,

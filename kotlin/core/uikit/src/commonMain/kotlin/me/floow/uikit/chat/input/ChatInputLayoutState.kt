@@ -21,7 +21,8 @@ fun rememberChatInputLayoutState(
     val switching = controller.isSwitchingEmojiToKeyboard
     LaunchedEffect(controller, switching, actualImeHeightPx) {
         if (actualImeHeightPx > 0) {
-            delay(150)
+            // A height change restarts this effect. Finish after stable frames at the device refresh rate.
+            repeat(3) { androidx.compose.runtime.withFrameNanos { } }
             if (switching) controller.finishEmojiKeyboardHandoff()
             else controller.rememberSettledKeyboardHeight()
         }

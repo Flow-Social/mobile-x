@@ -5,12 +5,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.Button
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.unit.dp
 import flow.shared.generated.resources.Res
 import flow.shared.generated.resources.replyplz
 import me.floow.shared.chats.model.RepliesThreadItemModel
@@ -21,6 +26,9 @@ import me.floow.uikit.chat.model.ChatViewportSnapshot
 import me.floow.uikit.chat.states.HasDataState
 import me.floow.uikit.components.loading.FlowLoadingIndicator
 import org.jetbrains.compose.resources.painterResource
+import me.floow.shared.preview.PreviewFixtures
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 
 @Composable
 fun SharedRepliesScreen(
@@ -32,6 +40,7 @@ fun SharedRepliesScreen(
 	onUserStartedScroll: () -> Unit = {},
 	onViewportSnapshotChanged: (ChatViewportSnapshot) -> Unit = {},
 	onAnchorRestoreSettled: (Long, Int) -> Unit = { _, _ -> },
+	onRetry: () -> Unit = {},
 	modifier: Modifier = Modifier,
 ) {
 	val strings = rememberSharedChatStrings()
@@ -76,7 +85,7 @@ fun SharedRepliesScreen(
 			showEmojiButton = false,
 			headerAvatarPainter = repliesAvatarPainter,
 			dividerColor = config.dividerColor,
-			content = { contentModifier, _ ->
+			content = { contentModifier, _, _ ->
 			when (uiState) {
 				is me.floow.uikit.chat.model.ChatScreenUiState.Loading -> Box(
 					modifier = contentModifier,
@@ -89,10 +98,14 @@ fun SharedRepliesScreen(
 					modifier = contentModifier,
 					contentAlignment = Alignment.Center,
 				) {
-					Text(
-						text = (state as? RepliesScreenState.Error)?.message ?: strings.repliesLoadFailed,
-						color = MaterialTheme.colorScheme.onSurfaceVariant,
-					)
+					Column(horizontalAlignment = Alignment.CenterHorizontally) {
+						Text(
+							text = (state as? RepliesScreenState.Error)?.message ?: strings.repliesLoadFailed,
+							color = MaterialTheme.colorScheme.onSurfaceVariant,
+						)
+						Spacer(Modifier.height(12.dp))
+						Button(onClick = onRetry) { Text("Retry") }
+					}
 				}
 
 				is me.floow.uikit.chat.model.ChatScreenUiState.NoMessages -> Box(
@@ -139,4 +152,81 @@ fun SharedRepliesScreen(
 		},
 		modifier = modifier.fillMaxSize(),
 	)
+}
+
+@Composable
+fun SharedRepliesContent(
+	state: RepliesScreenState,
+	onBackClick: () -> Unit = {},
+	onThreadClick: (RepliesThreadItemModel) -> Unit = {},
+	onActorClick: (RepliesThreadItemModel) -> Unit = {},
+	onSeeAllClick: () -> Unit = {},
+	onUserStartedScroll: () -> Unit = {},
+	onViewportSnapshotChanged: (ChatViewportSnapshot) -> Unit = {},
+	onAnchorRestoreSettled: (Long, Int) -> Unit = { _, _ -> },
+	onRetry: () -> Unit = {},
+	modifier: Modifier = Modifier,
+) {
+	SharedRepliesScreen(
+		state = state,
+		onBackClick = onBackClick,
+		onThreadClick = onThreadClick,
+		onActorClick = onActorClick,
+		onSeeAllClick = onSeeAllClick,
+		onUserStartedScroll = onUserStartedScroll,
+		onViewportSnapshotChanged = onViewportSnapshotChanged,
+		onAnchorRestoreSettled = onAnchorRestoreSettled,
+		onRetry = onRetry,
+		modifier = modifier,
+	)
+}
+
+@Preview
+@Composable
+private fun SharedRepliesContentPreview() {
+	FlowPreview(darkTheme = false) {
+		SharedRepliesContent(
+			state = PreviewFixtures.mockRepliesStateHasData,
+		)
+	}
+}
+
+@Preview
+@Composable
+private fun SharedRepliesContentDarkPreview() {
+	FlowPreview(darkTheme = true) {
+		SharedRepliesContent(
+			state = PreviewFixtures.mockRepliesStateHasData,
+		)
+	}
+}
+
+@Preview
+@Composable
+private fun SharedRepliesContentEmptyPreview() {
+	FlowPreview(darkTheme = false) {
+		SharedRepliesContent(
+			state = PreviewFixtures.mockRepliesStateEmpty,
+		)
+	}
+}
+
+@Preview
+@Composable
+private fun SharedRepliesContentLoadingPreview() {
+	FlowPreview(darkTheme = false) {
+		SharedRepliesContent(
+			state = PreviewFixtures.mockRepliesStateLoading,
+		)
+	}
+}
+
+@Preview
+@Composable
+private fun SharedRepliesContentErrorDarkPreview() {
+	FlowPreview(darkTheme = true) {
+		SharedRepliesContent(
+			state = PreviewFixtures.mockRepliesStateError,
+		)
+	}
 }

@@ -12,7 +12,7 @@ plugins {
 
 extensions.configure<com.android.build.api.dsl.ApplicationExtension>("android") {
     namespace = "me.floow.app"
-    compileSdk = 35
+    compileSdk = 37
 
     val localProps = Properties().apply {
         val file = rootProject.file("local.properties")
@@ -38,16 +38,6 @@ extensions.configure<com.android.build.api.dsl.ApplicationExtension>("android") 
             useSupportLibrary = true
         }
 
-//        val secretsFile = project.rootProject.file("secrets.properties")
-//        val secretsProperties = Properties()
-//        secretsProperties.load(secretsFile.inputStream())
-
-//        val googleClientId = secretsProperties.getProperty("googleClientId") ?: ""
-        buildConfigField(
-            type = "String",
-            name = "GOOGLE_CLIENT_ID",
-            value = "\"291755427997-hjaabnfaa435ikjlsocejeg5p9elraj8.apps.googleusercontent.com\""
-        )
         buildConfigField(
             type = "boolean",
             name = "BUMP_ENABLED",
@@ -129,7 +119,7 @@ extensions.configure<com.android.build.api.dsl.ApplicationExtension>("android") 
     }
     lint {
         checkReleaseBuilds = false
-        abortOnError = false
+        abortOnError = true
         checkDependencies = false
     }
 }

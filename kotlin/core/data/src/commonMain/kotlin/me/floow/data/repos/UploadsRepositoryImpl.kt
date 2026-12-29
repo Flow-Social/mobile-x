@@ -36,6 +36,8 @@ class UploadsRepositoryImpl(
 		val uploadResults = data.mapIndexed { index, item ->
 			async {
 				semaphore.withPermit {
+					val actualSize = if (!item.filePath.isNullOrBlank()) item.sizeBytes else item.bytes.size.toLong()
+					if (actualSize <= 0L) return@withPermit UploadResult.Error(index = index)
 					val maxItemAttempts = 3
 					var lastUrl: String? = null
 					for (attempt in 1..maxItemAttempts) {
@@ -43,7 +45,7 @@ class UploadsRepositoryImpl(
 							CreateUploadPresignData(
 								fileName = item.fileName,
 								contentType = item.contentType,
-								sizeBytes = item.sizeBytes,
+								sizeBytes = actualSize,
 								kind = kind,
 							)
 						)

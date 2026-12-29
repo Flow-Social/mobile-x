@@ -24,6 +24,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.unit.dp
 import me.floow.uikit.theme.LocalTypography
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 
 @Composable
 fun TextFieldWithAdditionalText(
@@ -139,4 +141,38 @@ private fun borderColor(
 	borderColor: Color,
 ): Color {
 	return if (isError) MaterialTheme.colorScheme.error else borderColor
+}
+
+@Preview
+@Composable
+private fun TextFieldWithAdditionalTextPreview() {
+	FlowPreview(darkTheme = false) {
+		Box(modifier = Modifier.padding(16.dp)) {
+			TextFieldWithAdditionalText(
+				title = "Имя пользователя",
+				additionalText = "floow.me/",
+				value = "lerochka",
+				onValueChange = {},
+				placeholder = "username"
+			)
+		}
+	}
+}
+
+@Preview
+@Composable
+private fun TextFieldWithAdditionalTextDarkPreview() {
+	FlowPreview(darkTheme = true) {
+		Box(modifier = Modifier.padding(16.dp)) {
+			TextFieldWithAdditionalText(
+				title = "О себе",
+				additionalText = "",
+				value = "Студентка, разработчица",
+				onValueChange = {},
+				minLines = 3,
+				maxLines = 5,
+				singleLine = false
+			)
+		}
+	}
 }

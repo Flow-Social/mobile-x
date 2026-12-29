@@ -34,7 +34,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.distinctUntilChanged
 import me.floow.shared.profile.ui.model.ProfilePostItem
-import me.floow.uikit.components.loading.FlowLoadingIndicator
+import androidx.compose.material3.TextButton
+import me.floow.uikit.components.loading.FlowInlineLoadingIndicator
 import me.floow.uikit.components.media.transfer.PostMediaSourceSnapshot
 
 private val ProfilePostsGridContentPadding = PaddingValues(bottom = 24.dp, start = 12.dp, end = 12.dp, top = 0.dp)
@@ -60,12 +61,13 @@ fun ProfileContentSegment(
     userScrollEnabled: Boolean = true,
     modifier: Modifier = Modifier
 ) {
-    LaunchedEffect(gridState, posts.size, canLoadMorePosts, isLoadingMorePosts) {
+    LaunchedEffect(gridState, posts.size, canLoadMorePosts, isLoadingMorePosts, arePostsError) {
         snapshotFlow { gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
             .distinctUntilChanged()
             .collect { lastVisibleIndex ->
                 val shouldLoadMore = canLoadMorePosts &&
                     !isLoadingMorePosts &&
+                    !arePostsError &&
                     posts.isNotEmpty() &&
                     lastVisibleIndex >= posts.size - ProfileLoadMoreThreshold
                 if (shouldLoadMore) onLoadMorePosts()
@@ -74,7 +76,7 @@ fun ProfileContentSegment(
 
     when {
         arePostsLoading && posts.isEmpty() -> ProfilePostsSkeletonGrid(modifier = modifier)
-        arePostsError -> Text("Не удалось загрузить посты", style = MaterialTheme.typography.bodyMedium, modifier = modifier.padding(16.dp))
+        arePostsError && posts.isEmpty() -> Text("Не удалось загрузить посты", style = MaterialTheme.typography.bodyMedium, modifier = modifier.padding(16.dp))
         posts.isEmpty() -> Text("Постов пока нет", style = MaterialTheme.typography.bodyMedium, modifier = modifier.padding(16.dp))
         else -> {
             val safePosts = remember(posts) { posts.distinctBy { it.id } }
@@ -102,7 +104,7 @@ fun ProfileContentSegment(
                     )
                 }
 
-                if (isLoadingMorePosts) {
+                if (isLoadingMorePosts || (arePostsError && canLoadMorePosts)) {
                     item(key = "profile_posts_loading_more", span = { GridItemSpan(maxLineSpan) }) {
                         Box(
                             modifier = Modifier
@@ -110,7 +112,8 @@ fun ProfileContentSegment(
                                 .padding(16.dp),
                             contentAlignment = Alignment.TopCenter
                         ) {
-                            FlowLoadingIndicator()
+                            if (isLoadingMorePosts) FlowInlineLoadingIndicator()
+                            else TextButton(onClick = onLoadMorePosts) { Text("Повторить загрузку") }
                         }
                     }
                 }

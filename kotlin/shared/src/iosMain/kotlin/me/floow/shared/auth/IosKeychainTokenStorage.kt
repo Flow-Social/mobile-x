@@ -29,6 +29,8 @@ import platform.CoreFoundation.kCFStringEncodingUTF8
 import platform.Security.SecItemAdd
 import platform.Security.SecItemCopyMatching
 import platform.Security.SecItemDelete
+import platform.Security.SecItemUpdate
+import platform.Security.errSecItemNotFound
 import platform.Security.errSecSuccess
 import platform.Security.kSecAttrAccount
 import platform.Security.kSecAttrService
@@ -89,9 +91,15 @@ class IosKeychainTokenStorage : TokenStorage {
     override suspend fun getRefreshToken(): String? = readValue(ACCOUNT_REFRESH_TOKEN, PREF_REFRESH_TOKEN)
 
     override suspend fun saveTokens(accessToken: String, refreshToken: String?) {
-        saveValue(ACCOUNT_ACCESS_TOKEN, PREF_ACCESS_TOKEN, accessToken)
+        if (!saveValue(ACCOUNT_ACCESS_TOKEN, PREF_ACCESS_TOKEN, accessToken)) {
+            println("[IosKeychainTokenStorage] Aborting saveTokens: failed to persist access token")
+            return
+        }
         if (refreshToken != null) {
-            saveValue(ACCOUNT_REFRESH_TOKEN, PREF_REFRESH_TOKEN, refreshToken)
+            if (!saveValue(ACCOUNT_REFRESH_TOKEN, PREF_REFRESH_TOKEN, refreshToken)) {
+                println("[IosKeychainTokenStorage] Failed to persist refresh token")
+                return
+            }
         } else {
             deleteValue(ACCOUNT_REFRESH_TOKEN, PREF_REFRESH_TOKEN)
         }
@@ -151,18 +159,22 @@ class IosKeychainTokenStorage : TokenStorage {
         val fromPrefs = platform.Foundation.NSUserDefaults.standardUserDefaults.stringForKey(prefKey)
         if (!fromPrefs.isNullOrBlank()) {
             // One-time migration from legacy unencrypted NSUserDefaults to Apple Keychain
-            saveKeychain(account, fromPrefs)
-            platform.Foundation.NSUserDefaults.standardUserDefaults.removeObjectForKey(prefKey)
-            platform.Foundation.NSUserDefaults.standardUserDefaults.synchronize()
+            if (saveKeychain(account, fromPrefs) && readKeychain(account) == fromPrefs) {
+                platform.Foundation.NSUserDefaults.standardUserDefaults.removeObjectForKey(prefKey)
+                platform.Foundation.NSUserDefaults.standardUserDefaults.synchronize()
+            }
             return fromPrefs
         }
         return null
     }
 
-    private fun saveValue(account: String, prefKey: String, value: String) {
-        saveKeychain(account, value)
+    private fun saveValue(account: String, prefKey: String, value: String): Boolean {
+        if (!saveKeychain(account, value) || readKeychain(account) != value) {
+            return false
+        }
         platform.Foundation.NSUserDefaults.standardUserDefaults.removeObjectForKey(prefKey)
         platform.Foundation.NSUserDefaults.standardUserDefaults.synchronize()
+        return true
     }
 
     private fun deleteValue(account: String, prefKey: String) {
@@ -173,7 +185,6 @@ class IosKeychainTokenStorage : TokenStorage {
 
     @OptIn(ExperimentalForeignApi::class)
     private fun saveKeychain(account: String, value: String): Boolean {
-        deleteKeychain(account)
         val bytes = value.encodeToByteArray()
 
         return memScoped {
@@ -187,20 +198,35 @@ class IosKeychainTokenStorage : TokenStorage {
                 null
             }
 
-            val query = CFDictionaryCreateMutable(null, 4, null, null)
-            CFDictionarySetValue(query, kSecClass, kSecClassGenericPassword)
-            CFDictionarySetValue(query, kSecAttrService, cfService)
-            CFDictionarySetValue(query, kSecAttrAccount, cfAccount)
+            val matchQuery = CFDictionaryCreateMutable(null, 3, null, null)
+            CFDictionarySetValue(matchQuery, kSecClass, kSecClassGenericPassword)
+            CFDictionarySetValue(matchQuery, kSecAttrService, cfService)
+            CFDictionarySetValue(matchQuery, kSecAttrAccount, cfAccount)
+
+            val updateFields = CFDictionaryCreateMutable(null, 1, null, null)
             if (cfData != null) {
-                CFDictionarySetValue(query, kSecValueData, cfData)
+                CFDictionarySetValue(updateFields, kSecValueData, cfData)
             }
 
-            val status = SecItemAdd(query, null)
+            var status = SecItemUpdate(matchQuery, updateFields)
+            if (status == errSecItemNotFound) {
+                val addQuery = CFDictionaryCreateMutable(null, 4, null, null)
+                CFDictionarySetValue(addQuery, kSecClass, kSecClassGenericPassword)
+                CFDictionarySetValue(addQuery, kSecAttrService, cfService)
+                CFDictionarySetValue(addQuery, kSecAttrAccount, cfAccount)
+                if (cfData != null) {
+                    CFDictionarySetValue(addQuery, kSecValueData, cfData)
+                }
+                status = SecItemAdd(addQuery, null)
+                CFRelease(addQuery)
+            }
+
             if (status != errSecSuccess) {
-                println("[IosKeychainTokenStorage] SecItemAdd error for $account: status=$status")
+                println("[IosKeychainTokenStorage] Keychain save error for $account: status=$status")
             }
 
-            CFRelease(query)
+            CFRelease(updateFields)
+            CFRelease(matchQuery)
             if (cfData != null) CFRelease(cfData)
             if (cfAccount != null) CFRelease(cfAccount)
             if (cfService != null) CFRelease(cfService)

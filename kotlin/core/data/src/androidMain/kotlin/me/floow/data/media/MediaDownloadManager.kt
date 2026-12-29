@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -28,16 +29,21 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
+import java.util.UUID
 
 class MediaDownloadManager(
     context: Context,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) : MediaDownloadController {
+    private val fileCacheLimitBytes = 256L * 1024L * 1024L
+    private val cacheTrimLock = Any()
     private val appContext = context.applicationContext
     private val activeJobs = ConcurrentHashMap<String, Job>()
     private val activePriorities = ConcurrentHashMap<String, MediaDownloadPriority>()
     private val activeConnections = ConcurrentHashMap<String, HttpURLConnection>()
+    private val jobLock = Any()
     private val backgroundConcurrencyLimit = Semaphore(3)
     private val activeForegroundDownloads = MutableStateFlow(0)
 
@@ -48,16 +54,19 @@ class MediaDownloadManager(
         val state = _states.value[url]
         if (state != null) {
             if (state is MediaDownloadState.Completed) {
-                if (!File(state.localPath).exists()) {
+                val file = File(state.localPath)
+                if (!file.exists() || file.length() == 0L) {
                     _states.update { it - url }
                     return MediaDownloadState.Idle
                 }
+                file.setLastModified(System.currentTimeMillis())
             }
             return state
         }
         for (type in DownloadableMediaType.values()) {
             val file = getTargetFile(url, type)
             if (file.exists() && file.length() > 0L) {
+                file.setLastModified(System.currentTimeMillis())
                 val completed = MediaDownloadState.Completed(file.absolutePath)
                 _states.update { it + (url to completed) }
                 return completed
@@ -90,8 +99,10 @@ class MediaDownloadManager(
         val srcFile = File(localPath)
         if (!srcFile.exists() || srcFile.length() == 0L) return
 
-        activePriorities.remove(url)
-        activeJobs.remove(url)?.cancel()
+        synchronized(jobLock) {
+            activePriorities.remove(url)
+            activeJobs.remove(url)?.cancel()
+        }
 
         val targetFile = getTargetFile(url, mediaType)
         if (srcFile.canonicalPath != targetFile.canonicalPath) {
@@ -105,6 +116,7 @@ class MediaDownloadManager(
             srcFile.absolutePath
         }
         _states.update { it + (url to MediaDownloadState.Completed(finalPath)) }
+        scope.launch { trimFileCache(targetFile) }
     }
 
     override fun enqueueAutoDownload(
@@ -114,6 +126,7 @@ class MediaDownloadManager(
     ) {
         val targetFile = getTargetFile(url, mediaType)
         if (targetFile.exists() && targetFile.length() > 0L) {
+            targetFile.setLastModified(System.currentTimeMillis())
             _states.update { it + (url to MediaDownloadState.Completed(targetFile.absolutePath)) }
             return
         }
@@ -139,10 +152,6 @@ class MediaDownloadManager(
             return
         }
 
-        if (priority == MediaDownloadPriority.BACKGROUND && !shouldAutoDownload(mediaType, 0L)) {
-            return
-        }
-
         val targetFile = getTargetFile(url, mediaType)
         if (targetFile.exists() && targetFile.length() > 0L) {
             _states.update { it + (url to MediaDownloadState.Completed(targetFile.absolutePath)) }
@@ -150,30 +159,13 @@ class MediaDownloadManager(
             return
         }
 
-        val currentJob = activeJobs[url]
-        val currentPriority = activePriorities[url]
-        if (currentJob != null) {
-            if (priority == MediaDownloadPriority.VISIBLE && currentPriority == MediaDownloadPriority.BACKGROUND) {
-                currentJob.cancel()
-                activeJobs.remove(url)
-                activePriorities.remove(url)
-            } else {
-                return
-            }
-        }
-
-        activePriorities[url] = priority
-        _states.update {
-            it + (url to MediaDownloadState.Downloading(0f, 0L, 0L))
-        }
-
-        val job = scope.launch {
+        val job = scope.launch(start = CoroutineStart.LAZY) {
             if (priority == MediaDownloadPriority.VISIBLE) {
                 activeForegroundDownloads.update { it + 1 }
             }
             try {
                 if (priority == MediaDownloadPriority.VISIBLE) {
-                    downloadInternal(url, targetFile, priority, onComplete)
+                    downloadInternal(url, targetFile, mediaType, priority, onComplete)
                 } else {
                     if (activeForegroundDownloads.value > 0) {
                         activeForegroundDownloads.first { it == 0 }
@@ -182,18 +174,39 @@ class MediaDownloadManager(
                         if (activeForegroundDownloads.value > 0) {
                             activeForegroundDownloads.first { it == 0 }
                         }
-                        downloadInternal(url, targetFile, priority, onComplete)
+                        downloadInternal(url, targetFile, mediaType, priority, onComplete)
                     }
                 }
             } finally {
                 if (priority == MediaDownloadPriority.VISIBLE) {
                     activeForegroundDownloads.update { (it - 1).coerceAtLeast(0) }
                 }
-                activeJobs.remove(url)
-                activePriorities.remove(url)
+                val thisJob = currentCoroutineContext()[Job]
+                synchronized(jobLock) {
+                    if (activeJobs[url] === thisJob) {
+                        activeJobs.remove(url)
+                        activePriorities.remove(url)
+                    }
+                }
             }
         }
-        activeJobs[url] = job
+        synchronized(jobLock) {
+            val currentJob = activeJobs[url]
+            val currentPriority = activePriorities[url]
+            if (currentJob != null) {
+                if (priority == MediaDownloadPriority.VISIBLE && currentPriority == MediaDownloadPriority.BACKGROUND) {
+                    currentJob.cancel()
+                    activeConnections.remove(url)?.disconnect()
+                } else {
+                    job.cancel()
+                    return
+                }
+            }
+            activeJobs[url] = job
+            activePriorities[url] = priority
+            _states.update { it + (url to MediaDownloadState.Downloading(0f, 0L, 0L)) }
+        }
+        job.start()
     }
 
     override fun enqueue(url: String, mediaType: DownloadableMediaType, priority: MediaDownloadPriority) {
@@ -201,25 +214,29 @@ class MediaDownloadManager(
     }
 
     override fun cancel(url: String) {
-        activePriorities.remove(url)
-        activeConnections.remove(url)?.disconnect()
-        activeJobs.remove(url)?.cancel()
+        synchronized(jobLock) {
+            activePriorities.remove(url)
+            activeConnections.remove(url)?.disconnect()
+            activeJobs.remove(url)?.cancel()
+        }
         _states.update { it - url }
     }
 
     override fun resetAll() {
-        activeForegroundDownloads.value = 0
-        activeConnections.values.forEach { runCatching { it.disconnect() } }
-        activeConnections.clear()
-        activeJobs.values.forEach { it.cancel() }
-        activeJobs.clear()
-        activePriorities.clear()
+        synchronized(jobLock) {
+            activeConnections.values.forEach { runCatching { it.disconnect() } }
+            activeConnections.clear()
+            activeJobs.values.forEach { it.cancel() }
+            activeJobs.clear()
+            activePriorities.clear()
+        }
         _states.value = emptyMap()
     }
 
     private suspend fun downloadInternal(
         sourceUrl: String,
         targetFile: File,
+        mediaType: DownloadableMediaType,
         priority: MediaDownloadPriority,
         onComplete: ((File) -> Unit)?,
     ) {
@@ -227,7 +244,7 @@ class MediaDownloadManager(
             it + (sourceUrl to MediaDownloadState.Downloading(0f, 0L, 0L))
         }
 
-        val tempFile = File(targetFile.parentFile, targetFile.name + ".tmp")
+        val tempFile = File(targetFile.parentFile, targetFile.name + ".${UUID.randomUUID()}.tmp")
         var connection: HttpURLConnection? = null
         try {
             val effectiveUrl = when {
@@ -242,7 +259,11 @@ class MediaDownloadManager(
                 readTimeout = 30_000
                 instanceFollowRedirects = true
             }
-            activeConnections[sourceUrl] = connection
+            val thisJob = currentCoroutineContext()[Job]
+            synchronized(jobLock) {
+                if (activeJobs[sourceUrl] !== thisJob) throw CancellationException("Download superseded")
+                activeConnections[sourceUrl] = connection
+            }
             connection.connect()
 
             val responseCode = connection.responseCode
@@ -251,6 +272,15 @@ class MediaDownloadManager(
             }
 
             val contentLength = connection.contentLengthLong.takeIf { it > 0L } ?: -1L
+			val absoluteMaxBytes = 100L * 1024L * 1024L
+			val config = getAutoDownloadConfig()
+			val autoLimit = when (mediaType) {
+				DownloadableMediaType.PHOTO -> config.maxPhotoBytes
+				DownloadableMediaType.VOICE -> config.maxVoiceBytes
+				DownloadableMediaType.VIDEO_CIRCLE -> config.maxVideoBytes
+			}
+			val maxBytes = if (priority == MediaDownloadPriority.BACKGROUND) minOf(absoluteMaxBytes, autoLimit) else absoluteMaxBytes
+			if (contentLength > maxBytes) error("Download exceeds size limit")
             tempFile.parentFile?.mkdirs()
 
             connection.inputStream.buffered(64 * 1024).use { input ->
@@ -260,6 +290,7 @@ class MediaDownloadManager(
                     var totalRead = 0L
                     var lastProgressTime = 0L
                     var lastEmittedProgress = 0f
+                    var lastPolicyCheckTime = 0L
 
                     while (input.read(buffer).also { bytesRead = it } != -1) {
                         currentCoroutineContext().ensureActive()
@@ -268,10 +299,15 @@ class MediaDownloadManager(
                         }
                         output.write(buffer, 0, bytesRead)
                         totalRead += bytesRead
+						if (totalRead > maxBytes) error("Download exceeds size limit")
                         val progress = if (contentLength > 0L) {
                             (totalRead.toFloat() / contentLength.toFloat()).coerceIn(0f, 1f)
                         } else 0f
                         val now = System.currentTimeMillis()
+                        if (priority == MediaDownloadPriority.BACKGROUND && now - lastPolicyCheckTime >= 1_000L) {
+                            lastPolicyCheckTime = now
+                            if (!shouldAutoDownload(mediaType, totalRead)) error("Auto-download no longer permitted")
+                        }
                         if (now - lastProgressTime >= 80L || progress - lastEmittedProgress >= 0.05f) {
                             lastProgressTime = now
                             lastEmittedProgress = progress
@@ -284,13 +320,16 @@ class MediaDownloadManager(
                 }
             }
 
-            if (tempFile.exists() && tempFile.length() > 0L) {
+			currentCoroutineContext().ensureActive()
+			if (contentLength > 0L && tempFile.length() != contentLength) error("Incomplete download")
+			if (tempFile.exists() && tempFile.length() > 0L) {
                 if (targetFile.exists()) targetFile.delete()
                 val moved = tempFile.renameTo(targetFile)
                 if (!moved) {
                     tempFile.copyTo(targetFile, overwrite = true)
                     tempFile.delete()
                 }
+                trimFileCache(targetFile)
                 android.util.Log.d("MediaDownloadManager", "Download complete: $sourceUrl -> ${targetFile.absolutePath}")
                 _states.update {
                     it + (sourceUrl to MediaDownloadState.Completed(targetFile.absolutePath))
@@ -304,6 +343,7 @@ class MediaDownloadManager(
             throw e
         } catch (e: Exception) {
             tempFile.delete()
+            currentCoroutineContext().ensureActive()
             android.util.Log.e("MediaDownloadManager", "Download failed for $sourceUrl: ${e.message}", e)
             if (priority == MediaDownloadPriority.BACKGROUND) {
                 _states.update { it - sourceUrl }
@@ -313,7 +353,7 @@ class MediaDownloadManager(
                 }
             }
         } finally {
-            activeConnections.remove(sourceUrl)
+            connection?.let { activeConnections.remove(sourceUrl, it) }
             connection?.disconnect()
         }
     }
@@ -370,13 +410,14 @@ class MediaDownloadManager(
         }
 
         val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            ?: return true
-        val network = cm.activeNetwork ?: return true
-        val caps = cm.getNetworkCapabilities(network) ?: return true
+            ?: return false
+        val network = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
 
         val isWifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
             caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
         val isCellular = caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+        if (!isWifi && !isCellular) return false
         val isRoaming = isCellular && !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING)
 
         if (isRoaming && !config.roamingEnabled) {
@@ -397,7 +438,7 @@ class MediaDownloadManager(
             DownloadableMediaType.VOICE -> config.maxVoiceBytes
             DownloadableMediaType.VIDEO_CIRCLE -> config.maxVideoBytes
         }
-        val allowed = sizeBytes <= 0L || sizeBytes <= limit
+		val allowed = sizeBytes > 0L && sizeBytes <= limit
         if (!allowed) {
             android.util.Log.d("MediaDownloadManager", "shouldAutoDownload rejected: sizeBytes=$sizeBytes exceeds limit=$limit")
         }
@@ -408,7 +449,7 @@ class MediaDownloadManager(
         val folderName = when (mediaType) {
             DownloadableMediaType.PHOTO -> "chat_images"
             DownloadableMediaType.VOICE -> "voice_media_downloads"
-            DownloadableMediaType.VIDEO_CIRCLE -> "video_circle_media_cache"
+            DownloadableMediaType.VIDEO_CIRCLE -> "video_circle_downloads"
         }
         val dir = File(appContext.cacheDir, folderName).apply { mkdirs() }
         val ext = when (mediaType) {
@@ -416,7 +457,23 @@ class MediaDownloadManager(
             DownloadableMediaType.VOICE -> ".ogg"
             DownloadableMediaType.VIDEO_CIRCLE -> ".mp4"
         }
-        val safeHash = Math.abs(url.hashCode()).toString(16)
+		val safeHash = MessageDigest.getInstance("SHA-256").digest(url.toByteArray()).joinToString("") { "%02x".format(it) }
         return File(dir, "media_${safeHash}$ext")
+    }
+
+    private fun trimFileCache(keep: File) = synchronized(cacheTrimLock) {
+        val dirs = listOf("chat_images", "voice_media_downloads", "video_circle_downloads")
+        val entries = dirs.flatMap { name ->
+            File(appContext.cacheDir, name).listFiles()?.filter {
+                it.isFile && it.name.startsWith("media_") && !it.name.endsWith(".tmp")
+            }.orEmpty()
+        }
+        var total = entries.sumOf { it.length() }
+        for (file in entries.sortedBy { it.lastModified() }) {
+            if (total <= fileCacheLimitBytes) break
+            if (file == keep) continue
+            val size = file.length()
+            if (file.delete()) total -= size
+        }
     }
 }

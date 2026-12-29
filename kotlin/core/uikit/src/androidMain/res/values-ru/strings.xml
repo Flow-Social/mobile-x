@@ -34,6 +34,7 @@
     <string name="chat_menu_pin">Закрепить</string>
     <string name="chat_menu_unpin">Открепить</string>
     <string name="chat_menu_share">Поделиться</string>
+    <string name="chat_menu_forward">Переслать</string>
     <string name="chat_menu_reply">Ответить</string>
     <string name="chat_menu_copy_link">Копировать ссылку</string>
     <string name="chat_menu_copy_text">Скопировать</string>

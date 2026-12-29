@@ -1,5 +1,7 @@
 package me.floow.uikit.chat.components.videocircle
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
@@ -19,6 +21,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.foundation.layout.padding
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 
 @Composable
 fun VideoRecordLockRail(
@@ -73,10 +78,41 @@ fun VideoRecordLockRail(
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                imageVector = Icons.Filled.Lock,
+                imageVector = me.floow.assetboard.coreuikit.AssetIconsFilledLock,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(FlowIconSize.Default),
             )
+        }
+    }
+}
+
+@Preview
+@Composable
+private fun VideoRecordLockRailPreview() {
+    FlowPreview(darkTheme = false) {
+        Box(
+            modifier = Modifier
+                .background(Color.Black.copy(alpha = 0.72f))
+                .padding(16.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            VideoRecordLockRail(visible = true)
+        }
+    }
+}
+
+@Preview
+@Composable
+private fun VideoRecordLockRailDarkPreview() {
+    FlowPreview(darkTheme = true) {
+        Box(
+            modifier = Modifier
+                .background(Color.Black)
+                .padding(16.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            VideoRecordLockRail(visible = true)
         }
     }
 }

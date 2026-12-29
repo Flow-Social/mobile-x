@@ -20,6 +20,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.padding
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 
 @Composable
 fun ChatTypingDots(
@@ -49,5 +52,21 @@ fun ChatTypingDots(
 					.graphicsLayer { this.alpha = alpha.value },
 			)
 		}
+	}
+}
+
+@Preview
+@Composable
+private fun ChatTypingDotsPreview() {
+	FlowPreview(darkTheme = false) {
+		ChatTypingDots(modifier = Modifier.padding(16.dp))
+	}
+}
+
+@Preview
+@Composable
+private fun ChatTypingDotsDarkPreview() {
+	FlowPreview(darkTheme = true) {
+		ChatTypingDots(modifier = Modifier.padding(16.dp))
 	}
 }

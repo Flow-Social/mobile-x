@@ -156,6 +156,8 @@ class EditProfileStateHolder(
             _internalState.update { it.copy(isSubmitting = true) }
             syncState()
 
+            try {
+
             val avatarUrl = uploadIfNeeded(
                 handleId = snapshot.avatarHandleId,
                 kind = UploadKind.Avatar,
@@ -216,6 +218,11 @@ class EditProfileStateHolder(
             }
             syncState()
             _events.emit(Event.Saved(updated))
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                failSave("Не удалось сохранить профиль")
+            }
         }
     }
 

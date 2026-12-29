@@ -23,12 +23,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import me.floow.uikit.R
 import me.floow.uikit.components.buttons.WideOutlinedIconButton
 import me.floow.uikit.theme.LocalTypography
-import me.floow.uikit.util.ComponentPreviewBox
+import me.floow.uikit.util.FlowPreview
+import androidx.compose.ui.tooling.preview.Preview
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -126,10 +126,10 @@ private fun TopBarAction(
 
 @Preview
 @Composable
-private fun TitleTopBarWithActionButtonWithNavBackPreview(modifier: Modifier = Modifier) {
-	ComponentPreviewBox(Modifier.fillMaxSize()) {
+private fun TitleTopBarWithActionButtonWithNavBackPreview() {
+	FlowPreview(darkTheme = false) {
 		TitleTopBarWithActionButtonWithNavBack(
-			titleText = "Chats",
+			titleText = "Чаты",
 			onBackClick = {},
 			icon = {
 				Icon(
@@ -138,8 +138,26 @@ private fun TitleTopBarWithActionButtonWithNavBackPreview(modifier: Modifier = M
 				)
 			},
 			onActionButtonClick = {},
-			modifier = Modifier
-				.fillMaxSize()
+			modifier = Modifier.fillMaxWidth()
+		)
+	}
+}
+
+@Preview
+@Composable
+private fun TitleTopBarWithActionButtonWithNavBackDarkPreview() {
+	FlowPreview(darkTheme = true) {
+		TitleTopBarWithActionButtonWithNavBack(
+			titleText = "Чаты",
+			onBackClick = {},
+			icon = {
+				Icon(
+					painterResource(R.drawable.chats_icon),
+					null
+				)
+			},
+			onActionButtonClick = {},
+			modifier = Modifier.fillMaxWidth()
 		)
 	}
 }

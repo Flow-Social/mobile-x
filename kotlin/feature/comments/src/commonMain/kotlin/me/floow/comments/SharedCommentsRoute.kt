@@ -1,10 +1,18 @@
 package me.floow.comments
 
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -14,6 +22,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,7 +43,6 @@ import me.floow.uikit.chat.model.ChatMessage
 import me.floow.uikit.chat.model.ChatScreenConfig
 import me.floow.uikit.chat.model.ChatScreenUiState
 import me.floow.uikit.chat.model.ChatTopBarMode
-import me.floow.uikit.chat.model.ChatViewportSnapshot
 import me.floow.uikit.chat.model.DEFAULT_CHAT_MESSAGE_MAX_LENGTH
 import me.floow.uikit.chat.model.PostPreviewMessage
 import me.floow.uikit.chat.model.resolveReplyTargetId
@@ -59,6 +67,7 @@ fun SharedCommentsRoute(
 	onBackClick: () -> Unit,
 	onAuthorClick: (String) -> Unit = {},
 	onCopyText: (String) -> Unit = {},
+	onForward: ((List<Long>) -> Unit)? = null,
 	onCommentCountDelta: (postId: String, delta: Int) -> Unit = { _, _ -> },
 	component: CommentsRouteComponent,
 	mediaTransferStore: PostMediaTransferStore,
@@ -74,6 +83,7 @@ fun SharedCommentsRoute(
 	val config = remember {
 		ChatScreenConfig(
 			layoutMode = ChatLayoutMode.OldestAtTop,
+			scrollToBottomOnInitialLoad = false,
 			showTypingIndicator = false,
 			showPinActions = false,
 			showEmojiButton = false,
@@ -109,6 +119,25 @@ fun SharedCommentsRoute(
 			.orEmpty()
 	}
 	var contextMenuMessageId by remember(hasDataState?.timelineSessionToken) { mutableStateOf<Long?>(null) }
+	var pendingDelete by remember(initialData.postId) { mutableStateOf(emptyList<Long>()) }
+    var selected by remember(initialData.postId) { mutableStateOf(emptySet<Long>()) }
+    fun toggle(id: Long) {
+        if (id <= 0 || messagesById[id] is PostPreviewMessage) return
+        selected = if (id in selected) selected - id else selected + id
+    }
+    LaunchedEffect(messagesById) { selected = selected.intersect(messagesById.keys) }
+    val selection = remember(selected, messagesById) {
+        val items = selected.mapNotNull(messagesById::get).sortedBy { it.id }
+        val text = items.map { it.messageText }.filter { it.isNotBlank() }.joinToString("\n")
+        me.floow.uikit.chat.model.ChatSelectionState(
+            selected, items.size, text.isNotBlank(), items.isNotEmpty() && items.all {
+                ChatContextMenuAction.Delete in component.resolveContextMenuActions(it)
+            }, text
+        )
+    }
+    fun menuActions(message: ChatMessage) = component.resolveContextMenuActions(message)
+        .filterNot { it == ChatContextMenuAction.Forward && onForward == null }
+
 	var contextMenuAnchorRect by remember(hasDataState?.timelineSessionToken) { mutableStateOf<Rect?>(null) }
 	var contextMenuHighlightRect by remember(hasDataState?.timelineSessionToken) { mutableStateOf<Rect?>(null) }
 
@@ -212,9 +241,13 @@ fun SharedCommentsRoute(
 		)
 	}
 
-	DisposableEffect(component, onCommentCountDelta) {
-		component.setOnCommentCountDelta(onCommentCountDelta)
-		onDispose { component.setOnCommentCountDelta(null) }
+	val latestCommentCountDelta by rememberUpdatedState(onCommentCountDelta)
+	DisposableEffect(component) {
+		component.setOnCommentCountDelta { postId, delta -> latestCommentCountDelta(postId, delta) }
+		onDispose {
+			component.setOnCommentCountDelta(null)
+			component.dispose()
+		}
 	}
 
 	DisposableEffect(onPresentFullscreenViewer) {
@@ -222,6 +255,7 @@ fun SharedCommentsRoute(
 	}
 
 	LaunchedEffect(
+		component,
 		initialData.postId,
 		initialData.postAuthorId,
 		initialData.initialTargetCommentId,
@@ -249,9 +283,10 @@ fun SharedCommentsRoute(
 	}
 
 	LaunchedEffect(
+		component,
 		isInitialTargetResolved,
 		(state as? ChatScreenUiState.HasData)?.messages,
-		(state as? ChatScreenUiState.HasData)?.canLoadMore,
+		(state as? ChatScreenUiState.HasData)?.canLoadNewer,
 		(state as? ChatScreenUiState.HasData)?.isLoadingMore,
 		state is ChatScreenUiState.Error
 	) {
@@ -271,17 +306,21 @@ fun SharedCommentsRoute(
 		avatarUrl = null,
 		isSavedMessages = false,
 		onBackClick = onBackClick,
-		isSelectionMode = false,
-		selectedCount = 0,
-		canCopySelection = false,
-		canDeleteSelection = false,
-		onSelectionCloseClick = {},
-		onCopySelectionClick = {},
-		onDeleteSelectionClick = {},
-		selectedCountLabel = "",
-		closeContentDescription = "",
-		copyContentDescription = "",
-		deleteContentDescription = "",
+        isSelectionMode = selection.isSelectionMode,
+        selectedCount = selection.selectedCount,
+        canCopySelection = selection.canCopy,
+        canDeleteSelection = selection.canDelete,
+        onSelectionCloseClick = { selected = emptySet() },
+        onCopySelectionClick = { onCopyText(selection.copyText)
+            selected = emptySet() },
+        onForwardSelectionClick = onForward?.let { forward ->
+            { forward(selected.sorted()) }
+        },
+        onDeleteSelectionClick = { pendingDelete = selected.toList() },
+        selectedCountLabel = "Выбрано ${selection.selectedCount}",
+        closeContentDescription = "Закрыть выбор",
+        copyContentDescription = "Скопировать",
+        deleteContentDescription = "Удалить",
 		showInputBar = true,
 		inputController = inputController,
 		actualImeHeightPx = actualImeHeightPx,
@@ -310,7 +349,7 @@ fun SharedCommentsRoute(
 			{ replyField?.replyId?.let(component::jumpToComment) }
 		},
 		dividerColor = config.dividerColor,
-		content = { contentModifier, _ ->
+		content = { contentModifier, _, _ ->
 			when (state) {
 				is ChatScreenUiState.Loading -> Box(
 					modifier = contentModifier,
@@ -323,10 +362,11 @@ fun SharedCommentsRoute(
 					modifier = contentModifier,
 					contentAlignment = Alignment.Center
 				) {
-					Text(
-						text = "Failed to load comments",
-						color = MaterialTheme.colorScheme.onSurfaceVariant
-					)
+						Column(horizontalAlignment = Alignment.CenterHorizontally) {
+							Text("Failed to load comments", color = MaterialTheme.colorScheme.onSurfaceVariant)
+							Spacer(Modifier.height(12.dp))
+							Button(onClick = component::loadInitial) { Text("Retry") }
+						}
 				}
 
 				is ChatScreenUiState.NoMessages -> Box(
@@ -341,11 +381,12 @@ fun SharedCommentsRoute(
 
 				is ChatScreenUiState.HasData -> {
 					val currentHasDataState = hasDataState ?: return@ChatScreenBody
- 					HasDataState(
- 						state = currentHasDataState,
- 						onChatBubbleClick = {},
+						Box {
+						HasDataState(
+						state = currentHasDataState.copy(selectionState = selection),
+						onChatBubbleClick = { if (selection.isSelectionMode) toggle(it.id) },
 						onChatBubbleLongClick = {},
-						onToggleSelection = {},
+						onToggleSelection = ::toggle,
 						onMessageActionClick = null,
 						onAvatarClick = { message ->
 							when (message) {
@@ -361,7 +402,7 @@ fun SharedCommentsRoute(
 						},
 						onReply = component::addCurrentReply,
 						onReplyClick = { component.jumpToComment(resolveReplyTargetId(it)) },
-						onRetrySendClick = null,
+						onRetrySendClick = component::retrySend,
 						onPostImageClick = { _, index, sourceBounds, sourcePainter ->
 							if (images.isEmpty()) return@HasDataState
 							if (viewerState.visible) return@HasDataState
@@ -421,13 +462,11 @@ fun SharedCommentsRoute(
 						),
 						onRequestScrollToBottom = component::requestScrollToBottom,
 						onUserStartedScroll = {},
-						onViewportSnapshotChanged = { snapshot: ChatViewportSnapshot ->
-							component.onVisibleMessageIdsChanged(snapshot.visibleMessageIds)
-						},
+						onViewportSnapshotChanged = component::onViewportSnapshotChanged,
 						onAnchorRestoreSettled = { _, _ -> },
 						onAnchorRestoreTimedOut = {},
 						suspendInitialPlacement = hasInitialTarget && !isInitialTargetResolved,
-						resolveContextMenuActions = component::resolveContextMenuActions,
+						resolveContextMenuActions = ::menuActions,
 						onContextMenuOpenRequest = { message, anchorRect, highlightRect, _ ->
 							contextMenuMessageId = message.id
 							contextMenuAnchorRect = anchorRect
@@ -440,7 +479,8 @@ fun SharedCommentsRoute(
 						},
 						rowBoundsByMessageKey = rowBoundsByMessageKey,
 						bubbleBoundsByMessageKey = bubbleBoundsByMessageKey,
-						onLoadMore = component::loadMore,
+						onLoadMore = component::loadPrevious,
+						onLoadNewer = component::loadMore,
 						config = config,
 						imageContent = { albumMessage, isSelectionMode, selectedImageIds, onToggleImageSelection, onClick, onLongClick, onRetry, onCancel ->
 							ChatAlbumBubble(
@@ -455,8 +495,21 @@ fun SharedCommentsRoute(
 								onRetryUpload = onRetry,
 							)
 						},
-						modifier = contentModifier.background(MaterialTheme.colorScheme.surfaceContainer)
-					)
+							modifier = contentModifier.background(MaterialTheme.colorScheme.surfaceContainer)
+						)
+							currentHasDataState.mutationError?.let { error ->
+								Text(error, color = MaterialTheme.colorScheme.error, modifier = Modifier.align(Alignment.BottomCenter))
+							}
+							when {
+								currentHasDataState.isLoadingInitialContent ->
+									FlowLoadingIndicator(modifier = Modifier.align(Alignment.Center))
+								currentHasDataState.initialContentLoadFailed ->
+									TextButton(
+										onClick = { component.loadInitial(initialData.initialTargetCommentId) },
+										modifier = Modifier.align(Alignment.Center),
+									) { Text("Повторить загрузку комментариев") }
+							}
+						}
 				}
 			}
 		},
@@ -464,7 +517,7 @@ fun SharedCommentsRoute(
 			val menuTargetMessage = contextMenuMessageId?.let(messagesById::get)
 			if (menuTargetMessage != null) {
 				MessageContextMenuOverlay(
-					actions = component.resolveContextMenuActions(menuTargetMessage),
+					actions = menuActions(menuTargetMessage),
 					anchorRect = contextMenuAnchorRect,
 					highlightRect = contextMenuHighlightRect,
 					messageViewport = viewport,
@@ -477,11 +530,12 @@ fun SharedCommentsRoute(
 								}
 							}
 							ChatContextMenuAction.Edit -> component.startEditingComment(menuTargetMessage.id, menuTargetMessage.messageText)
-							ChatContextMenuAction.Delete -> component.deleteComment(menuTargetMessage.id)
+							ChatContextMenuAction.Delete -> pendingDelete = listOf(menuTargetMessage.id)
+                            ChatContextMenuAction.Forward -> onForward?.invoke(listOf(menuTargetMessage.id))
+							ChatContextMenuAction.Retry -> component.retrySend(menuTargetMessage)
 							ChatContextMenuAction.Pin,
-							ChatContextMenuAction.Unpin,
-							ChatContextMenuAction.Retry,
-							ChatContextMenuAction.Select -> Unit
+							ChatContextMenuAction.Unpin -> Unit
+                            ChatContextMenuAction.Select -> toggle(menuTargetMessage.id)
 						}
 						contextMenuMessageId = null
 						contextMenuAnchorRect = null
@@ -498,6 +552,23 @@ fun SharedCommentsRoute(
 		},
 		modifier = modifier.fillMaxSize()
 	)
+
+	if (pendingDelete.isNotEmpty()) {
+		AlertDialog(
+			onDismissRequest = { pendingDelete = emptyList() },
+			title = { Text(if (pendingDelete.size == 1) "Удалить комментарий?" else "Удалить выбранные комментарии?") },
+			confirmButton = {
+				TextButton(onClick = {
+					pendingDelete.forEach(component::deleteComment)
+                    pendingDelete = emptyList()
+                    selected = emptySet()
+				}) { Text("Удалить") }
+			},
+			dismissButton = {
+				TextButton(onClick = { pendingDelete = emptyList() }) { Text("Отмена") }
+			},
+		)
+	}
 
 	if (onPresentFullscreenViewer == null) {
 		viewerModelProvider()?.let { viewerModel ->
@@ -548,4 +619,212 @@ private fun resolveImageAspect(
 		if (width > 0f && height > 0f) (width / height).coerceAtLeast(0.01f) else null
 	}
 	return variantAspect ?: 1f
+}
+
+@Composable
+fun SharedCommentsContent(
+	state: ChatScreenUiState,
+	onBackClick: () -> Unit = {},
+	onAuthorClick: (String) -> Unit = {},
+	onSendClick: (String) -> Unit = {},
+	onReply: (ChatMessage) -> Unit = {},
+	onReplyClick: (Long) -> Unit = {},
+	onRetry: () -> Unit = {},
+	commentsTitle: String = "Комментарии",
+	modifier: Modifier = Modifier,
+) {
+	val hasDataState = state as? ChatScreenUiState.HasData
+	val replyField = state.messageFieldReply
+	val config = remember {
+		ChatScreenConfig(
+			layoutMode = ChatLayoutMode.OldestAtTop,
+			scrollToBottomOnInitialLoad = false,
+			showTypingIndicator = false,
+			showPinActions = false,
+			showEmojiButton = false,
+			showMessageStatusIndicators = false,
+			scrollToBottomOnInputFocus = false,
+			liftMessageListWithIme = true,
+			showAuthorHeaderForInMessages = true,
+			maxInputLength = DEFAULT_CHAT_MESSAGE_MAX_LENGTH,
+			animateJumpToHighlightedMessage = false,
+			topBarMode = ChatTopBarMode.TitleOnly,
+			topBarTitle = commentsTitle,
+			showTopBarDropdown = false
+		)
+	}
+	val inputController = rememberChatInputController(
+		text = state.messageFieldValue,
+		maxLength = DEFAULT_CHAT_MESSAGE_MAX_LENGTH,
+		fallbackPanelHeightPx = 0,
+		onTextChanged = {},
+	)
+	val actualImeHeightPx = rememberChatInputLayoutState(controller = inputController)
+	val sendButtonActive = remember(state.messageFieldValue) {
+		state.messageFieldValue.isNotBlank()
+	}
+	val rowBoundsByMessageKey = remember { mutableStateMapOf<String, Rect>() }
+	val bubbleBoundsByMessageKey = remember { mutableStateMapOf<String, Rect>() }
+
+	ChatScreenBody(
+		title = commentsTitle,
+		subtitle = null,
+		avatarUrl = null,
+		isSavedMessages = false,
+		onBackClick = onBackClick,
+		isSelectionMode = false,
+		selectedCount = 0,
+		canCopySelection = false,
+		canDeleteSelection = false,
+		onSelectionCloseClick = {},
+		onCopySelectionClick = {},
+		onDeleteSelectionClick = {},
+		selectedCountLabel = "",
+		closeContentDescription = "",
+		copyContentDescription = "",
+		deleteContentDescription = "",
+		showInputBar = true,
+		inputController = inputController,
+		actualImeHeightPx = actualImeHeightPx,
+		onSendClick = { onSendClick(state.messageFieldValue) },
+		sendButtonActive = sendButtonActive,
+		isEditMode = hasDataState?.messageToEditId != null,
+		showEmojiButton = false,
+		composerReplyTitle = replyField?.let { "In reply to ${it.replyAuthorName}" },
+		composerReplySubtitle = replyField?.replyMessageText,
+		onComposerReplyClose = {},
+		onComposerReplyClick = null,
+		dividerColor = config.dividerColor,
+		content = { contentModifier, _, _ ->
+			when (state) {
+				is ChatScreenUiState.Loading -> Box(
+					modifier = contentModifier,
+					contentAlignment = Alignment.Center
+				) {
+					FlowLoadingIndicator()
+				}
+
+				is ChatScreenUiState.Error -> Box(
+					modifier = contentModifier,
+					contentAlignment = Alignment.Center
+				) {
+					Column(horizontalAlignment = Alignment.CenterHorizontally) {
+						Text("Failed to load comments", color = MaterialTheme.colorScheme.onSurfaceVariant)
+						Spacer(Modifier.height(12.dp))
+						Button(onClick = onRetry) { Text("Retry") }
+					}
+				}
+
+				is ChatScreenUiState.NoMessages -> Box(
+					modifier = contentModifier,
+					contentAlignment = Alignment.Center
+				) {
+					Text(
+						text = "No comments yet",
+						color = MaterialTheme.colorScheme.onSurfaceVariant
+					)
+				}
+
+				is ChatScreenUiState.HasData -> {
+					Box {
+						HasDataState(
+							state = state,
+							onChatBubbleClick = {},
+							onChatBubbleLongClick = {},
+							onToggleSelection = {},
+							onMessageActionClick = null,
+							onAvatarClick = { message ->
+								message.authorName?.let(onAuthorClick)
+							},
+							onReply = onReply,
+							onReplyClick = { onReplyClick(resolveReplyTargetId(it)) },
+							onRetrySendClick = null,
+							onPostImageClick = { _, _, _, _ -> },
+							onPostImageBoundsChanged = null,
+							hiddenPostImageIndex = null,
+							hiddenPostImageRevealProgress = 1f,
+							onRequestScrollToBottom = {},
+							onUserStartedScroll = {},
+							onViewportSnapshotChanged = {},
+							onAnchorRestoreSettled = { _, _ -> },
+							onAnchorRestoreTimedOut = {},
+							suspendInitialPlacement = false,
+							resolveContextMenuActions = { emptyList() },
+							onContextMenuOpenRequest = { _, _, _, _ -> },
+							onContextMenuDismissRequest = {},
+							rowBoundsByMessageKey = rowBoundsByMessageKey,
+							bubbleBoundsByMessageKey = bubbleBoundsByMessageKey,
+							onLoadMore = {},
+							config = config,
+							imageContent = { albumMessage, isSelectionMode, selectedImageIds, onToggleImageSelection, onClick, onLongClick, onRetry, onCancel ->
+								ChatAlbumBubble(
+									message = albumMessage,
+									isSelectionMode = isSelectionMode,
+									selectedImageIds = selectedImageIds,
+									onToggleImageSelection = onToggleImageSelection,
+									onClick = onClick,
+									onLongClick = onLongClick,
+									onImageClick = { _, _, _ -> },
+									onCancelUpload = onCancel,
+									onRetryUpload = onRetry,
+								)
+							},
+							modifier = contentModifier.background(MaterialTheme.colorScheme.surfaceContainer)
+						)
+					}
+				}
+			}
+		},
+		modifier = modifier.fillMaxSize()
+	)
+}
+
+@Preview
+@Composable
+private fun SharedCommentsContentPreview() {
+	FlowPreview(darkTheme = false) {
+		SharedCommentsContent(
+			state = CommentsPreviewFixtures.mockCommentsStateHasData,
+		)
+	}
+}
+
+@Preview
+@Composable
+private fun SharedCommentsContentDarkPreview() {
+	FlowPreview(darkTheme = true) {
+		SharedCommentsContent(
+			state = CommentsPreviewFixtures.mockCommentsStateHasData,
+		)
+	}
+}
+
+@Preview
+@Composable
+private fun SharedCommentsContentEmptyPreview() {
+	FlowPreview(darkTheme = false) {
+		SharedCommentsContent(
+			state = CommentsPreviewFixtures.mockCommentsStateNoMessages,
+		)
+	}
+}
+
+@Preview
+@Composable
+private fun SharedCommentsContentLoadingPreview() {
+	FlowPreview(darkTheme = false) {
+		SharedCommentsContent(
+			state = CommentsPreviewFixtures.mockCommentsStateLoading,
+		)
+	}
+}
+
+@Preview
+@Composable
+private fun SharedCommentsContentErrorDarkPreview() {
+	FlowPreview(darkTheme = true) {
+		SharedCommentsContent(
+			state = CommentsPreviewFixtures.mockCommentsStateError,
+		)
+	}
 }

@@ -243,11 +243,11 @@ class ProfileApiImpl(
 	}
 
 	override suspend fun deleteProfile(): DeleteProfileResponse {
-		return safeApiCall(errorResponse = DeleteProfileResponse(DeleteProfileResponseStatus.SUCCESS)) {
+		return safeApiCall(errorResponse = DeleteProfileResponse(DeleteProfileResponseStatus.ERROR)) {
 			val authToken = authenticationManager.getAuthTokenOrNull()
 				?: return@safeApiCall DeleteProfileResponse(DeleteProfileResponseStatus.ERROR)
 
-			val response = httpClient.post("${config.apiUrl}/user/get/personal/delete") {
+			val response = httpClient.delete("${config.apiUrl}/profile") {
 				addAuthTokenHeader(authToken)
 			}
 

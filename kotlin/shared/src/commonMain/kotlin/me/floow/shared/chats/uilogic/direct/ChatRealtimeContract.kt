@@ -9,6 +9,7 @@ sealed interface ChatRealtimeEvent {
 		val lastReadMessageId: Long,
 		val unreadCount: Int,
 		val maxMessageId: Long,
+			val peerLastReadMessageId: Long? = null,
 	) : ChatRealtimeEvent
 	data class MessageUpserted(
 		val message: ChatMessageItemModel,

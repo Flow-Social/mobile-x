@@ -27,6 +27,7 @@ import me.floow.api.chats.stringOrNull
 import me.floow.api.util.ApiConfig
 import me.floow.api.util.HttpClientProvider
 import me.floow.api.util.JsonSerializer
+import me.floow.api.util.collectTimelineSocket
 import me.floow.api.util.extensions.addAuthTokenHeader
 import me.floow.domain.api.CommentsRealtimeApi
 import me.floow.domain.api.models.CommentItem
@@ -36,7 +37,7 @@ import me.floow.domain.auth.AuthenticationManager
 import me.floow.domain.lifecycle.AppLifecycleBridge
 import me.floow.domain.network.NetworkMonitor
 import me.floow.domain.utils.Logger
-import me.floow.domain.utils.computeExponentialBackoffWithJitter
+import me.floow.domain.realtime.RealtimeTransportPolicy
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.longOrNull
 
@@ -49,8 +50,6 @@ private const val COMMENTS_REALTIME_EVENT_RESYNC_REQUIRED = "resync_required"
 
 private const val DEFAULT_COMMENTS_REALTIME_REPLAY_LIMIT = 200
 private const val MAX_COMMENTS_REALTIME_REPLAY_LIMIT = 500
-private const val INITIAL_COMMENTS_REALTIME_RECONNECT_DELAY_MS = 1000L
-private const val MAX_COMMENTS_REALTIME_RECONNECT_DELAY_MS = 30000L
 
 class CommentsRealtimeApiImpl(
 	config: ApiConfig,
@@ -68,101 +67,35 @@ class CommentsRealtimeApiImpl(
 		replayLimit: Int
 	): Flow<CommentsRealtimeEvent> = flow {
 		if (postId <= 0L) return@flow
-		val authToken = authenticationManager.getAuthTokenOrNull()
-			?: return@flow
-
 		val sanitizedReplayLimit = replayLimit.coerceIn(1, MAX_COMMENTS_REALTIME_REPLAY_LIMIT)
-		var nextAfterSeq = afterSeq.coerceAtLeast(0L)
-		var reconnectDelayMs = INITIAL_COMMENTS_REALTIME_RECONNECT_DELAY_MS
-
-		while (currentCoroutineContext().isActive) {
-			val session = try {
+		var appliedEventSeq = afterSeq.coerceAtLeast(0L)
+		collectTimelineSocket(
+			networkMonitor, logger, "CommentsRealtimeApiImpl.subscribePostComments",
+			connect = connect@{
+				val token = authenticationManager.getAuthTokenOrNull() ?: return@connect null
 				httpClient.webSocketSession {
-					addAuthTokenHeader(authToken)
+					addAuthTokenHeader(token)
 					url {
 						protocol = wsUrl.protocol
 						host = wsUrl.host
 						port = wsUrl.port
 						pathSegments = wsUrl.rawSegments
 						parameters.append("post_id", postId.toString())
-						if (nextAfterSeq > 0L) {
-							parameters.append("after_seq", nextAfterSeq.toString())
-						}
+						parameters.append("ordered_replay", "1")
+						parameters.append("after_seq", appliedEventSeq.toString())
 						if (sanitizedReplayLimit != DEFAULT_COMMENTS_REALTIME_REPLAY_LIMIT) {
 							parameters.append("replay_limit", sanitizedReplayLimit.toString())
 						}
 					}
 				}
-			} catch (throwable: Throwable) {
-				logger.d(
-					"CommentsRealtimeApiImpl.subscribePostComments",
-					"Failed to open websocket session (postId=$postId afterSeq=$nextAfterSeq replayLimit=$sanitizedReplayLimit url=${wsUrl.protocol.name}://${wsUrl.host}:${wsUrl.port}${wsUrl.encodedPath}) ${throwable::class.simpleName}: ${throwable.message}"
-				)
-				if (networkMonitor != null && !networkMonitor.isOnline.value) {
-					logger.d("CommentsRealtimeApiImpl.subscribePostComments", "Network is offline. Waiting for connection...")
-					networkMonitor.isOnline.first { it }
-				}
-				AppLifecycleBridge.delayWithForegroundWakeup(reconnectDelayMs)
-				reconnectDelayMs = computeExponentialBackoffWithJitter(
-					currentDelayMs = reconnectDelayMs,
-					minDelayMs = INITIAL_COMMENTS_REALTIME_RECONNECT_DELAY_MS,
-					maxDelayMs = MAX_COMMENTS_REALTIME_RECONNECT_DELAY_MS,
-				)
-				continue
-			}
-
-			var receivedAnyEvent = false
-			coroutineScope {
-				val lifecycleWatcher = launch {
-					AppLifecycleBridge.isForeground.collectLatest { isForeground ->
-						if (!isForeground) {
-							runCatching {
-								session.close(
-									CloseReason(
-										CloseReason.Codes.NORMAL,
-										"App in background"
-									)
-								)
-							}
-						}
-					}
-				}
-				try {
-					for (frame in session.incoming) {
-						if (frame !is Frame.Text) continue
-						val event = parseCommentsRealtimeEvent(frame.readText()) ?: continue
-						nextAfterSeq = maxOf(nextAfterSeq, event.seq, event.maxSeq)
-						receivedAnyEvent = true
-						emit(event)
-					}
-				} catch (throwable: Throwable) {
-					logger.d(
-						"CommentsRealtimeApiImpl.subscribePostComments",
-						"WebSocket stream error: ${throwable.message}"
-					)
-				} finally {
-					lifecycleWatcher.cancel()
-					runCatching { session.outgoing.close() }
-				}
-			}
-
-			if (!currentCoroutineContext().isActive) {
-				break
-			}
-			if (networkMonitor != null && !networkMonitor.isOnline.value) {
-				logger.d("CommentsRealtimeApiImpl.subscribePostComments", "Network is offline. Waiting for connection...")
-				networkMonitor.isOnline.first { it }
-			}
-			reconnectDelayMs = if (receivedAnyEvent) {
-				INITIAL_COMMENTS_REALTIME_RECONNECT_DELAY_MS
-			} else {
-				computeExponentialBackoffWithJitter(
-					currentDelayMs = reconnectDelayMs,
-					minDelayMs = INITIAL_COMMENTS_REALTIME_RECONNECT_DELAY_MS,
-					maxDelayMs = MAX_COMMENTS_REALTIME_RECONNECT_DELAY_MS,
-				)
-			}
-			AppLifecycleBridge.delayWithForegroundWakeup(reconnectDelayMs)
+			},
+		) consume@{ raw ->
+			val event = parseCommentsRealtimeEvent(raw) ?: return@consume false
+			val isMutation = event !is CommentsRealtimeEvent.Hello && event !is CommentsRealtimeEvent.ResyncRequired
+			if (isMutation && event.seq > 0 && event.seq <= appliedEventSeq) return@consume false
+			emit(event)
+			if (isMutation) appliedEventSeq = maxOf(appliedEventSeq, event.seq)
+			true
 		}
 	}
 }
@@ -305,6 +238,7 @@ private fun JsonObject.toCommentItemOrNull(): CommentItem? {
 		isRead = booleanOrNullFlexible("is_read") ?: false,
 		createdAt = createdAt,
 		updatedAt = updatedAt,
+		clientCommentId = stringOrNull("client_comment_id"),
 		replyTo = reply
 	)
 }

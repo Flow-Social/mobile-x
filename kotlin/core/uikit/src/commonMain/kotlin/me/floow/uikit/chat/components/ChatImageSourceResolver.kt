@@ -5,6 +5,10 @@ package me.floow.uikit.chat.components
  */
 expect fun platformChatFileExists(filePath: String): Boolean
 
+/** Post previews have no download controller and must use Coil directly. */
+fun resolveAlbumImageDisplayTarget(source: String?, hasLocalFile: Boolean, hasDownloadController: Boolean): String? =
+	source?.takeIf { hasLocalFile || !hasDownloadController }
+
 /**
  * Resolves the image source model for rendering in chat bubbles (e.g. ChatAlbumBubble).
  *

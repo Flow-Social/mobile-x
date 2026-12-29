@@ -1,5 +1,7 @@
 package me.floow.shared.feed.ui
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -130,7 +132,7 @@ internal fun SharedFeedPostCard(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             SharedPostHeader(post, recommendationReason, onProfileClick, onMoreClick, topCardColors)
-            val imageVariants = remember(post.id) { post.content.resolvedImageVariants() }
+            val imageVariants = remember(post.content) { post.content.resolvedImageVariants() }
             SharedImageGallery(
                 imageVariants = imageVariants,
                 hapticFeedback = hapticFeedback,
@@ -201,11 +203,11 @@ internal fun SharedPostHeader(
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                Icons.Default.MoreVert,
+                me.floow.assetboard.shared.AssetIconsFilledMoreVert,
                 contentDescription = "Меню",
                 tint = colors.content,
                 modifier = Modifier
-                    .size(20.dp)
+                    .size(FlowIconSize.Compact)
                     .graphicsLayer { rotationZ = 90f },
             )
         }

@@ -1,5 +1,9 @@
 package me.floow.shared.profile.uilogic
 
+import me.floow.shared.media.outbox.decodeImagePayload
+import me.floow.shared.media.outbox.decodeStagedMedia
+import me.floow.shared.media.outbox.resolveDisplayUrls
+import me.floow.shared.media.outbox.forPostOwner
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -12,7 +16,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import me.floow.shared.chats.uilogic.ChatsListRepository
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
+import me.floow.shared.media.outbox.postJson
 import me.floow.domain.cache.PendingPostMutation
 import me.floow.domain.cache.PendingPostMutationState
 import me.floow.domain.cache.PendingPostMutationType
@@ -28,7 +32,6 @@ import me.floow.domain.data.repos.PendingPostImageEntryKind
 import me.floow.domain.data.repos.PendingPostImagePayload
 import me.floow.domain.data.repos.PendingPostMediaStore
 import me.floow.domain.data.repos.PendingPostStagedMedia
-import me.floow.domain.data.repos.PendingPostsSyncScheduler
 import me.floow.domain.data.repos.PostsRepository
 import me.floow.domain.data.repos.PresenceRepository
 import me.floow.domain.models.Post
@@ -39,9 +42,10 @@ import me.floow.domain.models.resolvedImageVariants
 import me.floow.domain.models.viewerImageUrls
 import me.floow.domain.utils.currentTimeMillis
 import kotlinx.coroutines.flow.first
-import me.floow.shared.media.outbox.MediaOutboxEngine
+import me.floow.shared.media.outbox.PostOutbox
 
 class AndroidProfileRepository(
+    private val authenticationManager: me.floow.domain.auth.AuthenticationManager,
     private val profileRepository: me.floow.domain.data.repos.ProfileRepository,
     private val postsRepository: PostsRepository,
     private val presenceRepository: PresenceRepository,
@@ -50,13 +54,11 @@ class AndroidProfileRepository(
     private val usernameToIdCache: UsernameToIdCache,
     private val pendingPostsLocalStore: PendingPostsLocalStore,
     private val pendingPostMediaStore: PendingPostMediaStore,
-    private val pendingPostsSyncScheduler: PendingPostsSyncScheduler,
     private val usersApi: me.floow.domain.api.UsersApi,
-    private val mediaOutboxEngine: MediaOutboxEngine? = null,
+    private val postOutbox: PostOutbox,
     private val chatsListRepository: ChatsListRepository? = null,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
 ) : ProfileRepository {
-    private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true; encodeDefaults = true }
     private val headerSeeds = mutableMapOf<String, ProfileHeaderSeed>()
 
     private val selfProfileState: StateFlow<ProfilePayload?> =
@@ -316,9 +318,7 @@ class AndroidProfileRepository(
     override suspend fun deletePost(postId: String): Result<Unit> {
         val localPending = pendingPostsLocalStore.getByLocalPostId(postId)
         if (localPending != null && localPending.remotePostId == null) {
-            mediaOutboxEngine?.cancelPost(postId)
-            pendingPostsLocalStore.delete(localPending.commandId)
-            pendingPostMediaStore.deleteStaged(localPending.commandId)
+            postOutbox.cancelPost(localPending.commandId)
             return Result.success(Unit)
         }
 
@@ -344,6 +344,19 @@ class AndroidProfileRepository(
             ?: pendingPostsLocalStore.getByRemotePostId(postId)
             ?: return Result.failure(IllegalArgumentException("Pending post $postId not found"))
         val now = currentTimeMillis()
+        val ownerId = authenticationManager.getSelfUserIdOrNull()
+            ?: return Result.failure(IllegalStateException("Не определён автор публикации"))
+        val payload = decodeImagePayload(pending.imagePayloadJson)
+        if (payload.ownerId != null && payload.ownerId != ownerId) {
+            return Result.failure(IllegalStateException("Публикация принадлежит другому аккаунту"))
+        }
+        // Older versions did not persist an owner. Require an explicit retry before sending.
+        if (payload.ownerId == null) {
+            pendingPostsLocalStore.upsert(pending.copy(
+                imagePayloadJson = postJson.encodeToString(PendingPostImagePayload.serializer(), payload.copy(ownerId = ownerId)),
+                state = PendingPostMutationState.FAILED,
+            ))
+        }
         val updated = pendingPostsLocalStore.retry(
             commandId = pending.commandId,
             nextRetryAt = now,
@@ -352,12 +365,7 @@ class AndroidProfileRepository(
         if (!updated) {
             return Result.failure(IllegalStateException("Pending post $postId is not retryable"))
         }
-        if (mediaOutboxEngine != null) {
-            mediaOutboxEngine.retryPost(pending.localPostId)
-        } else {
-            pendingPostsSyncScheduler.enqueueNow()
-            pendingPostsSyncScheduler.ensurePeriodic()
-        }
+        postOutbox.syncPosts()
         return Result.success(Unit)
     }
 
@@ -464,9 +472,8 @@ class AndroidProfileRepository(
         posts: List<ProfilePost>,
         pendingCommands: List<PendingPostMutation>,
     ): List<ProfilePost> {
-        val activeCommands = pendingCommands.filter { command ->
-            command.state != PendingPostMutationState.DONE && command.state != PendingPostMutationState.CANCELED
-        }
+        val ownerId = authenticationManager.getSelfUserIdOrNull() ?: return posts
+        val activeCommands = pendingCommands.forPostOwner(ownerId)
         if (activeCommands.isEmpty()) return posts
 
         val hiddenRemoteIds = activeCommands
@@ -495,7 +502,7 @@ class AndroidProfileRepository(
     private fun PendingPostMutation.toPendingProfilePost(basePost: ProfilePost?): ProfilePost {
         val stagedMedia = decodeStagedMedia(stagedMediaJson)
         val payload = decodeImagePayload(imagePayloadJson)
-        val imageUrls = payload.resolveDisplayUrls(stagedMedia)
+        val imageUrls = payload.resolveDisplayUrls(stagedMedia, pendingPostMediaStore)
         val shouldExposePendingUi = type != PendingPostMutationType.UPDATE
         return ProfilePost(
             id = if (type == PendingPostMutationType.CREATE) localPostId else (remotePostId ?: basePost?.id ?: localPostId),
@@ -520,28 +527,6 @@ class AndroidProfileRepository(
             remotePostId = remotePostId ?: basePost?.id,
             lastSyncError = lastError.takeIf { shouldExposePendingUi },
         )
-    }
-
-    private fun decodeImagePayload(payloadJson: String): PendingPostImagePayload {
-        return runCatching {
-            json.decodeFromString(PendingPostImagePayload.serializer(), payloadJson)
-        }.getOrDefault(PendingPostImagePayload())
-    }
-
-    private fun decodeStagedMedia(payloadJson: String): List<PendingPostStagedMedia> {
-        return runCatching {
-            json.decodeFromString(kotlinx.serialization.builtins.ListSerializer(PendingPostStagedMedia.serializer()), payloadJson)
-        }.getOrDefault(emptyList())
-    }
-
-    private fun PendingPostImagePayload.resolveDisplayUrls(stagedMedia: List<PendingPostStagedMedia>): List<String> {
-        val stagedById = stagedMedia.associateBy(PendingPostStagedMedia::id)
-        return entries.mapNotNull { entry ->
-            when (entry.kind) {
-                PendingPostImageEntryKind.REMOTE -> entry.remoteUrl
-                PendingPostImageEntryKind.STAGED -> stagedById[entry.stagedMediaId]?.let(pendingPostMediaStore::previewUri)
-            }
-        }
     }
 
     private fun Post.toSharedProfilePost(): ProfilePost {

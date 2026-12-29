@@ -7,5 +7,6 @@ interface SearchUsersRouteComponent {
 
 	fun loadInitialData()
 	fun updateSearchField(newValue: String)
+	fun retrySearch()
 	fun onRouteClosed() {}
 }

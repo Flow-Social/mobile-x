@@ -40,14 +40,15 @@ class AndroidPendingPostFileStorage(
                     target.outputStream().use { output ->
                         input.copyTo(output)
                     }
-                }
-                true
+                    true
+                } ?: false
             }.getOrDefault(false)
             if (!copied || !target.exists()) {
-                target.createNewFile()
+                target.delete()
+                error("Unable to copy selected file to outbox")
             }
         } else {
-            target.createNewFile()
+            error("Outbox source file is unavailable")
         }
         target.absolutePath
     }

@@ -86,6 +86,8 @@ interface DirectChatsLocalStore {
 
 	fun observeActiveMediaCommands(): Flow<List<DirectChatOutboxCommand>>
 
+	suspend fun recordUploadedMedia(clientMessageId: String, mediaUrl: String, objectKey: String, sizeBytes: Long): Boolean = false
+
 	suspend fun updateOutboxMediaStage(
 		clientMessageId: String,
 		uploadStage: me.floow.domain.models.DirectChatUploadStage,
@@ -179,7 +181,8 @@ interface DirectChatsLocalStore {
 
 	suspend fun applyPeerLastReadUpTo(
 		conversationId: Long,
-		messageId: Long
+		messageId: Long,
+		actorUserId: String? = null,
 	)
 
 	suspend fun updateMessageDeliveryStatus(

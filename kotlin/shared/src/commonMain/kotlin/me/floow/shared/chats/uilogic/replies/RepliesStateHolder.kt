@@ -2,6 +2,7 @@ package me.floow.shared.chats.uilogic.replies
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -10,6 +11,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.floow.domain.readmodel.TimelineReadItem
@@ -55,13 +57,16 @@ class RepliesStateHolder(
 	private var latestViewportSnapshot: ChatViewportSnapshot? = null
 	private var pendingReadUpToSeq: Long? = null
 	private var pendingOpenAnchorSeq: Long? = null
+	private var loadJob: Job? = null
 
 	fun load(
 		openMode: ChatOpenMode = ChatOpenMode.FROM_UNREAD,
 		anchorSeq: Long? = null,
 	) {
 		_state.value = RepliesScreenState.Loading
-		scope.launch {
+		loadJob?.cancel()
+		loadJob = scope.launch {
+			try {
 			repository.load(openMode = openMode, anchorSeq = anchorSeq)
 				.onSuccess { data ->
 						val presentation = projectRepliesPresentation(
@@ -82,10 +87,29 @@ class RepliesStateHolder(
 							openAnchorMessageId = presentation.openAnchorMessageId,
 						)
 					}
+					repository.observe().collect { current ->
+						_state.update { previous ->
+							if (current.items.isEmpty()) RepliesScreenState.Empty
+							else RepliesScreenState.HasData(
+								items = current.items,
+								unreadCount = current.unreadCount,
+								unreadBoundaryMessageId = projectRepliesPresentation(
+									current.items, current.serverReadUpToSeq, current.localReadUpToSeq,
+									current.storedOpenAnchorSeq, openMode, anchorSeq,
+								).unreadBoundaryMessageId,
+								openAnchorMessageId = (previous as? RepliesScreenState.HasData)?.openAnchorMessageId,
+							)
+						}
+					}
 				}
 				.onFailure {
 					_state.value = RepliesScreenState.Error(it.message ?: "replies load failed")
 				}
+			} catch (cancelled: kotlinx.coroutines.CancellationException) {
+				throw cancelled
+			} catch (error: Exception) {
+				_state.value = RepliesScreenState.Error(error.message ?: "replies load failed")
+			}
 		}
 	}
 
@@ -155,6 +179,8 @@ class RepliesStateHolder(
 	}
 
 	fun dispose() {
+		loadJob?.cancel()
+		loadJob = null
 		val pendingRead = pendingReadUpToSeq
 		val pendingAnchor = pendingOpenAnchorSeq
 		if (pendingRead == null && pendingAnchor == null) return

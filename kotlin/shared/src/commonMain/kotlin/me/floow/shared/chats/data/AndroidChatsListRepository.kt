@@ -38,6 +38,7 @@ class AndroidChatsListRepository(
 	private val notificationsRealtimeRepository: NotificationsRealtimeRepository,
 	private val presenceRepository: PresenceRepository,
 	private val authenticationManager: AuthenticationManager,
+	private val sessionCache: me.floow.shared.chats.uilogic.session.SharedChatSessionCache? = null,
 	private val activityStore: ConversationActivityStore = ConversationActivityStore(),
 	private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
 ) : ChatsListRepository {
@@ -62,6 +63,7 @@ class AndroidChatsListRepository(
 	private val typingClearJobs = mutableMapOf<Long, Job>()
 	private var nextCursor: String? = null
 	private var hasMore = false
+	private var visiblePresencePeerIds: List<String> = emptyList()
 
 	init {
 		conversationsFlow.value?.let { initialConversations ->
@@ -211,6 +213,7 @@ class AndroidChatsListRepository(
 	override suspend fun deleteConversation(conversationId: Long, forEveryone: Boolean): Result<Unit> = runCatching {
 		when (chatsRepository.deleteConversation(conversationId, forEveryone)) {
 			is UpdateDataResponse.Success -> {
+				sessionCache?.forgetThread(conversationId)
 				latestConversations = latestConversations.filterNot { it.id == conversationId }
 				publishChats()
 			}
@@ -226,7 +229,17 @@ class AndroidChatsListRepository(
 			.filter(String::isNotEmpty)
 			.distinct()
 			.toList()
-		presenceRepository.setTargets(owner = PRESENCE_OWNER, userIds = targets)
+		presenceRepository.setTargets(owner = PRESENCE_OWNER, userIds = targets, priority = false)
+		presenceRepository.setTargets(owner = VISIBLE_PRESENCE_OWNER, userIds = visiblePresencePeerIds, priority = true)
+	}
+
+	override fun setVisiblePresencePeerIds(userIds: List<String>) {
+		visiblePresencePeerIds = userIds.map(String::trim).filter(String::isNotEmpty).distinct()
+		presenceRepository.setTargets(
+			owner = VISIBLE_PRESENCE_OWNER,
+			userIds = visiblePresencePeerIds,
+			priority = true,
+		)
 	}
 
 	private fun syncTypingSubscriptions(conversations: List<DirectChatConversation>) {
@@ -252,10 +265,10 @@ class AndroidChatsListRepository(
 					}
 					is DirectChatRealtimeEvent.MessageCreated,
 					is DirectChatRealtimeEvent.MessageUpdated,
-					is DirectChatRealtimeEvent.MessageDeleted,
-					is DirectChatRealtimeEvent.ReadUpToUpdated -> {
+						is DirectChatRealtimeEvent.MessageDeleted -> {
 						chatsRepository.getConversations(limit = 50, cursor = null)
 					}
+						is DirectChatRealtimeEvent.ReadUpToUpdated -> Unit
 					else -> Unit
 				}
 			}
@@ -343,7 +356,8 @@ class AndroidChatsListRepository(
 
 	private companion object {
 		const val PRESENCE_OWNER = "android_chats_list"
-		const val DEFAULT_TYPING_TTL_MS = 3_000L
+		const val VISIBLE_PRESENCE_OWNER = "android_chats_list_visible"
+		const val DEFAULT_TYPING_TTL_MS = 4_500L
 		const val PAGE_SIZE = 50
 	}
 }

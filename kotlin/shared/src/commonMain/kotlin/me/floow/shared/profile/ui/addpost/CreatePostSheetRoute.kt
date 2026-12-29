@@ -1,5 +1,7 @@
 package me.floow.shared.profile.ui.addpost
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.FastOutLinearInEasing
@@ -91,6 +93,112 @@ import me.floow.uikit.components.loading.FlowLoadingIndicator
 import me.floow.uikit.components.topbar.ModalSheetTopBar
 import org.koin.compose.getKoin
 import org.koin.core.parameter.parametersOf
+import me.floow.shared.preview.PreviewFixtures
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
+
+@Composable
+fun CreatePostContent(
+    uiState: CreatePostUiState = PreviewFixtures.mockCreatePostUiState,
+    modifier: Modifier = Modifier,
+    galleryState: CreatePostGalleryState = if (androidx.compose.ui.platform.LocalInspectionMode.current) {
+        PreviewFixtures.mockGalleryState
+    } else {
+        rememberCreatePostGalleryState()
+    },
+    onCloseClick: () -> Unit = {},
+    onGalleryImageClick: (CreatePostGalleryImage) -> Unit = {},
+    onRemoveImageClick: (String) -> Unit = {},
+    onDescriptionChange: (String) -> Unit = {},
+    onCategoryChange: (String) -> Unit = {},
+    onRetryCategoriesClick: () -> Unit = {},
+    onPublishClick: () -> Unit = {},
+    onRandomClick: () -> Unit = {},
+) {
+    CreatePostSheetScreen(
+        uiState = uiState,
+        galleryState = galleryState,
+        onCloseClick = onCloseClick,
+        onGalleryImageClick = onGalleryImageClick,
+        onRemoveImageClick = onRemoveImageClick,
+        onDescriptionChange = onDescriptionChange,
+        onCategoryChange = onCategoryChange,
+        onRetryCategoriesClick = onRetryCategoriesClick,
+        onPublishClick = onPublishClick,
+        onPreviewImageClick = null,
+        onRandomClick = onRandomClick,
+        modifier = modifier,
+        title = "Создать Пост",
+        showCategorySelector = true,
+    )
+}
+
+@Composable
+fun EditPostContent(
+    uiState: CreatePostUiState = PreviewFixtures.mockEditPostUiState,
+    modifier: Modifier = Modifier,
+    galleryState: CreatePostGalleryState = if (androidx.compose.ui.platform.LocalInspectionMode.current) {
+        PreviewFixtures.mockGalleryState
+    } else {
+        rememberCreatePostGalleryState()
+    },
+    onCloseClick: () -> Unit = {},
+    onRemoveImageClick: (String) -> Unit = {},
+    onDescriptionChange: (String) -> Unit = {},
+    onCategoryChange: (String) -> Unit = {},
+    onRetryCategoriesClick: () -> Unit = {},
+    onPublishClick: () -> Unit = {},
+    onRandomClick: () -> Unit = {},
+) {
+    CreatePostSheetScreen(
+        uiState = uiState,
+        galleryState = galleryState,
+        onCloseClick = onCloseClick,
+        onGalleryImageClick = {},
+        onRemoveImageClick = onRemoveImageClick,
+        onDescriptionChange = onDescriptionChange,
+        onCategoryChange = onCategoryChange,
+        onRetryCategoriesClick = onRetryCategoriesClick,
+        onPublishClick = onPublishClick,
+        onPreviewImageClick = null,
+        onRandomClick = onRandomClick,
+        modifier = modifier,
+        title = "Редактировать пост",
+        showCategorySelector = false,
+    )
+}
+
+@Preview
+@Composable
+private fun CreatePostContentPreview() {
+    FlowPreview(darkTheme = false) {
+        CreatePostContent()
+    }
+}
+
+@Preview
+@Composable
+private fun CreatePostContentDarkPreview() {
+    FlowPreview(darkTheme = true) {
+        CreatePostContent()
+    }
+}
+
+@Preview
+@Composable
+private fun EditPostContentPreview() {
+    FlowPreview(darkTheme = false) {
+        EditPostContent()
+    }
+}
+
+@Preview
+@Composable
+private fun EditPostContentDarkPreview() {
+    FlowPreview(darkTheme = true) {
+        EditPostContent()
+    }
+}
 
 @Composable
 fun CreatePostSheetRoute(
@@ -421,7 +529,7 @@ private fun CreatePostSheetTopBar(
                 chipHeight = 32.dp,
                 chipShape = RoundedCornerShape(100.dp),
                 chipHorizontalPadding = 12.dp,
-                chipIconSize = 18.dp,
+                chipIconSize = FlowIconSize.Compact,
                 menuOffsetY = 40,
             )
         },
@@ -595,7 +703,7 @@ private fun CreatePostEmptyPlaceholder(
         contentAlignment = Alignment.Center,
     ) {
         Icon(
-            imageVector = Icons.Default.Add,
+            imageVector = me.floow.assetboard.shared.AssetIconsFilledAdd,
             contentDescription = "Добавить фото",
             tint = colors.placeholderIcon,
             modifier = Modifier.size(44.dp),
@@ -695,10 +803,10 @@ private fun CreatePostPublishButton(
             FlowLoadingIndicator(color = Color.White)
         } else {
             Icon(
-                imageVector = Icons.Filled.ArrowUpward,
+                imageVector = me.floow.assetboard.shared.AssetIconsFilledArrowUpward,
                 contentDescription = null,
                 tint = Color.White,
-                modifier = Modifier.size(24.dp),
+                modifier = Modifier.size(FlowIconSize.Default),
             )
         }
     }

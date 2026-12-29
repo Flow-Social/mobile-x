@@ -18,7 +18,7 @@ internal actual fun ChatPinnedIcon(
 	modifier: Modifier
 ) {
 	Icon(
-		imageVector = Icons.Filled.Notifications,
+		imageVector = me.floow.assetboard.coreuikit.AssetIconsFilledNotifications,
 		contentDescription = null,
 		tint = tint,
 		modifier = modifier
@@ -45,7 +45,7 @@ internal actual fun ChatScrollToBottomIcon(
 	modifier: Modifier
 ) {
 	Icon(
-		imageVector = Icons.Filled.ArrowDownward,
+		imageVector = me.floow.assetboard.coreuikit.AssetIconsFilledArrowDownward,
 		contentDescription = null,
 		tint = tint,
 		modifier = modifier

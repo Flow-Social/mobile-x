@@ -1,5 +1,7 @@
 package me.floow.shared.chats.ui
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -45,6 +47,8 @@ import flow.shared.generated.resources.chat_playback_video
 import flow.shared.generated.resources.chat_playback_voice
 import flow.shared.generated.resources.chat_playback_you
 import me.floow.shared.chats.model.ChatMessageItemModel
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 import org.jetbrains.compose.resources.stringResource
 
 internal data class ChatPlaybackBarItem(
@@ -132,12 +136,12 @@ private fun ChatPlaybackBar(
         ) {
             IconButton(onClick = onPlayPause, modifier = Modifier.size(44.dp)) {
                 Icon(
-                    if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                    if (isPlaying) me.floow.assetboard.shared.AssetIconsFilledPause else me.floow.assetboard.shared.AssetIconsFilledPlayArrow,
                     contentDescription = stringResource(
                         if (isPlaying) Res.string.chat_playback_pause else Res.string.chat_playback_play,
                     ),
                     tint = colors.primary,
-                    modifier = Modifier.size(22.dp),
+                    modifier = Modifier.size(FlowIconSize.Default),
                 )
             }
             Box(
@@ -169,10 +173,10 @@ private fun ChatPlaybackBar(
             }
             IconButton(onClick = onClose, modifier = Modifier.size(44.dp)) {
                 Icon(
-                    Icons.Default.Close,
+                    me.floow.assetboard.shared.AssetIconsFilledClose,
                     contentDescription = stringResource(Res.string.chat_playback_close),
                     tint = colors.onSurfaceVariant,
-                    modifier = Modifier.size(19.dp),
+                    modifier = Modifier.size(FlowIconSize.Default),
                 )
             }
         }
@@ -188,5 +192,39 @@ private fun ChatPlaybackBar(
                 drawRect(colors.primary, size = Size(playedWidth, size.height))
             }
         }
+    }
+}
+
+@Preview
+@Composable
+private fun ChatPlaybackBarPreview() {
+    FlowPreview(darkTheme = false) {
+        ChatPlaybackBar(
+            label = "Богдан · 14:32",
+            isPlaying = true,
+            speed = 1.5f,
+            progress = { 0.42f },
+            onPlayPause = {},
+            onOpenMessage = {},
+            onChangeSpeed = {},
+            onClose = {},
+        )
+    }
+}
+
+@Preview
+@Composable
+private fun ChatPlaybackBarDarkPreview() {
+    FlowPreview(darkTheme = true) {
+        ChatPlaybackBar(
+            label = "Голосовое сообщение · 12:15",
+            isPlaying = false,
+            speed = 1f,
+            progress = { 0.65f },
+            onPlayPause = {},
+            onOpenMessage = {},
+            onChangeSpeed = {},
+            onClose = {},
+        )
     }
 }

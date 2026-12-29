@@ -18,7 +18,8 @@ expect fun decodeAndBlurMicroThumb(bytes: ByteArray, blurRadius: Int = 6): Image
 object MicroThumbDecoder {
     private const val PREFIX = "data:image/"
     private const val BASE64_MARKER = ";base64,"
-    private const val MAX_DATA_URI_LENGTH = 2048
+    // Matches the server's 16 KiB encoded payload limit, plus the URI prefix.
+    private const val MAX_DATA_URI_LENGTH = 16 * 1024 + 32
     private const val LRU_CAPACITY = 250
 
     private val lock = MicroThumbLock()
@@ -44,12 +45,13 @@ object MicroThumbDecoder {
         }
 
         // 1. Check LRU Cache
+        val cacheKey = "$blurRadius:$source"
         val cached = lock.withLock {
             val metrics = metricsMap.getOrPut(mediaType) { MediaTypeMetrics() }
             metrics.requests++
-            val existing = lruCache.remove(source)
+            val existing = lruCache.remove(cacheKey)
             if (existing != null) {
-                lruCache[source] = existing
+                lruCache[cacheKey] = existing
                 metrics.hits++
                 existing
             } else {
@@ -96,7 +98,7 @@ object MicroThumbDecoder {
                     iterator.remove()
                 }
             }
-            lruCache[source] = bitmap
+            lruCache[cacheKey] = bitmap
         }
 
         return bitmap
@@ -110,7 +112,7 @@ object MicroThumbDecoder {
 
     fun putInCacheForTesting(source: String, bitmap: ImageBitmap) {
         lock.withLock {
-            lruCache[source] = bitmap
+            lruCache["6:$source"] = bitmap
         }
     }
 }

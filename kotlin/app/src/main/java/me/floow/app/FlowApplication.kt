@@ -41,6 +41,9 @@ class FlowApplication : Application() {
 			}
 		}
 		val koin = GlobalContext.getKoinApplicationOrNull()?.koin
+		koin?.get<me.floow.shared.media.outbox.PostOutbox>()?.scheduleBackground = {
+			me.floow.app.posts.PendingPostsSyncWorker.schedule(this@FlowApplication)
+		}
 		ProcessLifecycleOwner.get().lifecycle.addObserver(object : androidx.lifecycle.DefaultLifecycleObserver {
 			override fun onStart(owner: androidx.lifecycle.LifecycleOwner) {
 				me.floow.domain.lifecycle.AppLifecycleBridge.onAppForeground()

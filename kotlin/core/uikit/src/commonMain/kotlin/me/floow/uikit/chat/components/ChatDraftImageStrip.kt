@@ -1,5 +1,7 @@
 package me.floow.uikit.chat.components
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -52,6 +54,8 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Dp
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 import me.floow.uikit.util.overlayHorizontalSwipeZone
 
 private const val ChatDraftCardRotation = -4.5f
@@ -66,7 +70,7 @@ private const val ChatDraftDraggingCardScale = 1.1f
 private val ChatDraftDraggingCardShadow = 16.dp
 private val ChatDraftRemoveButtonSize = 24.dp
 private val ChatDraftRemoveButtonPadding = 4.dp
-private val ChatDraftRemoveIconSize = 14.dp
+private val ChatDraftRemoveIconSize = FlowIconSize.PreviewDismiss
 
 @Composable
 fun ChatDraftImageStrip(
@@ -207,7 +211,7 @@ fun ChatDraftImageStrip(
 							contentAlignment = Alignment.Center,
 						) {
 							Icon(
-								Icons.Default.Close,
+								me.floow.assetboard.coreuikit.AssetIconsFilledClose,
 								contentDescription = "Удалить изображение",
 								tint = Color.White,
 								modifier = Modifier.size(ChatDraftRemoveIconSize),
@@ -243,10 +247,10 @@ fun ChatDraftImageStrip(
 					contentAlignment = Alignment.Center,
 				) {
 					Icon(
-						Icons.Default.Add,
+						me.floow.assetboard.coreuikit.AssetIconsFilledAdd,
 						contentDescription = "Добавить изображение",
 						tint = MaterialTheme.colorScheme.onSurfaceVariant,
-						modifier = Modifier.size(28.dp),
+						modifier = Modifier.size(FlowIconSize.Default),
 					)
 				}
 			}
@@ -275,4 +279,37 @@ private fun Modifier.dashedRoundedBorder(
 		),
 		cornerRadius = androidx.compose.ui.geometry.CornerRadius(cornerRadius.toPx(), cornerRadius.toPx()),
 	)
+}
+
+@Preview
+@Composable
+private fun ChatDraftImageStripPreview() {
+	FlowPreview(darkTheme = false) {
+		ChatDraftImageStrip(
+			images = listOf(
+				ChatDraftImage(id = "1", uri = "https://example.com/1.jpg"),
+				ChatDraftImage(id = "2", uri = "https://example.com/2.jpg"),
+			),
+			onAddClick = {},
+			onRemoveClick = {},
+			onOrderCommit = {},
+			modifier = Modifier.fillMaxWidth()
+		)
+	}
+}
+
+@Preview
+@Composable
+private fun ChatDraftImageStripDarkPreview() {
+	FlowPreview(darkTheme = true) {
+		ChatDraftImageStrip(
+			images = listOf(
+				ChatDraftImage(id = "1", uri = "https://example.com/1.jpg"),
+			),
+			onAddClick = {},
+			onRemoveClick = {},
+			onOrderCommit = {},
+			modifier = Modifier.fillMaxWidth()
+		)
+	}
 }

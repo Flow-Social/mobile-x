@@ -17,6 +17,9 @@ interface CommentsRepository {
 		anchorAfter: Int? = null
 	): GetDataResponse<CommentsPage>
 
+	suspend fun getCommentsBefore(postId: String, beforeCursor: String, limit: Int): GetDataResponse<CommentsPage> =
+		getComments(postId = postId, cursor = null, limit = limit)
+
 	suspend fun getCommentsContext(
 		postId: String,
 		targetCommentId: Long,
@@ -25,6 +28,8 @@ interface CommentsRepository {
 	): GetDataResponse<CommentsPage>
 
 	suspend fun createComment(postId: String, text: String, replyToId: Long?): GetDataResponse<Comment>
+	suspend fun createCommentWithClientId(postId: String, text: String, replyToId: Long?, clientCommentId: String): GetDataResponse<Comment> =
+		createComment(postId, text, replyToId)
 
 	suspend fun updateComment(commentId: String, text: String): UpdateDataResponse
 

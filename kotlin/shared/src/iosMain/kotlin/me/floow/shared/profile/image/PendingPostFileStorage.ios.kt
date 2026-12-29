@@ -51,10 +51,9 @@ class IosPendingPostFileStorage : PendingPostFileStorage {
         if (fileManager.fileExistsAtPath(filePath)) {
             fileManager.removeItemAtPath(filePath, error = null)
         }
-        if (fileManager.fileExistsAtPath(sourcePath)) {
-            fileManager.copyItemAtPath(sourcePath, toPath = filePath, error = null)
-        } else {
-            NSData().writeToFile(filePath, atomically = true)
+        check(fileManager.fileExistsAtPath(sourcePath)) { "Outbox source file is unavailable" }
+        check(fileManager.copyItemAtPath(sourcePath, toPath = filePath, error = null)) {
+            "Unable to copy selected file to outbox"
         }
         return filePath
     }

@@ -315,6 +315,14 @@ interface DirectChatsDao {
 	)
 	fun observeActiveMediaCommands(): Flow<List<DirectChatOutboxCommandEntity>>
 
+	@Query("""
+		UPDATE direct_chat_outbox_commands
+		SET upload_stage = 'UPLOADED', media_url = :mediaUrl,
+		    media_object_key = :objectKey, media_size_bytes = :sizeBytes, updated_at = :now
+		WHERE client_message_id = :clientMessageId AND state != 'CANCELLED'
+	""")
+	suspend fun recordUploadedMedia(clientMessageId: String, mediaUrl: String, objectKey: String, sizeBytes: Long, now: Long): Int
+
 	@Query(
 		"""
 		UPDATE direct_chat_outbox_commands
@@ -478,6 +486,7 @@ interface DirectChatsDao {
 		    client_message_id = :clientMessageId,
 		    reply_to_message_id = :replyToMessageId,
 		    reply_to_message_text = :replyToMessageText,
+		    forwarded_from = :forwardedFrom,
 		    is_pinned = CASE WHEN :isPinned THEN 1 ELSE 0 END,
 		    pinned_at = :pinnedAt,
 		    pinned_by_user_id = :pinnedByUserId,
@@ -508,6 +517,7 @@ interface DirectChatsDao {
 		mediaThumbnailUrl: String?,
 		replyToMessageId: Long?,
 		replyToMessageText: String?,
+		forwardedFrom: String? = null,
 		isPinned: Boolean,
 		pinnedAt: Long?,
 		pinnedByUserId: String?,
@@ -540,6 +550,7 @@ interface DirectChatsDao {
 		    client_message_id = :clientMessageId,
 		    reply_to_message_id = :replyToMessageId,
 		    reply_to_message_text = :replyToMessageText,
+		    forwarded_from = :forwardedFrom,
 		    is_pinned = CASE WHEN :isPinned THEN 1 ELSE 0 END,
 		    pinned_at = :pinnedAt,
 		    pinned_by_user_id = :pinnedByUserId,
@@ -573,6 +584,7 @@ interface DirectChatsDao {
 		clientMessageId: String?,
 		replyToMessageId: Long?,
 		replyToMessageText: String?,
+		forwardedFrom: String? = null,
 		isPinned: Boolean,
 		pinnedAt: Long?,
 		pinnedByUserId: String?,

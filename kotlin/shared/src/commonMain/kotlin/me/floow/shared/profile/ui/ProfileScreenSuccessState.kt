@@ -24,14 +24,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.ColorPainter
-import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import flow.shared.generated.resources.Res
@@ -212,17 +208,9 @@ fun ProfileScreenSuccessState(
         controlsStatusBar = controlsStatusBar,
         modifier = modifier,
         header = { heroHeight ->
-            val heroBoundsInWindow = remember { mutableStateOf<Rect?>(null) }
-            Box(
-                Modifier.fillMaxSize().onGloballyPositioned {
-                    heroBoundsInWindow.value = it.boundsInWindow()
-                }
-            ) {
+            Box(Modifier.fillMaxSize()) {
                 val fallbackPainter = ColorPainter(Color.DarkGray)
                 val backgroundModel = backgroundUri?.takeIf { it.isNotBlank() }
-                var heroBackgroundPainter by remember(backgroundModel) {
-                    mutableStateOf<Painter>(fallbackPainter)
-                }
                 if (backgroundModel == null) {
                     Image(
                         painter = fallbackPainter,
@@ -238,11 +226,6 @@ fun ProfileScreenSuccessState(
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop,
                         placeholderColor = Color.DarkGray,
-                        onPainterChanged = { painter ->
-                            if (painter != null) {
-                                heroBackgroundPainter = painter
-                            }
-                        }
                     )
                 }
 
@@ -275,8 +258,6 @@ fun ProfileScreenSuccessState(
                         onShareClick = onTopBarActionClick,
                         onSettingsClick = onSettingsClick,
                         onBackClick = onBackClick,
-                        heroBackgroundPainter = heroBackgroundPainter,
-                        heroBoundsInWindow = heroBoundsInWindow,
                         modifier = Modifier
                             .fillMaxWidth()
                             .statusBarsPadding()

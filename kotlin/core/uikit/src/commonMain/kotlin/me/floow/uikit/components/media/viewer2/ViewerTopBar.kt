@@ -1,5 +1,9 @@
 package me.floow.uikit.components.media.viewer2
 
+import androidx.compose.foundation.layout.size
+
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +27,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 
 @Composable
 fun ViewerTopBar(
@@ -47,9 +53,10 @@ fun ViewerTopBar(
         ) {
             IconButton(onClick = onBackClick) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    imageVector = me.floow.assetboard.coreuikit.AssetIconsAutoMirroredFilledArrowBack,
                     contentDescription = "Назад",
-                    tint = Color.White
+                    tint = Color.White,
+                        modifier = Modifier.size(FlowIconSize.Default)
                 )
             }
 
@@ -85,11 +92,44 @@ fun ViewerTopBar(
 
             IconButton(onClick = onMenuClick) {
                 Icon(
-                    imageVector = Icons.Default.MoreVert,
+                    imageVector = me.floow.assetboard.coreuikit.AssetIconsFilledMoreVert,
                     contentDescription = "Меню",
-                    tint = Color.White
+                    tint = Color.White,
+                        modifier = Modifier.size(FlowIconSize.Default)
                 )
             }
         }
+    }
+}
+
+@Preview
+@Composable
+private fun ViewerTopBarPreview() {
+    FlowPreview(darkTheme = false) {
+        ViewerTopBar(
+            title = "Лера",
+            subtitle = "24 марта в 16:30",
+            countText = "1 из 4",
+            onBackClick = {},
+            onMenuClick = {},
+            backgroundColor = Color.Black.copy(alpha = 0.5f),
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+
+@Preview
+@Composable
+private fun ViewerTopBarDarkPreview() {
+    FlowPreview(darkTheme = true) {
+        ViewerTopBar(
+            title = "Богдан",
+            subtitle = "Вчера в 20:15",
+            countText = "3 из 10",
+            onBackClick = {},
+            onMenuClick = {},
+            backgroundColor = Color.Black.copy(alpha = 0.8f),
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }

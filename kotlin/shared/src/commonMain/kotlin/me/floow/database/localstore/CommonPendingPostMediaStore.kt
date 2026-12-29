@@ -2,7 +2,6 @@ package me.floow.database.localstore
 
 import me.floow.domain.data.repos.PendingPostMediaStore
 import me.floow.domain.data.repos.PendingPostStagedMedia
-import me.floow.domain.data.repos.PendingPostsSyncScheduler
 import me.floow.domain.data.repos.UploadImageData
 import me.floow.domain.utils.currentTimeMillis
 
@@ -36,7 +35,8 @@ class CommonPendingPostMediaStore(
 
     override suspend fun readUploadData(media: PendingPostStagedMedia): UploadImageData? {
         if (!fileStorage.fileExists(media.absolutePath)) return null
-        val resolvedSize = if (media.sizeBytes > 0L) media.sizeBytes else fileStorage.getFileSize(media.absolutePath)
+        val resolvedSize = fileStorage.getFileSize(media.absolutePath)
+        if (resolvedSize <= 0L) return null
         return UploadImageData(
             fileName = media.fileName,
             contentType = media.contentType,
@@ -48,17 +48,5 @@ class CommonPendingPostMediaStore(
 
     override suspend fun deleteStaged(commandId: String) {
         fileStorage.deleteCommandFiles(commandId)
-    }
-}
-
-class CommonPendingPostsSyncScheduler(
-    private val engineProvider: () -> me.floow.shared.media.outbox.MediaOutboxEngine? = { null },
-) : PendingPostsSyncScheduler {
-    override fun enqueueNow() {
-        engineProvider()?.syncPosts()
-    }
-
-    override fun ensurePeriodic() {
-        engineProvider()?.syncPosts()
     }
 }

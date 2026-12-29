@@ -118,13 +118,20 @@ fun ProgressiveImage(
         return
     }
 
-    val resolvedTarget = targets.target
+    // Inline stripped thumbnails must go through MicroThumbDecoder even when
+    // there is no full image yet; Coil cannot decode the stripped bytes.
+    val resolvedTarget = targets.target?.takeUnless {
+        it == targets.thumb && it.startsWith("data:image/")
+    }
     val resolvedThumb = targets.thumb
 
     val platformContext = LocalPlatformContext.current
-    val imageLoader = remember(platformContext) { SingletonImageLoader.get(platformContext) }
+    val isInspection = androidx.compose.ui.platform.LocalInspectionMode.current
+    val imageLoader = remember(platformContext, isInspection) {
+        if (isInspection) null else runCatching { SingletonImageLoader.get(platformContext) }.getOrNull()
+    }
     val isTargetInMemory = remember(resolvedTarget, imageLoader) {
-        if (resolvedTarget.isNullOrBlank()) false
+        if (resolvedTarget.isNullOrBlank() || imageLoader == null) false
         else {
             imageLoader.memoryCache?.get(MemoryCache.Key(resolvedTarget)) != null
         }

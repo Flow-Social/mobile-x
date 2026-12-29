@@ -4,6 +4,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import me.floow.shared.chats.model.ChatMessageItemModel
 import me.floow.shared.chats.model.ChatMessageContent
 import me.floow.shared.chats.model.ChatThreadHeaderModel
@@ -144,7 +145,7 @@ class SharedChatUiAdaptersTest {
 	}
 
 	@Test
-	fun `shared chat ui state sets initial viewport from direct anchor`() {
+	fun `shared chat ui state keeps signed direct anchor offset in viewport coordinates`() {
 		val uiState = DirectChatScreenState.HasData(
 			conversationId = 42L,
 			header = ChatThreadHeaderModel(
@@ -170,15 +171,18 @@ class SharedChatUiAdaptersTest {
 				),
 			),
 			anchorRequestMessageId = 12L,
-			anchorRequestOffsetPx = 24,
+			anchorRequestOffsetPx = -24,
+			keepAnchorRequest = true,
 		).toSharedChatUiState(
 			selectionState = me.floow.uikit.chat.model.ChatSelectionState(),
 		)
 
 		val hasData = assertIs<ChatScreenUiState.HasData>(uiState)
-		val initialViewport = assertNotNull(hasData.initialViewport)
-		assertEquals(0, initialViewport.itemIndex)
-		assertEquals(24, initialViewport.itemScrollOffsetPx)
+		assertNull(hasData.initialViewport)
+		val request = assertNotNull(hasData.anchorRequest)
+		assertEquals(12L, request.messageId)
+		assertEquals(-24, request.initialOffsetPx)
+		assertEquals(true, request.keepAnchored)
 	}
 
 	@Test

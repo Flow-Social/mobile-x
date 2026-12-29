@@ -15,6 +15,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 
 /**
  * Compact status chip rendered above the recording circle
@@ -43,5 +45,21 @@ fun VideoRecordStatusChip(
             fontSize = 14.sp,
             fontWeight = FontWeight.Medium,
         )
+    }
+}
+
+@Preview
+@Composable
+private fun VideoRecordStatusChipPreview() {
+    FlowPreview(darkTheme = false) {
+        VideoRecordStatusChip(text = "REC")
+    }
+}
+
+@Preview
+@Composable
+private fun VideoRecordStatusChipDarkPreview() {
+    FlowPreview(darkTheme = true) {
+        VideoRecordStatusChip(text = "ЗАБЛОКИРОВАНО")
     }
 }

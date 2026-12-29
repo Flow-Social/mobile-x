@@ -23,6 +23,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import me.floow.api.config.AppBuildConfig
 import me.floow.domain.auth.AuthenticationManager
 import me.floow.domain.auth.GoogleOAuth
 import me.floow.domain.auth.models.GoogleOAuthResult
@@ -41,8 +42,8 @@ private data class GoogleIdTokenResponse(
 
 class IosGoogleOAuth(
     private val launcher: OAuthLauncher,
-    private val clientId: String = "291755427997-hjaabnfaa435ikjlsocejeg5p9elraj8.apps.googleusercontent.com",
-    private val redirectUri: String = "com.googleusercontent.apps.291755427997-hjaabnfaa435ikjlsocejeg5p9elraj8:/",
+    private val clientId: String = AppBuildConfig.GOOGLE_CLIENT_ID,
+    private val redirectUri: String = AppBuildConfig.GOOGLE_REDIRECT_URI,
 ) : GoogleOAuth {
     companion object {
         private const val PREFS_KEY_VERIFIER = "flow_google_oauth_pkce_verifier"
@@ -133,7 +134,7 @@ class IosGoogleOAuth(
             signInMutex.unlock()
         }
 
-        val callbackScheme = "com.googleusercontent.apps.291755427997-hjaabnfaa435ikjlsocejeg5p9elraj8"
+        val callbackScheme = redirectUri.substringBefore(":/")
         val encodedRedirectUri = redirectUri.encodeURLParameter()
         val authUrl = "https://accounts.google.com/o/oauth2/v2/auth?" +
             "client_id=$clientId&" +

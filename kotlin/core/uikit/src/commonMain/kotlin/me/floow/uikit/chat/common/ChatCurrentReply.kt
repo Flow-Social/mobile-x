@@ -1,5 +1,7 @@
 package me.floow.uikit.chat.common
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -22,6 +24,8 @@ import flow.core.uikit.generated.resources.current_reply_close_icon
 import flow.core.uikit.generated.resources.edit_icon
 import flow.core.uikit.generated.resources.reply_out_icon
 import me.floow.uikit.theme.LocalTypography
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 import org.jetbrains.compose.resources.painterResource
 
 @Composable
@@ -44,7 +48,7 @@ fun ChatCurrentReply(
 			painter = painterResource(if (isEditMode) Res.drawable.edit_icon else Res.drawable.reply_out_icon),
 			contentDescription = null,
 			tint = accent,
-			modifier = Modifier.size(22.dp).graphicsLayer { if (!isEditMode) scaleX = -1f },
+			modifier = Modifier.size(FlowIconSize.Default).graphicsLayer { if (!isEditMode) scaleX = -1f },
 		)
 		Column(modifier = Modifier.weight(1f).padding(start = 10.dp)) {
 			Text(
@@ -69,5 +73,33 @@ fun ChatCurrentReply(
 				contentDescription = null,
 			)
 		}
+	}
+}
+
+@Preview
+@Composable
+private fun ChatCurrentReplyPreview() {
+	FlowPreview(darkTheme = false) {
+		ChatCurrentReply(
+			title = "Богдан",
+			subtitle = "Привет! Зацени новый дизайн чата",
+			onClose = {},
+			isEditMode = false,
+			modifier = Modifier.fillMaxWidth()
+		)
+	}
+}
+
+@Preview
+@Composable
+private fun ChatCurrentReplyDarkEditPreview() {
+	FlowPreview(darkTheme = true) {
+		ChatCurrentReply(
+			title = "Редактирование",
+			subtitle = "Исправляем опечатку в сообщении",
+			onClose = {},
+			isEditMode = true,
+			modifier = Modifier.fillMaxWidth()
+		)
 	}
 }

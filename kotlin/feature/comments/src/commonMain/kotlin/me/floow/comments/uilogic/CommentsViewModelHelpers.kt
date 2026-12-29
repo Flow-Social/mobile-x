@@ -1,5 +1,7 @@
 package me.floow.comments.uilogic
 
+import me.floow.uikit.chat.model.DatedChatMessages
+import me.floow.uikit.chat.model.chatLocalDayStartMillis
 import me.floow.domain.models.Comment
 import me.floow.domain.models.CommentAuthor
 import me.floow.domain.models.CommentId
@@ -19,6 +21,7 @@ import me.floow.uikit.chat.model.ChatPostImageVariant
 import me.floow.uikit.chat.model.PostPreviewMessage
 import me.floow.uikit.chat.model.PrimaryInMessage
 import me.floow.uikit.chat.model.PrimaryOutMessage
+import me.floow.uikit.chat.model.ChatMessageDeliveryStatus
 import me.floow.uikit.chat.model.ReplyInMessage
 import me.floow.uikit.chat.model.ReplyOutMessage
 
@@ -221,7 +224,8 @@ internal fun CommentsVmState.buildPostPreviewMessage(): PostPreviewMessage? {
 internal fun Comment.toChatMessage(
 	selfUserId: String?,
 	messageIdByCommentId: Map<Long, Long>,
-	locallyOwnedCommentIds: Set<String> = emptySet()
+	locallyOwnedCommentIds: Set<String> = emptySet(),
+	deliveryStatus: ChatMessageDeliveryStatus = ChatMessageDeliveryStatus.SENT
 ): ChatMessage {
 	val isMine = isOwnedBy(
 		selfUserId = selfUserId,
@@ -238,6 +242,7 @@ internal fun Comment.toChatMessage(
 		if (isMine) {
 			ReplyOutMessage(
 				id = messageId,
+				deliveryStatus = deliveryStatus,
 				messageText = text,
 				createdAtMillis = createdAt,
 				replyMessageId = replyId,
@@ -264,6 +269,7 @@ internal fun Comment.toChatMessage(
 		if (isMine) {
 			PrimaryOutMessage(
 				id = messageId,
+				deliveryStatus = deliveryStatus,
 				messageText = text,
 				createdAtMillis = createdAt,
 				authorName = authorName,
@@ -362,17 +368,43 @@ internal data class RealtimeCommentDeleteResult(
 	val removed: Boolean
 )
 
+internal fun CommentsVmState.withPendingSend(item: PendingComment, account: String, sending: Boolean): CommentsVmState {
+	val id = item.id.toString()
+	val row = buildOptimisticComment(this, account, id, item.text, item.replyToId, item.createdAt).let {
+		if (it.replyTo != null || item.replyToId == null || item.replyText == null) it
+		else it.copy(replyTo = CommentReply(item.replyToId.toString(), item.replyText, "", null))
+	}
+	val order = allocateOrderForComment(CommentOrderState(commentOrderById, nextCommentOrder), id)
+	val rows = comments + row
+	val (ids, messageIds) = rebuildCommentMessageMaps(rows)
+	return copy(
+		comments = rows,
+		commentOrderById = order.orderById,
+		nextCommentOrder = order.nextOrder,
+		commentIdByMessageId = ids,
+		messageIdByCommentId = messageIds,
+		pendingSends = pendingSends + (id to item),
+		activeSends = if (sending) activeSends + id else activeSends,
+	)
+}
+
 internal fun applyRealtimeCommentUpsert(
 	state: CommentsVmState,
-	comment: Comment,
-	locallyOwnedCommentIds: Set<String> = emptySet()
+	comment: Comment
 ): RealtimeCommentUpsertResult {
+	val pendingId = comment.clientCommentId?.let { key ->
+		state.pendingSends.entries.firstOrNull { it.value.clientId == key }?.key
+	}
 	if (state.comments.any { existing -> existing.id == comment.id }) {
-		val updated = state.comments.map { existing -> if (existing.id == comment.id) comment else existing }
+		val updated = state.comments.filterNot { it.id == pendingId }.map { existing ->
+			if (existing.id == comment.id && existing.updatedAt <= comment.updatedAt) comment else existing
+		}
 		val (commentIdByMessageId, messageIdByCommentId) = rebuildCommentMessageMaps(updated)
 		return RealtimeCommentUpsertResult(
 			state = state.copy(
 				comments = updated,
+				pendingSends = pendingId?.let { state.pendingSends - it } ?: state.pendingSends,
+				activeSends = pendingId?.let { state.activeSends - it } ?: state.activeSends,
 				commentIdByMessageId = commentIdByMessageId,
 				messageIdByCommentId = messageIdByCommentId
 			),
@@ -381,13 +413,7 @@ internal fun applyRealtimeCommentUpsert(
 		)
 	}
 
-	val optimisticMatch = state.comments.firstOrNull { existing ->
-		existing.id.toLongOrNull()?.let { it < 0L } == true &&
-			locallyOwnedCommentIds.contains(existing.id) &&
-			existing.text == comment.text &&
-			existing.replyTo?.id == comment.replyTo?.id &&
-			kotlin.math.abs(existing.createdAt - comment.createdAt) <= 30_000L
-	}
+	val optimisticMatch = state.comments.firstOrNull { it.id == pendingId }
 
 	val baseComments = if (optimisticMatch != null) {
 		state.comments.map { existing -> if (existing.id == optimisticMatch.id) comment else existing }
@@ -421,6 +447,8 @@ internal fun applyRealtimeCommentUpsert(
 	return RealtimeCommentUpsertResult(
 		state = state.copy(
 			comments = orderedComments,
+			pendingSends = pendingId?.let { state.pendingSends - it } ?: state.pendingSends,
+			activeSends = pendingId?.let { state.activeSends - it } ?: state.activeSends,
 			commentOrderById = orderState.orderById,
 			nextCommentOrder = orderState.nextOrder,
 			commentIdByMessageId = commentIdByMessageId,
@@ -436,8 +464,17 @@ internal fun applyRealtimeCommentDelete(
 	deletedCommentId: String
 ): RealtimeCommentDeleteResult {
 	val removed = state.comments.any { comment -> comment.id == deletedCommentId }
-	if (!removed) return RealtimeCommentDeleteResult(state = state, removed = false)
-	val filtered = state.comments.filterNot { comment -> comment.id == deletedCommentId }
+	val hasQuote = state.comments.any { it.replyTo?.id == deletedCommentId }
+	if (!removed && !hasQuote) return RealtimeCommentDeleteResult(state = state, removed = false)
+	val filtered = state.comments.mapNotNull { comment ->
+		val reply = comment.replyTo
+		when {
+			comment.id == deletedCommentId -> null
+			reply?.id == deletedCommentId ->
+				comment.copy(replyTo = reply.copy(text = "Комментарий удалён"))
+			else -> comment
+		}
+	}
 	val orderState = removeOrderForComment(
 		state = CommentOrderState(
 			orderById = state.commentOrderById,
@@ -460,7 +497,7 @@ internal fun applyRealtimeCommentDelete(
 			commentIdByMessageId = commentIdByMessageId,
 			messageIdByCommentId = messageIdByCommentId
 		),
-		removed = true
+		removed = removed
 	)
 }
 
@@ -506,4 +543,57 @@ internal fun shouldReloadCommentsOnResync(
 		eventMaxCursor = eventMaxSeq,
 		lastHandledResyncCursor = lastHandledResyncSeq
 	)
+}
+
+// Confined to the state projection collector. Retain only the last visible window.
+internal class CommentGroups {
+    private data class Row(val source: Comment, val status: ChatMessageDeliveryStatus,
+                           val replyId: Long?, val message: ChatMessage, val day: Long)
+    private var rows = emptyMap<String, Row>()
+    private var previous: CommentsVmState? = null
+    private var user: String? = null
+    private var owned = emptySet<String>()
+    private var result = emptyList<DatedChatMessages>()
+
+    fun render(state: CommentsVmState, selfUserId: String?, locallyOwnedCommentIds: Set<String>): List<DatedChatMessages> {
+        val old = previous
+        val sameUser = old?.postId == state.postId && selfUserId == user && locallyOwnedCommentIds == owned
+        if (sameUser && old.comments === state.comments &&
+            old.messageIdByCommentId === state.messageIdByCommentId && old.activeSends == state.activeSends &&
+            old.pendingSends === state.pendingSends && old.postImageUrls === state.postImageUrls &&
+            old.postImageVariants === state.postImageVariants && old.postDescription == state.postDescription &&
+            old.postAuthorName == state.postAuthorName && old.postAuthorAvatarUrl == state.postAuthorAvatarUrl &&
+            old.postAuthorAvatarThumb == state.postAuthorAvatarThumb && old.postAuthorUsername == state.postAuthorUsername &&
+            old.postCreatedAt == state.postCreatedAt && old.postLikesCount == state.postLikesCount) return result
+
+        val next = HashMap<String, Row>(state.comments.size)
+        val days = linkedMapOf<Long, MutableList<ChatMessage>>()
+        val preview = state.buildPostPreviewMessage()
+        val firstDay = preview?.let { chatLocalDayStartMillis(it.createdAtMillis) }
+        if (firstDay != null) days[firstDay] = mutableListOf(preview)
+        for (comment in state.comments) {
+            val status = when (comment.id) {
+                in state.activeSends -> ChatMessageDeliveryStatus.SENDING
+                in state.pendingSends -> ChatMessageDeliveryStatus.FAILED
+                else -> ChatMessageDeliveryStatus.SENT
+            }
+            val replyId = comment.replyTo?.id?.toLongOrNull()?.let(state.messageIdByCommentId::get)
+            val cached = if (sameUser) rows[comment.id] else null
+            val row = if (cached != null && cached.source == comment && cached.status == status && cached.replyId == replyId) {
+                cached
+            } else {
+                val message = comment.toChatMessage(selfUserId, state.messageIdByCommentId, locallyOwnedCommentIds, status)
+                Row(comment, status, replyId, message, chatLocalDayStartMillis(message.createdAtMillis))
+            }
+            next[comment.id] = row
+            days.getOrPut(row.day) { mutableListOf() }.add(row.message)
+        }
+        rows = next
+        previous = state
+        user = selfUserId
+        owned = locallyOwnedCommentIds
+        result = days.entries.sortedBy { if (it.key == firstDay) Long.MIN_VALUE else it.key }
+            .map { DatedChatMessages(dayStartMillis = it.key, messages = it.value) }
+        return result
+    }
 }

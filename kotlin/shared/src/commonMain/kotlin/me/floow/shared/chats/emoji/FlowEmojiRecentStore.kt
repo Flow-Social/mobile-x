@@ -3,6 +3,7 @@ package me.floow.shared.chats.emoji
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalInspectionMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -10,8 +11,13 @@ import kotlinx.coroutines.flow.asStateFlow
 private const val EmojiRecentLimit = 32
 
 @Stable
-class FlowEmojiRecentStore {
-    private val _recent = MutableStateFlow(RecentEmojiPreferences.read().lineSequence().filter { it.isNotBlank() }.distinct().take(EmojiRecentLimit).toList())
+class FlowEmojiRecentStore(
+    initialRecent: List<String>? = null,
+    private val persistChanges: Boolean = true,
+) {
+    private val _recent = MutableStateFlow(
+        initialRecent ?: RecentEmojiPreferences.read().lineSequence().filter { it.isNotBlank() }.distinct().take(EmojiRecentLimit).toList()
+    )
 
     fun recentEmojis(): Flow<List<String>> = _recent.asStateFlow()
 
@@ -20,7 +26,9 @@ class FlowEmojiRecentStore {
         val next = (listOf(emoji) + _recent.value.filter { it != emoji }).take(EmojiRecentLimit)
         if (next != _recent.value) {
             _recent.value = next
-            RecentEmojiPreferences.write(next.joinToString("\n"))
+            if (persistChanges) {
+                RecentEmojiPreferences.write(next.joinToString("\n"))
+            }
         }
     }
 
@@ -33,7 +41,17 @@ class FlowEmojiRecentStore {
 
 @Composable
 fun rememberFlowEmojiRecentStore(): FlowEmojiRecentStore {
-    return remember { FlowEmojiRecentStore.default() }
+    val isInspection = LocalInspectionMode.current
+    return remember(isInspection) {
+        if (isInspection) {
+            FlowEmojiRecentStore(
+                initialRecent = listOf("🔥", "❤️", "😂", "👍", "😭", "✨"),
+                persistChanges = false,
+            )
+        } else {
+            FlowEmojiRecentStore.default()
+        }
+    }
 }
 
 internal expect object RecentEmojiPreferences {

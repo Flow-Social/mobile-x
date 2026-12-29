@@ -10,6 +10,7 @@ data class ChatMessageItemModel(
 	val isOutgoing: Boolean,
 	val replyToMessageId: Long? = null,
 	val replyToMessageText: String? = null,
+	val forwardedFrom: String? = null,
 	val isPinned: Boolean = false,
 	val isDeleted: Boolean = false,
 	val deliveryState: ChatDeliveryState? = null,

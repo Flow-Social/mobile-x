@@ -1,5 +1,7 @@
 package me.floow.uikit.chat.components
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -32,6 +34,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 
 val RecordingLockPillWidth = 32.dp
 val RecordingLockPillHeight = 39.dp
@@ -130,19 +134,41 @@ fun RecordingLockPill(
         ) { locked ->
             if (locked) {
                 Icon(
-                    imageVector = Icons.Filled.Pause,
+                    imageVector = me.floow.assetboard.coreuikit.AssetIconsFilledPause,
                     contentDescription = "Пауза",
                     tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(FlowIconSize.Compact),
                 )
             } else {
                 Icon(
-                    imageVector = Icons.Filled.Lock,
+                    imageVector = me.floow.assetboard.coreuikit.AssetIconsFilledLock,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(19.dp),
+                    modifier = Modifier.size(FlowIconSize.Compact),
                 )
             }
         }
+    }
+}
+
+@Preview
+@Composable
+private fun RecordingLockPillPreview() {
+    FlowPreview(darkTheme = false) {
+        RecordingLockPill(
+            isLocked = false,
+            lockProgress = 0.5f
+        )
+    }
+}
+
+@Preview
+@Composable
+private fun RecordingLockPillDarkLockedPreview() {
+    FlowPreview(darkTheme = true) {
+        RecordingLockPill(
+            isLocked = true,
+            lockProgress = 1f
+        )
     }
 }

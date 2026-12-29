@@ -1,6 +1,9 @@
 package me.floow.shared.chats.data
 
-import me.floow.domain.data.GetDataResponse
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+
+import me.floow.domain.models.UserNotificationsPage
 import me.floow.domain.data.UpdateDataResponse
 import me.floow.domain.data.repos.NotificationsRealtimeRepository
 import me.floow.domain.data.repos.NotificationsRepository
@@ -21,10 +24,18 @@ class AndroidRepliesRepository(
 	): Result<RepliesScreenData> = runCatching {
 		notificationsRealtimeRepository.start()
 		notificationsRealtimeRepository.refresh()
-			val page = notificationsRealtimeRepository.repliesState.value.page
+		screenData(notificationsRealtimeRepository.repliesState.value.page)
+	}
+
+	override fun observe() = notificationsRealtimeRepository.repliesState
+		.map { it.page }
+		.distinctUntilChanged()
+		.map { screenData(it) }
+
+	private suspend fun screenData(page: UserNotificationsPage): RepliesScreenData {
 			val localReadSeq = notificationsReadCursorStore.getLocalLastReadSeq(REPLIES_CHANNEL)
 			val storedOpenAnchorSeq = notificationsReadCursorStore.getOpenAnchorSeq(REPLIES_CHANNEL)
-			RepliesScreenData(
+			return RepliesScreenData(
 				items = page.items
 					.sortedBy { it.createdAt }
 				.map { notification ->

@@ -49,6 +49,37 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import me.floow.shared.profile.ui.qr.ProfileQrCode
 import me.floow.uikit.theme.LocalTypography
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
+
+@Composable
+fun ProfileBumpContent(
+    profileQrData: String? = null,
+    onShareLinkClick: () -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
+    ProfileBumpSheetContent(
+        profileQrData = profileQrData,
+        onShareLinkClick = onShareLinkClick,
+        modifier = modifier,
+    )
+}
+
+@Preview
+@Composable
+private fun ProfileBumpContentPreview() {
+    FlowPreview(darkTheme = false) {
+        ProfileBumpContent(profileQrData = "https://flow.setka.cyou/profile/demo")
+    }
+}
+
+@Preview
+@Composable
+private fun ProfileBumpContentDarkPreview() {
+    FlowPreview(darkTheme = true) {
+        ProfileBumpContent(profileQrData = "https://flow.setka.cyou/profile/demo")
+    }
+}
 
 @Composable
 fun ProfileBumpSheetContent(

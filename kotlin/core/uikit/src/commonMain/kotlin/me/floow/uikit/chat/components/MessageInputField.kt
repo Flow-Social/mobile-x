@@ -1,5 +1,7 @@
 package me.floow.uikit.chat.components
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.CubicBezierEasing
@@ -107,7 +109,6 @@ import flow.core.uikit.generated.resources.chat_keyboard_icon
 import flow.core.uikit.generated.resources.chat_mic_icon
 import flow.core.uikit.generated.resources.chat_video_round_icon
 import flow.core.uikit.generated.resources.chat_send_arrow
-import flow.core.uikit.generated.resources.gallery_icon
 import flow.core.uikit.generated.resources.send_icon
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.ui.graphics.luminance
@@ -116,8 +117,11 @@ import androidx.compose.ui.text.font.FontFamily
 import me.floow.uikit.chat.components.ChatTailVector
 import me.floow.uikit.chat.input.ChatInputController
 import me.floow.uikit.chat.input.ChatInputMode
+import me.floow.uikit.chat.input.rememberChatInputController
 import me.floow.uikit.chat.model.VideoRecordingMode
 import me.floow.uikit.chat.model.VideoRecordingState
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 import me.floow.uikit.theme.LocalTypography
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -144,6 +148,7 @@ fun MessageInputField(
 	controller: ChatInputController,
 	onSendClick: () -> Unit,
     onTextSendSource: (ChatTextSendSource) -> Unit = {},
+    onMediaSendAnchor: (ChatMediaSendAnchor, Rect) -> Unit = { _, _ -> },
 	sendButtonActive: Boolean,
 	isEditMode: Boolean = false,
 	showEmojiButton: Boolean = true,
@@ -211,7 +216,7 @@ fun MessageInputField(
 		}
 	}
 
-    val outgoingTextFlight = LocalChatTextSendTransitions.current?.latest()
+    val outgoingTextFlight = LocalChatSendTransitions.current?.latestText()
     val placeholderFlightFade = if (outgoingTextFlight == null) Modifier else Modifier.graphicsLayer {
         // The frozen text still occupies the input on the first frame; don't paint a placeholder through it.
         alpha = ((outgoingTextFlight.progress.value - 0.12f) / 0.52f).coerceIn(0f, 1f)
@@ -470,7 +475,7 @@ fun MessageInputField(
 							painter = painterResource(Res.drawable.chat_clip_icon),
 							contentDescription = "Прикрепить",
 							tint = iconTint,
-							modifier = Modifier.size(28.dp),
+							modifier = Modifier.size(FlowIconSize.Default),
 						)
 					}
 				}
@@ -572,14 +577,18 @@ fun MessageInputField(
 					if (voiceDraft != null) {
 						Row(
 							verticalAlignment = Alignment.CenterVertically,
-							modifier = Modifier.fillMaxWidth().height(36.dp),
+                            modifier = Modifier.fillMaxWidth()
+                                .height(36.dp)
+                                .onGloballyPositioned {
+                                    onMediaSendAnchor(ChatMediaSendAnchor.VoiceDraft, it.boundsInRoot())
+                                },
 						) {
 							Icon(
-								imageVector = Icons.Outlined.Delete,
+								imageVector = me.floow.assetboard.coreuikit.AssetIconsOutlinedDelete,
 								contentDescription = "Удалить черновик",
 								tint = MaterialTheme.colorScheme.error,
 								modifier = Modifier
-									.size(24.dp)
+									.size(FlowIconSize.Default)
 									.clip(CircleShape)
 									.clickable(onClick = onVoiceDraftDelete)
 							)
@@ -595,10 +604,10 @@ fun MessageInputField(
 								contentAlignment = Alignment.Center
 							) {
 								Icon(
-									imageVector = if (voiceDraft.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+									imageVector = if (voiceDraft.isPlaying) me.floow.assetboard.coreuikit.AssetIconsFilledPause else me.floow.assetboard.coreuikit.AssetIconsFilledPlayArrow,
 									contentDescription = if (voiceDraft.isPlaying) "Пауза" else "Слушать",
 									tint = Color.White,
-									modifier = Modifier.size(18.dp)
+									modifier = Modifier.size(FlowIconSize.Compact)
 								)
 							}
 
@@ -680,7 +689,7 @@ fun MessageInputField(
 								),
 								contentDescription = toggleStateDescription,
 								tint = iconTint,
-								modifier = Modifier.size(24.dp),
+								modifier = Modifier.size(FlowIconSize.Default),
 							)
 						}
 					}
@@ -714,9 +723,9 @@ fun MessageInputField(
 							}
 						)
 						.onGloballyPositioned { coordinates ->
-							onRecordButtonBoundsChanged(
-								if (isAnyRecording) coordinates.boundsInRoot() else null,
-							)
+                            val bounds = coordinates.boundsInRoot()
+                            onMediaSendAnchor(ChatMediaSendAnchor.SendControl, bounds)
+                            onRecordButtonBoundsChanged(if (isAnyRecording) bounds else null)
 						}
 						.then(
 							when {
@@ -780,7 +789,7 @@ fun MessageInputField(
 								painter = painterResource(Res.drawable.chat_send_arrow),
 								tint = Color.White,
 								contentDescription = "Отправить голосовое",
-								modifier = Modifier.size(width = 14.dp, height = 17.dp),
+								modifier = Modifier.size(FlowIconSize.Default),
 							)
 						}
 						isVideoPreview -> {
@@ -788,7 +797,7 @@ fun MessageInputField(
 								painter = painterResource(Res.drawable.chat_send_arrow),
 								tint = Color.White,
 								contentDescription = "Отправить видео",
-								modifier = Modifier.size(width = 14.dp, height = 17.dp),
+								modifier = Modifier.size(FlowIconSize.Default),
 							)
 						}
 						showRecord -> {
@@ -811,7 +820,7 @@ fun MessageInputField(
 									),
 									tint = Color.White,
 									contentDescription = if (isVoice) "record voice" else "record video",
-									modifier = Modifier.size(22.dp),
+									modifier = Modifier.size(FlowIconSize.Default),
 								)
 							}
 						}
@@ -822,7 +831,7 @@ fun MessageInputField(
 								),
 								tint = Color.White.copy(alpha = if (sendButtonActive || isEditMode) 1f else 0.4f),
 								contentDescription = if (isEditMode) "Готово" else "Отправить",
-								modifier = Modifier.size(if (isEditMode) 18.dp else 17.dp),
+								modifier = Modifier.size(FlowIconSize.Default),
 							)
 						}
 					}
@@ -875,7 +884,7 @@ private fun RecordingButtonContent(
 				tint = Color.White,
 				contentDescription = "send recording",
 				modifier = Modifier
-					.size(18.dp)
+					.size(FlowIconSize.Compact)
 					.graphicsLayer {
 						scaleX = sendIconScale
 						scaleY = sendIconScale
@@ -934,4 +943,45 @@ private fun Modifier.chatInputFadingEdge(
 			)
 		}
 	}
+
+@Preview
+@Composable
+private fun MessageInputFieldPreview() {
+	FlowPreview(darkTheme = false) {
+		val controller = rememberChatInputController(
+			text = "Привет! Как дела?",
+			maxLength = null,
+			fallbackPanelHeightPx = 300,
+			onTextChanged = {},
+		)
+		MessageInputField(
+			controller = controller,
+			onSendClick = {},
+			sendButtonActive = true,
+			modifier = Modifier.fillMaxWidth().padding(16.dp),
+		)
+	}
+}
+
+@Preview
+@Composable
+private fun MessageInputFieldDarkPreview() {
+	FlowPreview(darkTheme = true) {
+		val controller = rememberChatInputController(
+			text = "",
+			maxLength = null,
+			fallbackPanelHeightPx = 300,
+			onTextChanged = {},
+		)
+		MessageInputField(
+			controller = controller,
+			onSendClick = {},
+			sendButtonActive = false,
+			showRecordButton = true,
+			voiceRecordingState = VoiceRecordingInputState(isRecording = true, durationMs = 8_000L, audioLevel = 0.5f),
+			modifier = Modifier.fillMaxWidth().padding(16.dp),
+		)
+	}
+}
+
 

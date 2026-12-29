@@ -26,7 +26,17 @@ val serverUrl = (project.findProperty("API_BASE_URL") as? String)
     ?: localProps.getProperty("flow.api.base.url")
     ?: System.getenv("API_BASE_URL")
     ?: System.getenv("FLOW_API_BASE_URL")
-    ?: "https://31.77.9.57.nip.io/api/v1"
+    ?: "https://flow.setka.cyou/api/v1"
+
+val googleClientId = (project.findProperty("GOOGLE_CLIENT_ID") as? String)
+    ?: localProps.getProperty("GOOGLE_CLIENT_ID")
+    ?: System.getenv("GOOGLE_CLIENT_ID")
+    ?: "291755427997-hjaabnfaa435ikjlsocejeg5p9elraj8.apps.googleusercontent.com"
+
+val googleRedirectUri = (project.findProperty("GOOGLE_REDIRECT_URI") as? String)
+    ?: localProps.getProperty("GOOGLE_REDIRECT_URI")
+    ?: System.getenv("GOOGLE_REDIRECT_URI")
+    ?: "com.googleusercontent.apps.291755427997-hjaabnfaa435ikjlsocejeg5p9elraj8:/"
 
 buildkonfig {
     packageName = "me.floow.api.config"
@@ -34,6 +44,8 @@ buildkonfig {
     exposeObjectWithName = "AppBuildConfig"
     defaultConfigs {
         buildConfigField(FieldSpec.Type.STRING, "BASE_URL", serverUrl)
+        buildConfigField(FieldSpec.Type.STRING, "GOOGLE_CLIENT_ID", googleClientId)
+        buildConfigField(FieldSpec.Type.STRING, "GOOGLE_REDIRECT_URI", googleRedirectUri)
     }
 }
 

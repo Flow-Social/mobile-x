@@ -65,7 +65,7 @@ interface PendingPostMutationDao {
 	@Query(
 		"""
 		UPDATE pending_post_mutations
-		SET state = 'PENDING', lastError = NULL, nextRetryAt = :nextRetryAt, updatedAt = :updatedAt
+		SET state = 'PENDING', lastError = NULL, retryCount = 0, nextRetryAt = :nextRetryAt, updatedAt = :updatedAt
 		WHERE commandId = :commandId
 		  AND state = 'FAILED'
 		"""
@@ -75,7 +75,7 @@ interface PendingPostMutationDao {
 	@Query(
 		"""
 		UPDATE pending_post_mutations
-		SET state = 'PENDING', lastError = NULL, nextRetryAt = :nextRetryAt, updatedAt = :updatedAt
+		SET state = 'PENDING', lastError = NULL, retryCount = 0, nextRetryAt = :nextRetryAt, updatedAt = :updatedAt
 		WHERE localPostId = :localPostId
 		  AND remotePostId IS NULL
 		  AND state = 'FAILED'

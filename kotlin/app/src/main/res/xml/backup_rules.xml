@@ -7,8 +7,8 @@
    See https://developer.android.com/about/versions/12/backup-restore
 -->
 <full-backup-content>
-    <!--
-   <include domain="sharedpref" path="."/>
-   <exclude domain="sharedpref" path="device.xml"/>
--->
+    <exclude domain="sharedpref" path="me.floow.secure_auth_tokens.xml"/>
+    <exclude domain="sharedpref" path="flowme.auth.xml"/>
+    <exclude domain="sharedpref" path="flow_google_oauth_pkce.xml"/>
+    <exclude domain="file" path="datastore/flow_login_auth.preferences_pb"/>
 </full-backup-content>

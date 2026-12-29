@@ -31,6 +31,7 @@ fun SharedSearchUsersRoute(
 		onBackClick = onBackClick,
 		onUserPick = onUserPick,
 		onSearchFieldUpdate = component::updateSearchField,
+		onRetry = component::retrySearch,
 		state = state,
 		strings = strings,
 		modifier = modifier

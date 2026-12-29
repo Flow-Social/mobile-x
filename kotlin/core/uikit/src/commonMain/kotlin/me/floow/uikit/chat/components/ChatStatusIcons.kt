@@ -1,5 +1,7 @@
 package me.floow.uikit.chat.components
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -31,6 +33,8 @@ import flow.core.uikit.generated.resources.status_checked
 import flow.core.uikit.generated.resources.status_nochecked
 import me.floow.uikit.chat.model.ChatMessageDeliveryStatus
 import me.floow.uikit.chat.model.formatChatClockTime
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 import org.jetbrains.compose.resources.painterResource
 
 val FlowStatusIconColor = Color(0xFF89898D)
@@ -45,7 +49,7 @@ fun MessageDeliveryStatusIcon(
     tint: Color = FlowStatusIconColor,
 ) {
     Box(
-        modifier = modifier.size(14.dp),
+        modifier = modifier.size(FlowIconSize.Delivery),
         contentAlignment = Alignment.Center
     ) {
         when (status) {
@@ -60,21 +64,21 @@ fun MessageDeliveryStatusIcon(
                     label = "sending_rotation"
                 )
                 Icon(
-                    imageVector = Icons.Outlined.Schedule,
+                    imageVector = me.floow.assetboard.coreuikit.AssetIconsOutlinedSchedule,
                     contentDescription = "Sending",
                     tint = tint,
                     modifier = Modifier
-                        .size(12.dp)
+                        .size(FlowIconSize.Delivery)
                         .graphicsLayer { rotationZ = rotation }
                 )
             }
             ChatMessageDeliveryStatus.FAILED -> {
                 Icon(
-                    imageVector = Icons.Outlined.ErrorOutline,
+                    imageVector = me.floow.assetboard.coreuikit.AssetIconsOutlinedErrorOutline,
                     contentDescription = "Failed",
                     tint = FlowStatusErrorColor,
                     modifier = Modifier
-                        .size(12.dp)
+                        .size(FlowIconSize.Delivery)
                         .then(if (onRetryClick != null) Modifier.clickable(onClick = onRetryClick) else Modifier)
                 )
             }
@@ -84,14 +88,14 @@ fun MessageDeliveryStatusIcon(
                         painter = painterResource(Res.drawable.status_checked),
                         contentDescription = "Read",
                         tint = tint,
-                        modifier = Modifier.size(width = 13.dp, height = 8.dp)
+                        modifier = Modifier.size(FlowIconSize.Delivery)
                     )
                 } else {
                     Icon(
                         painter = painterResource(Res.drawable.status_nochecked),
                         contentDescription = "Sent",
                         tint = tint,
-                        modifier = Modifier.size(width = 11.dp, height = 9.dp)
+                        modifier = Modifier.size(FlowIconSize.Delivery)
                     )
                 }
             }
@@ -119,4 +123,36 @@ fun ChatMediaClockOverlay(
         isOverlay = true,
         modifier = modifier,
     )
+}
+
+@Preview
+@Composable
+private fun MessageDeliveryStatusIconPreview() {
+    FlowPreview(darkTheme = false) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(16.dp)
+        ) {
+            MessageDeliveryStatusIcon(status = ChatMessageDeliveryStatus.SENDING, isRead = false)
+            MessageDeliveryStatusIcon(status = ChatMessageDeliveryStatus.SENT, isRead = false)
+            MessageDeliveryStatusIcon(status = ChatMessageDeliveryStatus.SENT, isRead = true)
+            MessageDeliveryStatusIcon(status = ChatMessageDeliveryStatus.FAILED, isRead = false)
+        }
+    }
+}
+
+@Preview
+@Composable
+private fun MessageDeliveryStatusIconDarkPreview() {
+    FlowPreview(darkTheme = true) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(16.dp)
+        ) {
+            MessageDeliveryStatusIcon(status = ChatMessageDeliveryStatus.SENDING, isRead = false)
+            MessageDeliveryStatusIcon(status = ChatMessageDeliveryStatus.SENT, isRead = false)
+            MessageDeliveryStatusIcon(status = ChatMessageDeliveryStatus.SENT, isRead = true)
+            MessageDeliveryStatusIcon(status = ChatMessageDeliveryStatus.FAILED, isRead = false)
+        }
+    }
 }

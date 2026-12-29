@@ -8,6 +8,8 @@ import androidx.room.TypeConverters
 import me.floow.database.dao.FeedStackSnapshotDao
 import me.floow.database.dao.FeedSyncCommandsDao
 import me.floow.database.dao.PendingPostMutationDao
+import me.floow.database.dao.PendingCommentsDao
+import me.floow.database.dao.PendingCommentEntity
 import me.floow.database.dao.PostsDao
 import me.floow.database.dao.ProfileDao
 import me.floow.database.dao.RepliesInboxDao
@@ -38,9 +40,10 @@ import me.floow.database.dbo.RepliesInboxNotificationEntity
         DirectChatOutboxCommandEntity::class,
         DirectChatReadStateEntity::class,
         DirectChatProgressEntity::class,
-        PendingPostMutationEntity::class
+        PendingPostMutationEntity::class,
+        PendingCommentEntity::class,
     ],
-    version = 37,
+    version = 40,
     exportSchema = true
 )
 @ConstructedBy(AppDatabaseConstructor::class)
@@ -53,6 +56,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun repliesInboxDao(): RepliesInboxDao
     abstract fun directChatsDao(): DirectChatsDao
     abstract fun pendingPostMutationDao(): PendingPostMutationDao
+    abstract fun pendingCommentsDao(): PendingCommentsDao
 }
 
 @Suppress("NO_ACTUAL_FOR_EXPECT")

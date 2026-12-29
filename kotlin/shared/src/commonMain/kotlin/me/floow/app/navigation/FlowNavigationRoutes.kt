@@ -79,7 +79,11 @@ sealed interface FlowSubscreen {
         val userId: String = "self",
         val headerSeed: me.floow.shared.profile.uilogic.ProfileHeaderSeed? = null,
     ) : FlowSubscreen
-    data class Comments(val postId: String) : FlowSubscreen
+    data class Comments(
+        val postId: String,
+        val targetCommentId: String? = null,
+        val fallbackCommentId: String? = null,
+    ) : FlowSubscreen
     data class PostDetail(
         val postId: String,
         val presentation: PostPresentation = PostPresentation.ProfileModal,

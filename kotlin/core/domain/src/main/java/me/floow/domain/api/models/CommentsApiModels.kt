@@ -7,7 +7,10 @@ sealed interface GetCommentsResponse {
 		val unreadCount: Int,
 		val lastReadSeq: Long,
 		val firstUnreadSeq: Long?,
-		val maxSeq: Long
+		val maxSeq: Long,
+		val realtimeSeq: Long,
+		val prevCursor: String? = null,
+		val hasMoreBefore: Boolean = false
 	) : GetCommentsResponse
 
 	data object Error : GetCommentsResponse
@@ -26,7 +29,8 @@ data class CommentItem(
 	val isRead: Boolean,
 	val createdAt: Long,
 	val updatedAt: Long,
-	val replyTo: CommentReplyItem? = null
+	val replyTo: CommentReplyItem? = null,
+	val clientCommentId: String? = null,
 )
 
 data class CommentReplyItem(
@@ -39,7 +43,8 @@ data class CommentReplyItem(
 data class CreateCommentData(
 	val postId: String,
 	val text: String,
-	val replyToId: Long? = null
+	val replyToId: Long? = null,
+	val clientCommentId: String? = null
 )
 
 sealed interface CreateCommentResponse {

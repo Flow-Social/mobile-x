@@ -1,5 +1,7 @@
 package me.floow.uikit.components.topbar
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,6 +22,8 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 
 @Composable
 fun ModalSheetTopBar(
@@ -45,10 +49,10 @@ fun ModalSheetTopBar(
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = Icons.Default.Close,
+                imageVector = me.floow.assetboard.coreuikit.AssetIconsFilledClose,
                 contentDescription = "Закрыть",
                 tint = MaterialTheme.colorScheme.onBackground,
-                modifier = Modifier.size(24.dp)
+                modifier = Modifier.size(FlowIconSize.Default)
             )
         }
 
@@ -73,5 +77,29 @@ fun ModalSheetTopBar(
         }
 
         action()
+    }
+}
+
+@Preview
+@Composable
+private fun ModalSheetTopBarPreview() {
+    FlowPreview(darkTheme = false) {
+        ModalSheetTopBar(
+            onCloseClick = {},
+            titleString = "Действия с постом",
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+
+@Preview
+@Composable
+private fun ModalSheetTopBarDarkPreview() {
+    FlowPreview(darkTheme = true) {
+        ModalSheetTopBar(
+            onCloseClick = {},
+            titleString = "Настройки чата",
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }

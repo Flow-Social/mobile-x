@@ -1,5 +1,7 @@
 package me.floow.uikit.chat.common
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -11,6 +13,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -52,6 +55,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
@@ -62,10 +66,12 @@ import flow.core.uikit.generated.resources.chat_menu_pin_outline
 import flow.core.uikit.generated.resources.chat_menu_retry_outline
 import flow.core.uikit.generated.resources.chat_menu_select_outline
 import flow.core.uikit.generated.resources.chat_menu_unpin_outline
-import flow.core.uikit.generated.resources.edit_icon
-import flow.core.uikit.generated.resources.reply_out_icon
+import flow.core.uikit.generated.resources.chat_menu_edit_outline
+import flow.core.uikit.generated.resources.chat_menu_reply_outline
 import kotlinx.coroutines.launch
 import me.floow.uikit.chat.model.ChatContextMenuAction
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 import org.jetbrains.compose.resources.painterResource
 import kotlin.math.roundToInt
 
@@ -85,14 +91,17 @@ fun MessageContextMenuOverlay(
 	if (actions.isEmpty()) return
 	val labels = actions.associateWith { chatMenuLabel(it) }
 
+	val isInspection = LocalInspectionMode.current
 	val haptic = LocalHapticFeedback.current
 	val scope = rememberCoroutineScope()
-	val fallbackProgress = remember { Animatable(0f) }
+	val fallbackProgress = remember { Animatable(if (isInspection) 1f else 0f) }
 	val progress = elevatedData?.progress ?: fallbackProgress
 	var isClosing by remember(elevatedData?.messageId) { mutableStateOf(false) }
-	LaunchedEffect(progress) {
-		haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
-		progress.animateTo(1f, spring(dampingRatio = 0.86f, stiffness = 480f))
+	LaunchedEffect(progress, isInspection) {
+		if (!isInspection) {
+			haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+			progress.animateTo(1f, spring(dampingRatio = 0.86f, stiffness = 480f))
+		}
 	}
 
 	fun close(action: ChatContextMenuAction? = null) {
@@ -268,7 +277,7 @@ private fun MessageContextMenuItem(
 			painter = painterResource(actionIcon(action)),
 			contentDescription = null,
 			tint = color,
-			modifier = Modifier.size(24.dp).then(
+			modifier = Modifier.size(FlowIconSize.ContextMenu).then(
 				if (action == ChatContextMenuAction.Reply) Modifier.graphicsLayer(scaleX = -1f)
 				else Modifier
 			),
@@ -282,11 +291,12 @@ private fun MessageContextMenuItem(
 }
 
 private fun actionIcon(action: ChatContextMenuAction) = when (action) {
-	ChatContextMenuAction.Reply -> Res.drawable.reply_out_icon
+	ChatContextMenuAction.Forward -> Res.drawable.chat_menu_reply_outline
+	ChatContextMenuAction.Reply -> Res.drawable.chat_menu_reply_outline
 	ChatContextMenuAction.Pin -> Res.drawable.chat_menu_pin_outline
 	ChatContextMenuAction.Unpin -> Res.drawable.chat_menu_unpin_outline
 	ChatContextMenuAction.CopyText -> Res.drawable.chat_menu_copy_outline
-	ChatContextMenuAction.Edit -> Res.drawable.edit_icon
+	ChatContextMenuAction.Edit -> Res.drawable.chat_menu_edit_outline
 	ChatContextMenuAction.Delete -> Res.drawable.chat_menu_delete_outline
 	ChatContextMenuAction.Retry -> Res.drawable.chat_menu_retry_outline
 	ChatContextMenuAction.Select -> Res.drawable.chat_menu_select_outline
@@ -294,3 +304,49 @@ private fun actionIcon(action: ChatContextMenuAction) = when (action) {
 
 @Composable
 internal expect fun chatMenuLabel(action: ChatContextMenuAction): String
+
+@Preview
+@Composable
+private fun MessageContextMenuOverlayPreview() {
+	FlowPreview(darkTheme = false) {
+		Box(Modifier.size(width = 360.dp, height = 520.dp)) {
+			MessageContextMenuOverlay(
+				actions = listOf(
+					ChatContextMenuAction.Reply,
+					ChatContextMenuAction.Pin,
+					ChatContextMenuAction.CopyText,
+					ChatContextMenuAction.Edit,
+					ChatContextMenuAction.Select,
+					ChatContextMenuAction.Delete,
+				),
+				isOutgoing = true,
+				onActionClick = {},
+				onDismissRequest = {},
+				modifier = Modifier.fillMaxSize(),
+			)
+		}
+	}
+}
+
+@Preview
+@Composable
+private fun MessageContextMenuOverlayDarkPreview() {
+	FlowPreview(darkTheme = true) {
+		Box(Modifier.size(width = 360.dp, height = 520.dp)) {
+			MessageContextMenuOverlay(
+				actions = listOf(
+					ChatContextMenuAction.Reply,
+					ChatContextMenuAction.Pin,
+					ChatContextMenuAction.CopyText,
+					ChatContextMenuAction.Edit,
+					ChatContextMenuAction.Select,
+					ChatContextMenuAction.Delete,
+				),
+				isOutgoing = false,
+				onActionClick = {},
+				onDismissRequest = {},
+				modifier = Modifier.fillMaxSize(),
+			)
+		}
+	}
+}

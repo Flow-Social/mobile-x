@@ -34,6 +34,7 @@
     <string name="chat_menu_pin">Pin</string>
     <string name="chat_menu_unpin">Unpin</string>
     <string name="chat_menu_share">Share</string>
+    <string name="chat_menu_forward">Forward</string>
     <string name="chat_menu_reply">Reply</string>
     <string name="chat_menu_copy_link">Copy link</string>
     <string name="chat_menu_copy_text">Copy</string>

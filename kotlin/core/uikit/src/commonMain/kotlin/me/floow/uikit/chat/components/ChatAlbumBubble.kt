@@ -1,5 +1,7 @@
 package me.floow.uikit.chat.components
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -65,6 +67,8 @@ import me.floow.uikit.chat.model.VideoCircleUploadStatus
 import me.floow.uikit.components.misc.textwrap.TextWrap
 import me.floow.uikit.components.misc.textwrap.buildFlowAnnotatedText
 import me.floow.uikit.theme.LocalTypography
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 
 import me.floow.domain.media.MediaDownloadState
 
@@ -471,15 +475,19 @@ private fun SingleImageCell(
 							currentOnClick()
 						}
 					} else {
+						if (onDownloadClick == null) {
+							currentOnImageClick(index, bounds, painter)
+							return@combinedClickable
+						}
 						val remoteUrl = item.remoteUrl
 						val downloadedPath = (downloadState as? MediaDownloadState.Completed)?.localPath?.takeIf { it.isNotBlank() }
 						val initialPath = item.localPath?.takeIf { it.isNotBlank() }
 						val effectiveLocal = downloadedPath ?: initialPath
 						val isFileReady = effectiveLocal != null && platformChatFileExists(effectiveLocal)
-						val isImageReady = isFileReady || painter != null
-						if (!isImageReady && !remoteUrl.isNullOrBlank() && downloadState !is MediaDownloadState.Downloading) {
-							onDownloadClick?.invoke(remoteUrl)
-						} else {
+						val isImageReady = isFileReady
+						if (!isImageReady && !remoteUrl.isNullOrBlank()) {
+							if (downloadState !is MediaDownloadState.Downloading) onDownloadClick?.invoke(remoteUrl)
+						} else if (isImageReady) {
 							currentOnImageClick(index, bounds, painter)
 						}
 					}
@@ -506,10 +514,11 @@ private fun SingleImageCell(
 		val hasLocalFile = remember(downloadedLocalPath, initialLocalPath) {
 			(downloadedLocalPath ?: initialLocalPath)?.let(::platformChatFileExists) == true
 		}
-		val isFullReady = hasLocalFile || downloadState is MediaDownloadState.Completed || painter != null
+		val isFullReady = hasLocalFile
 
-		var activeModel by remember(fullSource) { mutableStateOf(fullSource) }
-		val displayTarget = activeModel ?: remoteUrl
+		// Remote files are fetched by the download controller, so Coil must not
+		// start another request while that download is pending or disallowed.
+		val displayTarget = resolveAlbumImageDisplayTarget(fullSource, hasLocalFile, onDownloadClick != null)
 
 		if (displayTarget != null || !item.thumbnailUrl.isNullOrBlank()) {
 			ProgressiveImage(
@@ -524,13 +533,7 @@ private fun SingleImageCell(
 						bounds?.let { b -> currentOnImageBoundsChanged?.invoke(index, b, p) }
 					}
 				},
-				onError = {
-					if (activeModel != remoteUrl && !remoteUrl.isNullOrBlank()) {
-						activeModel = remoteUrl
-					} else if (painter == null) {
-						painter = null
-					}
-				}
+				onError = { painter = null }
 			)
 		}
 
@@ -566,7 +569,7 @@ private fun SingleImageCell(
 					item.clientMessageId?.let { onRetryUpload?.invoke(it) }
 				},
 			)
-		} else if (downloadState is MediaDownloadState.Downloading) {
+		} else if (onDownloadClick != null && !isFullReady && downloadState is MediaDownloadState.Downloading) {
 			MediaTransferOverlay(
 				state = MediaTransferUiState(
 					phase = MediaTransferPhase.Downloading,
@@ -582,7 +585,7 @@ private fun SingleImageCell(
 					remoteUrl?.let { onCancelDownload?.invoke(it) }
 				},
 			)
-		} else if (downloadState is MediaDownloadState.Failed) {
+		} else if (onDownloadClick != null && !isFullReady && downloadState is MediaDownloadState.Failed) {
 			MediaTransferOverlay(
 				state = MediaTransferUiState(
 					phase = MediaTransferPhase.Failed,
@@ -597,7 +600,7 @@ private fun SingleImageCell(
 					remoteUrl?.let { onDownloadClick?.invoke(it) }
 				},
 			)
-		} else if (!isFullReady && !remoteUrl.isNullOrBlank()) {
+		} else if (onDownloadClick != null && !isFullReady && !remoteUrl.isNullOrBlank()) {
 			val sizeStr = formatMediaFileSize(item.sizeBytes)
 			MediaTransferOverlay(
 				state = MediaTransferUiState(
@@ -635,10 +638,10 @@ private fun SingleImageCell(
 			) {
 				if (isSelected) {
 					Icon(
-						imageVector = Icons.Default.Check,
+						imageVector = me.floow.assetboard.coreuikit.AssetIconsFilledCheck,
 						contentDescription = null,
 						tint = Color.White,
-						modifier = Modifier.size(16.dp)
+						modifier = Modifier.size(FlowIconSize.Status)
 					)
 				}
 			}
@@ -656,6 +659,66 @@ private fun formatMediaFileSize(bytes: Long): String {
 		val intPart = mb10 / 10L
 		val fracPart = mb10 % 10L
 		"$intPart.$fracPart МБ"
+	}
+}
+
+@Preview
+@Composable
+private fun ChatAlbumBubblePreview() {
+	FlowPreview(darkTheme = false) {
+		Box(modifier = Modifier.padding(16.dp)) {
+			ChatAlbumBubble(
+				message = ImageMessage(
+					id = 1L,
+					messageText = "Фотография из отпуска",
+					createdAtMillis = 1711200000000L,
+					isOutgoing = true,
+					images = listOf(
+						ChatImageItem(
+							id = 101L,
+							remoteUrl = "https://images.unsplash.com/photo-1.jpg",
+							width = 800,
+							height = 600
+						)
+					)
+				),
+				isSelectionMode = false,
+				onImageClick = { _, _, _ -> }
+			)
+		}
+	}
+}
+
+@Preview
+@Composable
+private fun ChatAlbumBubbleDarkPreview() {
+	FlowPreview(darkTheme = true) {
+		Box(modifier = Modifier.padding(16.dp)) {
+			ChatAlbumBubble(
+				message = ImageMessage(
+					id = 2L,
+					messageText = "Альбом из двух фотографий",
+					createdAtMillis = 1711200060000L,
+					isOutgoing = false,
+					images = listOf(
+						ChatImageItem(
+							id = 201L,
+							remoteUrl = "https://images.unsplash.com/photo-2.jpg",
+							width = 600,
+							height = 600
+						),
+						ChatImageItem(
+							id = 202L,
+							remoteUrl = "https://images.unsplash.com/photo-3.jpg",
+							width = 600,
+							height = 600
+						)
+					)
+				),
+				isSelectionMode = false,
+				onImageClick = { _, _, _ -> }
+			)
+		}
 	}
 }
 

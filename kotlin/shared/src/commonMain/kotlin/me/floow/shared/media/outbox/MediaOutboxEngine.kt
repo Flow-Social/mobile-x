@@ -1,5 +1,7 @@
 package me.floow.shared.media.outbox
 
+import kotlinx.coroutines.CancellationException
+import me.floow.domain.utils.currentTimeMillis
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -13,33 +15,20 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import me.floow.domain.api.ChatsApi
 import me.floow.domain.api.UploadsApi
 import me.floow.domain.api.models.ChatsSendMessageResponse
-import me.floow.domain.api.models.CreatePostData
 import me.floow.domain.api.models.CreateUploadPresignData
 import me.floow.domain.api.models.CreateUploadPresignResponse
 import me.floow.domain.cache.DirectChatsLocalStore
-import me.floow.domain.cache.PendingPostMutation
-import me.floow.domain.cache.PendingPostMutationState
-import me.floow.domain.cache.PendingPostMutationType
-import me.floow.domain.cache.PendingPostsLocalStore
-import me.floow.domain.cache.PostsLocalStore
-import me.floow.domain.data.GetDataResponse
-import me.floow.domain.data.UpdateDataResponse
-import me.floow.domain.data.repos.PendingPostImageEntry
-import me.floow.domain.data.repos.PendingPostImageEntryKind
-import me.floow.domain.data.repos.PendingPostImagePayload
-import me.floow.domain.data.repos.PendingPostMediaStore
-import me.floow.domain.data.repos.PendingPostStagedMedia
-import me.floow.domain.data.repos.PostsRepository
-import me.floow.domain.data.repos.UploadsRepository
 import me.floow.domain.models.DirectChatUploadStage
 import me.floow.domain.models.MessageDeliveryStatus
 import kotlinx.coroutines.Job
-import kotlinx.serialization.json.Json
 
 enum class MediaOutboxStatus {
     Queued,
@@ -74,6 +63,7 @@ data class MediaOutboxTask(
 )
 
 interface MediaOutboxStore {
+    suspend fun recordUploadedMedia(clientMessageId: String, mediaUrl: String, objectKey: String, sizeBytes: Long): Boolean = true
     suspend fun updateOutboxMediaStage(
         clientMessageId: String,
         uploadStage: DirectChatUploadStage,
@@ -104,6 +94,8 @@ interface MediaOutboxStore {
 }
 
 fun DirectChatsLocalStore.asMediaOutboxStore(): MediaOutboxStore = object : MediaOutboxStore {
+    override suspend fun recordUploadedMedia(clientMessageId: String, mediaUrl: String, objectKey: String, sizeBytes: Long): Boolean =
+        this@asMediaOutboxStore.recordUploadedMedia(clientMessageId, mediaUrl, objectKey, sizeBytes)
     override suspend fun updateOutboxMediaStage(
         clientMessageId: String,
         uploadStage: DirectChatUploadStage,
@@ -144,7 +136,15 @@ fun DirectChatsLocalStore.asMediaOutboxStore(): MediaOutboxStore = object : Medi
         serverMessage: me.floow.domain.models.DirectChatMessage,
         now: Long,
     ): me.floow.domain.models.DirectChatMessage? {
-        return this@asMediaOutboxStore.markOutgoingSent(clientMessageId, serverMessage, now)
+        val sent = this@asMediaOutboxStore.markOutgoingSent(clientMessageId, serverMessage, now)
+        if (sent != null) {
+            runCatching {
+                me.floow.shared.profile.image.createPendingPostFileStorage().deleteCommandFiles(
+                    me.floow.shared.profile.image.chatOutboxDirectory(clientMessageId)
+                )
+            }
+        }
+        return sent
     }
 
     override suspend fun getActiveMediaCommands(): List<me.floow.domain.models.DirectChatOutboxCommand> {
@@ -160,11 +160,6 @@ class MediaOutboxEngine(
     private val localStore: MediaOutboxStore,
     private val uploadsApi: UploadsApi,
     private val chatsApi: ChatsApi? = null,
-    private val pendingPostsLocalStore: PendingPostsLocalStore? = null,
-    private val postsRepository: PostsRepository? = null,
-    private val uploadsRepository: UploadsRepository? = null,
-    private val postsLocalStore: PostsLocalStore? = null,
-    private val pendingPostMediaStore: PendingPostMediaStore? = null,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val maxRetries: Int = 3,
@@ -174,11 +169,6 @@ class MediaOutboxEngine(
         directChatsLocalStore: DirectChatsLocalStore,
         uploadsApi: UploadsApi,
         chatsApi: ChatsApi? = null,
-        pendingPostsLocalStore: PendingPostsLocalStore? = null,
-        postsRepository: PostsRepository? = null,
-        uploadsRepository: UploadsRepository? = null,
-        postsLocalStore: PostsLocalStore? = null,
-        pendingPostMediaStore: PendingPostMediaStore? = null,
         scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
         dispatcher: CoroutineDispatcher = Dispatchers.Default,
         maxRetries: Int = 3,
@@ -187,11 +177,6 @@ class MediaOutboxEngine(
         localStore = directChatsLocalStore.asMediaOutboxStore(),
         uploadsApi = uploadsApi,
         chatsApi = chatsApi,
-        pendingPostsLocalStore = pendingPostsLocalStore,
-        postsRepository = postsRepository,
-        uploadsRepository = uploadsRepository,
-        postsLocalStore = postsLocalStore,
-        pendingPostMediaStore = pendingPostMediaStore,
         scope = scope,
         dispatcher = dispatcher,
         maxRetries = maxRetries,
@@ -199,79 +184,77 @@ class MediaOutboxEngine(
     )
 
     companion object {
+        private const val RECENT_TERMINAL_TASKS = 64
+        private const val RECENT_CANCELLATIONS = 512
         const val CHUNK_SIZE_BYTES = 256 * 1024 // 256 KB
     }
 
     private val uploadSemaphore = kotlinx.coroutines.sync.Semaphore(3)
     private val inFlightTasksMutex = Mutex()
     private val inFlightTaskIds = mutableSetOf<String>()
-    private val albumMutex = Mutex()
+    private val runningJobs = MutableStateFlow<Map<String, Job>>(emptyMap())
+    private val cancelledTaskIds = MutableStateFlow<Set<String>>(emptySet())
+    private val sendingAlbums = MutableStateFlow<Set<String>>(emptySet())
+    private val expectedAlbumSizes = MutableStateFlow<Map<String, Int>>(emptyMap())
+    fun registerAlbum(groupId: String, size: Int) {
+        if (groupId.isNotBlank() && size > 0) expectedAlbumSizes.update { it + (groupId to size) }
+    }
     private val _tasks = MutableStateFlow<Map<String, MediaOutboxTask>>(emptyMap())
     val tasks: StateFlow<Map<String, MediaOutboxTask>> = _tasks.asStateFlow()
-
-    private val postMutex = Mutex()
-    private val postJobsByLocalPostId = mutableMapOf<String, Job>()
-    private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true; encodeDefaults = true }
 
     init {
         resumePendingTasks()
         observePendingMediaCommands()
-        syncPosts()
+    }
+
+    suspend fun clearAccount() {
+        val ids = _tasks.value.keys
+        cancelledTaskIds.update { it + ids }
+        val jobs = runningJobs.value.values.toList()
+        jobs.forEach { it.cancel() }
+        jobs.forEach { it.join() }
+        _tasks.value = emptyMap()
+        expectedAlbumSizes.value = emptyMap()
+        sendingAlbums.value = emptySet()
+        cancelledTaskIds.update { it.toList().takeLast(RECENT_CANCELLATIONS).toSet() }
     }
 
     private fun observePendingMediaCommands() {
         scope.launch(dispatcher) {
-            localStore.observeActiveMediaCommands().collect { commands ->
-                for (cmd in commands) {
-                    val path = cmd.localFilePath ?: continue
-                    val mime = resolveMimeType(path, cmd.mediaMimeType)
-                    if (_tasks.value.containsKey(cmd.clientMessageId)) continue
-
-                    enqueue(
-                        clientMessageId = cmd.clientMessageId,
-                        conversationId = cmd.conversationId,
-                        filePath = path,
-                        mimeType = mime,
-                        sizeBytes = cmd.mediaSizeBytes,
-                        durationMs = cmd.mediaDurationMs,
-                        width = cmd.mediaWidth,
-                        height = cmd.mediaHeight,
-                        waveform = cmd.mediaWaveform?.split(",")?.mapNotNull { it.trim().toIntOrNull() } ?: emptyList(),
-                        caption = cmd.text,
-                        groupId = cmd.groupId,
-                        position = cmd.mediaPosition,
-                        replyToMessageId = cmd.replyToMessageId,
-                        thumbnailUrl = cmd.mediaThumbnailUrl,
-                    )
-                }
-            }
+            localStore.observeActiveMediaCommands().collect { restore(it) }
         }
     }
 
     fun resumePendingTasks() {
         scope.launch(dispatcher) {
-            val pendingCommands = runCatching { localStore.getActiveMediaCommands() }.getOrDefault(emptyList())
-            for (cmd in pendingCommands) {
-                val path = cmd.localFilePath ?: continue
-                val mime = resolveMimeType(path, cmd.mediaMimeType)
-                if (_tasks.value.containsKey(cmd.clientMessageId)) continue
+            restore(runCatching { localStore.getActiveMediaCommands() }.getOrDefault(emptyList()))
+        }
+    }
 
-                enqueue(
-                    clientMessageId = cmd.clientMessageId,
-                    conversationId = cmd.conversationId,
-                    filePath = path,
-                    mimeType = mime,
-                    sizeBytes = cmd.mediaSizeBytes,
-                    durationMs = cmd.mediaDurationMs,
-                    width = cmd.mediaWidth,
-                    height = cmd.mediaHeight,
-                    waveform = cmd.mediaWaveform?.split(",")?.mapNotNull { it.trim().toIntOrNull() } ?: emptyList(),
-                    caption = cmd.text,
-                    groupId = cmd.groupId,
-                    position = cmd.mediaPosition,
-                    replyToMessageId = cmd.replyToMessageId,
-                )
-            }
+    private fun restore(pendingCommands: List<me.floow.domain.models.DirectChatOutboxCommand>) {
+        for (cmd in pendingCommands) {
+            val path = cmd.localFilePath ?: continue
+            val mime = resolveMimeType(path, cmd.mediaMimeType)
+            if (_tasks.value.containsKey(cmd.clientMessageId)) continue
+
+            enqueue(
+                clientMessageId = cmd.clientMessageId,
+                conversationId = cmd.conversationId,
+                filePath = path,
+                mimeType = mime,
+                sizeBytes = cmd.mediaSizeBytes,
+                durationMs = cmd.mediaDurationMs,
+                width = cmd.mediaWidth,
+                height = cmd.mediaHeight,
+                waveform = cmd.mediaWaveform?.split(",")?.mapNotNull { it.trim().toIntOrNull() } ?: emptyList(),
+                caption = cmd.text,
+                groupId = cmd.groupId,
+                position = cmd.mediaPosition,
+                replyToMessageId = cmd.replyToMessageId,
+                thumbnailUrl = cmd.mediaThumbnailUrl,
+                remoteMediaUrl = cmd.mediaUrl?.takeIf { !cmd.mediaObjectKey.isNullOrBlank() },
+                mediaObjectKey = cmd.mediaObjectKey,
+            )
         }
     }
 
@@ -291,8 +274,19 @@ class MediaOutboxEngine(
         replyToMessageId: Long? = null,
         thumbnailUrl: String? = null,
         mediaKind: String? = null,
+        remoteMediaUrl: String? = null,
+        mediaObjectKey: String? = null,
     ) {
+        if (clientMessageId in cancelledTaskIds.value) {
+            scope.launch(dispatcher) { localStore.cancelOutgoing(conversationId, clientMessageId) }
+            return
+        }
+        if (_tasks.value.containsKey(clientMessageId)) return
         val effectiveMime = resolveMimeType(filePath, mimeType)
+        if (!groupId.isNullOrBlank() && expectedAlbumSizes.value[groupId] == null) {
+            val encodedSize = groupId.substringAfterLast("_n", "").toIntOrNull()
+            if (encodedSize != null && encodedSize in 2..10) registerAlbum(groupId, encodedSize)
+        }
         val task = MediaOutboxTask(
             clientMessageId = clientMessageId,
             conversationId = conversationId,
@@ -309,10 +303,25 @@ class MediaOutboxEngine(
             replyToMessageId = replyToMessageId,
             thumbnailUrl = thumbnailUrl,
             mediaKind = mediaKind,
+            remoteMediaUrl = remoteMediaUrl,
+            mediaObjectKey = mediaObjectKey,
             status = MediaOutboxStatus.Queued,
             progress = 0f,
         )
-        _tasks.update { it + (clientMessageId to task) }
+        while (true) {
+            if (clientMessageId in cancelledTaskIds.value) {
+                scope.launch(dispatcher) { localStore.cancelOutgoing(conversationId, clientMessageId) }
+                return
+            }
+            val existing = _tasks.value
+            if (existing.containsKey(clientMessageId)) return
+            if (_tasks.compareAndSet(existing, existing + (clientMessageId to task))) break
+        }
+        if (clientMessageId in cancelledTaskIds.value) {
+            _tasks.update { map -> map[clientMessageId]?.let { map + (clientMessageId to it.copy(status = MediaOutboxStatus.Cancelled)) } ?: map }
+            scope.launch(dispatcher) { localStore.cancelOutgoing(conversationId, clientMessageId) }
+            return
+        }
 
         scope.launch(dispatcher) {
             processTask(clientMessageId)
@@ -333,13 +342,22 @@ class MediaOutboxEngine(
         }
         if (!canStart) return false
 
+        val job = currentCoroutineContext()[Job]
+        if (job != null) runningJobs.update { it + (clientMessageId to job) }
+
         return try {
+            if (_tasks.value[clientMessageId]?.status == MediaOutboxStatus.Cancelled) return false
             uploadSemaphore.withPermit {
                 executeTaskUpload(clientMessageId)
             }
         } finally {
-            inFlightTasksMutex.withLock {
-                inFlightTaskIds.remove(clientMessageId)
+            runningJobs.update { jobs ->
+                if (jobs[clientMessageId] === job) jobs - clientMessageId else jobs
+            }
+            withContext(NonCancellable) {
+                inFlightTasksMutex.withLock {
+                    inFlightTaskIds.remove(clientMessageId)
+                }
             }
         }
     }
@@ -370,9 +388,13 @@ class MediaOutboxEngine(
             handleFailure(clientMessageId, currentTask, "Local media file does not exist or unreadable: ${currentTask.filePath}")
             return false
         }
-        val resolvedSizeBytes = if (currentTask.sizeBytes > 0L) currentTask.sizeBytes else fileReader.length.coerceAtLeast(1L)
+        val resolvedSizeBytes = fileReader.length.takeIf { fileReader.exists && it > 0L }
+            ?: currentTask.sizeBytes.coerceAtLeast(1L)
 
-        val presignResult = runCatching {
+        val previouslyUploaded = currentTask.remoteMediaUrl != null && currentTask.mediaObjectKey != null
+        val presignResult = if (previouslyUploaded) {
+            CreateUploadPresignResponse.Success("", currentTask.remoteMediaUrl!!, currentTask.mediaObjectKey!!, 0, 0)
+        } else runCatching {
             uploadsApi.createPresign(
                 CreateUploadPresignData(
                     fileName = fileName,
@@ -382,6 +404,8 @@ class MediaOutboxEngine(
                 )
             )
         }.getOrNull()
+        currentCoroutineContext().ensureActive()
+        if (_tasks.value[clientMessageId]?.status == MediaOutboxStatus.Cancelled) return false
 
         val presign = when (presignResult) {
             is CreateUploadPresignResponse.Success -> presignResult
@@ -393,7 +417,7 @@ class MediaOutboxEngine(
 
         updateTaskStatus(clientMessageId, MediaOutboxStatus.Uploading, progress = 0.1f)
 
-        val uploadSuccess = runCatching {
+        val uploadSuccess = previouslyUploaded || runCatching {
             uploadsApi.uploadFilePath(
                 uploadUrl = presign.uploadUrl,
                 contentType = effectiveMime,
@@ -404,6 +428,8 @@ class MediaOutboxEngine(
                 }
             )
         }.getOrDefault(false)
+        currentCoroutineContext().ensureActive()
+        if (_tasks.value[clientMessageId]?.status == MediaOutboxStatus.Cancelled) return false
 
         if (!uploadSuccess) {
             handleFailure(clientMessageId, currentTask, "Chunked media upload failed")
@@ -415,15 +441,28 @@ class MediaOutboxEngine(
             map + (clientMessageId to t.copy(
                 remoteMediaUrl = presign.fileUrl,
                 mediaObjectKey = presign.objectKey,
+                sizeBytes = resolvedSizeBytes,
                 progress = 0.95f,
             ))
         }
 
-        localStore.updateOutboxMediaStage(
-            clientMessageId = clientMessageId,
-            uploadStage = DirectChatUploadStage.UPLOADING,
-            mediaUrl = presign.fileUrl,
-        )
+        var saved = false
+        repeat(50) {
+            if (!saved) {
+                saved = try {
+                    localStore.recordUploadedMedia(clientMessageId, presign.fileUrl, presign.objectKey, resolvedSizeBytes)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    false
+                }
+                if (!saved) delay(100)
+            }
+        }
+        if (!saved) {
+            handleFailure(clientMessageId, currentTask, "Could not persist uploaded media")
+            return false
+        }
 
         val api = chatsApi
         if (api == null || currentTask.conversationId <= 0L) {
@@ -447,6 +486,7 @@ class MediaOutboxEngine(
                 clientMessageId = clientMessageId,
                 deliveryStatus = MessageDeliveryStatus.SENT,
             )
+            pruneFinishedTasks()
             return true
         }
 
@@ -512,6 +552,8 @@ class MediaOutboxEngine(
                     }
                 }
             }.getOrNull()
+            currentCoroutineContext().ensureActive()
+            if (_tasks.value[clientMessageId]?.status == MediaOutboxStatus.Cancelled) return false
 
             val isSuccess = when (sendResult) {
                 is ChatsSendMessageResponse.Success -> true
@@ -554,23 +596,29 @@ class MediaOutboxEngine(
                 clientMessageId = clientMessageId,
                 deliveryStatus = MessageDeliveryStatus.SENT,
             )
+            pruneFinishedTasks()
             return true
         }
 
-        // Альбом: синхронизация и единая отправка через sendAlbumMessage (BUG 3, BUG 4)
-        return albumMutex.withLock {
-            val currentMap = _tasks.value
-            val albumTasks = currentMap.values.filter { it.groupId == targetGroupId }
-            val allUploaded = albumTasks.isNotEmpty() && albumTasks.all { it.remoteMediaUrl != null || it.status == MediaOutboxStatus.Sent }
-            if (!allUploaded) {
-                // Другие элементы альбома еще загружаются параллельно в S3
-                return@withLock true
-            }
+        val albumTasks = _tasks.value.values.filter { it.groupId == targetGroupId }
+        if (albumTasks.all { it.status == MediaOutboxStatus.Sent }) return true
+        val expectedSize = expectedAlbumSizes.value[targetGroupId]
+        if (expectedSize == null) {
+            handleFailure(clientMessageId, currentTask, "Album size is unavailable; cannot safely send a partial album")
+            return false
+        }
+        if (albumTasks.size != expectedSize || albumTasks.any {
+                it.remoteMediaUrl == null || it.status == MediaOutboxStatus.Cancelled
+            }) return true
 
-            val unsentTasks = albumTasks.filter { it.status != MediaOutboxStatus.Sent }
-            if (unsentTasks.isEmpty()) {
-                return@withLock true
-            }
+        // Only the last upload needs to submit this album. Other albums proceed independently.
+        while (true) {
+            val sending = sendingAlbums.value
+            if (targetGroupId in sending) return true
+            if (sendingAlbums.compareAndSet(sending, sending + targetGroupId)) break
+        }
+        try {
+            if (targetGroupId !in expectedAlbumSizes.value) return true
 
             val sortedTasks = albumTasks.sortedBy { it.position }
             val albumItems = sortedTasks.map { t ->
@@ -604,7 +652,7 @@ class MediaOutboxEngine(
 
             if (!isAlbumSuccess) {
                 handleFailure(clientMessageId, currentTask, "ChatsApi sendAlbumMessage failed")
-                return@withLock false
+                return false
             }
 
             val serverMessages = when (albumResponse) {
@@ -612,10 +660,15 @@ class MediaOutboxEngine(
                 is me.floow.domain.api.models.ChatsSendAlbumMessageResponse.Conflict -> albumResponse.existingMessages
                 else -> emptyList()
             }
+            if (serverMessages.size != sortedTasks.size ||
+                serverMessages.mapNotNull { it.clientMessageId }.toSet() != sortedTasks.map { it.clientMessageId }.toSet()) {
+                handleFailure(clientMessageId, currentTask, "Album confirmation does not match its contents")
+                return false
+            }
             val messagesByClient = serverMessages.associateBy { it.clientMessageId }
 
-            for ((idx, t) in sortedTasks.withIndex()) {
-                val serverItem = messagesByClient[t.clientMessageId] ?: serverMessages.getOrNull(idx)
+            for (t in sortedTasks) {
+                val serverItem = messagesByClient[t.clientMessageId]
                 val directMsg = serverItem?.toDirectChatMessage()
                 if (directMsg != null) {
                     localStore.markOutgoingSent(t.clientMessageId, directMsg)
@@ -639,15 +692,40 @@ class MediaOutboxEngine(
                     ))
                 }
             }
-            true
+            expectedAlbumSizes.update { it - targetGroupId }
+            pruneFinishedTasks()
+            return true
+        } finally {
+            sendingAlbums.update { it - targetGroupId }
+        }
+    }
+
+    // Keep a small replay window for UI collectors. Never evict active or retryable work.
+    private fun pruneFinishedTasks() {
+        _tasks.update { tasks ->
+            val finished = tasks.values.filter {
+                it.status == MediaOutboxStatus.Sent || it.status == MediaOutboxStatus.Cancelled
+            }
+            if (finished.size <= RECENT_TERMINAL_TASKS) tasks
+            else tasks - finished.dropLast(RECENT_TERMINAL_TASKS).map { it.clientMessageId }.toSet()
         }
     }
 
     fun cancel(clientMessageId: String) {
+        cancelledTaskIds.update { ids ->
+            if (ids.size < RECENT_CANCELLATIONS) ids + clientMessageId
+            else ids.drop(1).toSet() + clientMessageId
+        }
         _tasks.update { map ->
             val t = map[clientMessageId] ?: return@update map
             map + (clientMessageId to t.copy(status = MediaOutboxStatus.Cancelled))
         }
+        val group = _tasks.value[clientMessageId]?.groupId
+        if (group != null && _tasks.value.values.none { it.groupId == group && it.status != MediaOutboxStatus.Cancelled }) {
+            expectedAlbumSizes.update { it - group }
+        }
+        pruneFinishedTasks()
+        runningJobs.value[clientMessageId]?.cancel()
         scope.launch(dispatcher) {
             localStore.cancelOutgoing(
                 conversationId = -1,
@@ -657,6 +735,7 @@ class MediaOutboxEngine(
     }
 
     fun retry(clientMessageId: String) {
+        if (clientMessageId in cancelledTaskIds.value) return
         val task = _tasks.value[clientMessageId]
         if (task != null) {
             _tasks.update { map ->
@@ -678,6 +757,7 @@ class MediaOutboxEngine(
         task: MediaOutboxTask,
         errorMessage: String
     ) {
+        if (_tasks.value[clientMessageId]?.status == MediaOutboxStatus.Cancelled) return
         val nextAttempt = task.attemptCount + 1
         val hasExceededRetries = nextAttempt >= maxRetries
 
@@ -716,6 +796,7 @@ class MediaOutboxEngine(
     private fun updateTaskStatus(clientMessageId: String, status: MediaOutboxStatus, progress: Float) {
         _tasks.update { map ->
             val t = map[clientMessageId] ?: return@update map
+            if (t.status == MediaOutboxStatus.Cancelled) return@update map
             map + (clientMessageId to t.copy(status = status, progress = progress))
         }
     }
@@ -723,242 +804,9 @@ class MediaOutboxEngine(
     private fun updateTaskProgress(clientMessageId: String, progress: Float) {
         _tasks.update { map ->
             val t = map[clientMessageId] ?: return@update map
+            if (t.status == MediaOutboxStatus.Cancelled) return@update map
             map + (clientMessageId to t.copy(progress = progress.coerceIn(0f, 1f)))
         }
-    }
-
-    fun cancelPost(localPostId: String) {
-        scope.launch(dispatcher) {
-            val job = postMutex.withLock { postJobsByLocalPostId.remove(localPostId) }
-            job?.cancel()
-
-            val store = pendingPostsLocalStore ?: return@launch
-            val media = pendingPostMediaStore ?: return@launch
-            val pending = store.getByLocalPostId(localPostId) ?: return@launch
-            store.delete(pending.commandId)
-            media.deleteStaged(pending.commandId)
-        }
-    }
-
-    fun retryPost(localPostId: String) {
-        scope.launch(dispatcher) {
-            val store = pendingPostsLocalStore ?: return@launch
-            val pending = store.getByLocalPostId(localPostId)
-                ?: store.getByRemotePostId(localPostId)
-                ?: return@launch
-            val now = me.floow.domain.utils.currentTimeMillis()
-            store.retry(commandId = pending.commandId, nextRetryAt = now, updatedAt = now)
-            syncPosts()
-        }
-    }
-
-    fun syncPosts() {
-        val store = pendingPostsLocalStore ?: return
-        val postsRepo = postsRepository ?: return
-        val uploadsRepo = uploadsRepository ?: return
-        val postsStore = postsLocalStore ?: return
-        val mediaStore = pendingPostMediaStore ?: return
-
-        scope.launch(dispatcher) {
-            val now = me.floow.domain.utils.currentTimeMillis()
-            val dueCommands = runCatching { store.getDueCommands(now) }.getOrDefault(emptyList())
-            for (command in dueCommands) {
-                val localId = command.localPostId
-                val shouldSkip = postMutex.withLock {
-                    val existingJob = postJobsByLocalPostId[localId]
-                    existingJob != null && existingJob.isActive
-                }
-                if (shouldSkip) continue
-
-                val job = launch {
-                    when (command.type) {
-                        PendingPostMutationType.CREATE -> processPostCreate(command, store, postsRepo, uploadsRepo, postsStore, mediaStore)
-                        PendingPostMutationType.UPDATE -> processPostUpdate(command, store, postsRepo, uploadsRepo, postsStore, mediaStore)
-                        PendingPostMutationType.DELETE -> Unit
-                    }
-                }
-                postMutex.withLock {
-                    postJobsByLocalPostId[localId] = job
-                }
-                job.invokeOnCompletion {
-                    scope.launch(dispatcher) {
-                        postMutex.withLock {
-                            if (postJobsByLocalPostId[localId] === job) {
-                                postJobsByLocalPostId.remove(localId)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private suspend fun processPostCreate(
-        command: PendingPostMutation,
-        pendingStore: PendingPostsLocalStore,
-        postsRepository: PostsRepository,
-        uploadsRepository: UploadsRepository,
-        postsLocalStore: PostsLocalStore,
-        mediaStore: PendingPostMediaStore,
-    ) {
-        val payload = ensureRemotePayload(command, pendingStore, uploadsRepository, mediaStore)
-            ?: return failPost(command, pendingStore, "Failed to upload staged media")
-        val category = command.category ?: return failPost(command, pendingStore, "Missing category")
-        val now = me.floow.domain.utils.currentTimeMillis()
-        pendingStore.markState(command.commandId, PendingPostMutationState.SYNCING, now)
-        val response = postsRepository.createPost(
-            CreatePostData(
-                imageUrls = payload.entries.mapNotNull(PendingPostImageEntry::remoteUrl),
-                description = command.description,
-                category = category,
-                idempotencyKey = command.clientMutationId,
-            )
-        )
-        when (response) {
-            is UpdateDataResponse.Success -> {
-                val post = response.post
-                if (post != null) {
-                    postsLocalStore.upsertPost(
-                        userId = "me",
-                        post = post,
-                        updatedAt = me.floow.domain.utils.currentTimeMillis(),
-                    )
-                }
-                pendingStore.delete(command.commandId)
-                mediaStore.deleteStaged(command.commandId)
-            }
-            is UpdateDataResponse.Failure -> failPost(
-                command = command,
-                pendingStore = pendingStore,
-                error = response.message ?: "Не удалось отправить пост",
-            )
-        }
-    }
-
-    private suspend fun processPostUpdate(
-        command: PendingPostMutation,
-        pendingStore: PendingPostsLocalStore,
-        postsRepository: PostsRepository,
-        uploadsRepository: UploadsRepository,
-        postsLocalStore: PostsLocalStore,
-        mediaStore: PendingPostMediaStore,
-    ) {
-        val remotePostId = command.remotePostId ?: return failPost(command, pendingStore, "Missing remote post id")
-        val payload = ensureRemotePayload(command, pendingStore, uploadsRepository, mediaStore)
-            ?: return failPost(command, pendingStore, "Failed to upload staged media")
-        val now = me.floow.domain.utils.currentTimeMillis()
-        pendingStore.markState(command.commandId, PendingPostMutationState.SYNCING, now)
-        val response = postsRepository.updatePost(
-            postId = remotePostId,
-            description = command.description,
-            imageUrls = payload.entries.mapNotNull(PendingPostImageEntry::remoteUrl),
-            category = command.category,
-        )
-        when (response) {
-            is UpdateDataResponse.Success -> {
-                val post = response.post
-                if (post != null) {
-                    postsLocalStore.upsertPost(
-                        userId = "me",
-                        post = post,
-                        updatedAt = me.floow.domain.utils.currentTimeMillis(),
-                    )
-                }
-                pendingStore.delete(command.commandId)
-                mediaStore.deleteStaged(command.commandId)
-            }
-            is UpdateDataResponse.Failure -> failPost(
-                command = command,
-                pendingStore = pendingStore,
-                error = response.message ?: "Не удалось сохранить изменения",
-            )
-        }
-    }
-
-    private suspend fun ensureRemotePayload(
-        command: PendingPostMutation,
-        pendingStore: PendingPostsLocalStore,
-        uploadsRepository: UploadsRepository,
-        mediaStore: PendingPostMediaStore,
-    ): PendingPostImagePayload? {
-        val currentPayload = decodeImagePayload(command.imagePayloadJson)
-        if (currentPayload.entries.none { it.kind == PendingPostImageEntryKind.STAGED }) {
-            return currentPayload
-        }
-        val stagedMedia = decodeStagedMedia(command.stagedMediaJson)
-        val stagedById = stagedMedia.associateBy(PendingPostStagedMedia::id)
-        val uploadData = currentPayload.entries.mapNotNull { entry ->
-            if (entry.kind != PendingPostImageEntryKind.STAGED) return@mapNotNull null
-            val media = stagedById[entry.stagedMediaId] ?: return null
-            mediaStore.readUploadData(media)
-        }
-        if (uploadData.size != currentPayload.entries.count { it.kind == PendingPostImageEntryKind.STAGED }) {
-            return null
-        }
-        val now = me.floow.domain.utils.currentTimeMillis()
-        pendingStore.markState(command.commandId, PendingPostMutationState.UPLOADING, now)
-        val uploadedUrls = when (
-            val result = uploadsRepository.uploadImages(
-                data = uploadData,
-                kind = "post",
-                onProgress = null,
-            )
-        ) {
-            is GetDataResponse.Success -> result.data
-            is GetDataResponse.Error -> return null
-        }
-        val uploadedIterator = uploadedUrls.iterator()
-        val nextPayload = PendingPostImagePayload(
-            entries = currentPayload.entries.map { entry ->
-                if (entry.kind == PendingPostImageEntryKind.REMOTE) {
-                    entry
-                } else {
-                    PendingPostImageEntry(
-                        kind = PendingPostImageEntryKind.REMOTE,
-                        remoteUrl = uploadedIterator.next(),
-                    )
-                }
-            }
-        )
-        pendingStore.updateUploadedPayload(
-            commandId = command.commandId,
-            imagePayloadJson = json.encodeToString(PendingPostImagePayload.serializer(), nextPayload),
-            updatedAt = me.floow.domain.utils.currentTimeMillis(),
-        )
-        return nextPayload
-    }
-
-    private fun decodeImagePayload(rawJson: String?): PendingPostImagePayload {
-        if (rawJson.isNullOrBlank()) return PendingPostImagePayload()
-        return runCatching {
-            json.decodeFromString(PendingPostImagePayload.serializer(), rawJson)
-        }.getOrDefault(PendingPostImagePayload())
-    }
-
-    private fun decodeStagedMedia(rawJson: String?): List<PendingPostStagedMedia> {
-        if (rawJson.isNullOrBlank()) return emptyList()
-        return runCatching {
-            json.decodeFromString(
-                kotlinx.serialization.builtins.ListSerializer(PendingPostStagedMedia.serializer()),
-                rawJson
-            )
-        }.getOrDefault(emptyList())
-    }
-
-    private suspend fun failPost(
-        command: PendingPostMutation,
-        pendingStore: PendingPostsLocalStore,
-        error: String,
-    ) {
-        val now = me.floow.domain.utils.currentTimeMillis()
-        val nextRetryAt = now + 10_000L
-        pendingStore.markFailed(
-            commandId = command.commandId,
-            error = error,
-            retryCount = command.retryCount + 1,
-            nextRetryAt = nextRetryAt,
-            updatedAt = now,
-        )
     }
 
     private fun resolveMimeType(filePath: String, defaultMime: String? = null): String {
@@ -1009,6 +857,7 @@ private fun me.floow.domain.api.models.ChatMessageItem.toDirectChatMessage(): me
         clientMessageId = clientMessageId,
         replyToMessageId = replyToMessageId,
         replyToMessageText = replyToMessageText,
+		forwardedFrom = forwardedFrom,
         isPinned = isPinned,
         pinnedAt = pinnedAt,
         pinnedByUserId = pinnedByUserId,

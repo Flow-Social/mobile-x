@@ -1,5 +1,7 @@
 package me.floow.app.ui.components
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
@@ -15,6 +17,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -35,6 +38,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -99,7 +104,7 @@ fun FlowBottomBar(
 ) {
     val selectedColor = Color.White
     val unselectedColor = Color.White.copy(alpha = 0.3f)
-    val iconSize = 24.dp
+    val iconSize = FlowIconSize.Navigation
 
     Box(
         modifier = modifier
@@ -110,8 +115,10 @@ fun FlowBottomBar(
             NavigationBar(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .height(80.dp)
                     .padding(horizontal = 16.dp),
                 containerColor = Color.Black,
+                windowInsets = WindowInsets(0.dp),
                 tonalElevation = 0.dp
             ) {
                 navigationItems.forEach { item ->
@@ -444,6 +451,41 @@ private fun AnimatedProfileIcon(
                     rotationZ = iconRotation,
                     translationY = iconLift
                 )
+        )
+    }
+}
+
+@Preview
+@Composable
+private fun FlowBottomBarFeedPreview() {
+    FlowPreview(darkTheme = false) {
+        FlowBottomBar(
+            selectedTab = MainTab.Feed,
+            onTabSelected = {},
+        )
+    }
+}
+
+@Preview
+@Composable
+private fun FlowBottomBarChatsDarkPreview() {
+    FlowPreview(darkTheme = true) {
+        FlowBottomBar(
+            selectedTab = MainTab.Chats,
+            onTabSelected = {},
+            chatsUnreadCount = 4,
+        )
+    }
+}
+
+@Preview
+@Composable
+private fun FlowBottomBarFeedUndoDarkPreview() {
+    FlowPreview(darkTheme = true) {
+        FlowBottomBar(
+            selectedTab = MainTab.Feed,
+            onTabSelected = {},
+            feedUndoEnabled = true,
         )
     }
 }

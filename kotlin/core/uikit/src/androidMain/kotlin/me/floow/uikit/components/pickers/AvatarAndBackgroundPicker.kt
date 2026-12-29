@@ -23,11 +23,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import me.floow.uikit.R
 import me.floow.uikit.theme.ElevanagonShape
 import me.floow.uikit.theme.LocalTypography
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 
 @Composable
 fun AvatarAndBackgroundPicker(
@@ -124,5 +125,27 @@ private fun Modifier.setBackgroundBoxImage(backgroundImagePainter: Painter?): Mo
 @Preview
 @Composable
 fun AvatarAndBackgroundPickerPreview() {
-	AvatarAndBackgroundPicker(null, null, {}, {}, Modifier.fillMaxWidth())
+	FlowPreview(darkTheme = false) {
+		AvatarAndBackgroundPicker(
+			avatarImagePainter = null,
+			backgroundImagePainter = null,
+			onAvatarPickerClick = {},
+			onBackgroundPickerClick = {},
+			modifier = Modifier.fillMaxWidth()
+		)
+	}
+}
+
+@Preview
+@Composable
+fun AvatarAndBackgroundPickerDarkPreview() {
+	FlowPreview(darkTheme = true) {
+		AvatarAndBackgroundPicker(
+			avatarImagePainter = null,
+			backgroundImagePainter = null,
+			onAvatarPickerClick = {},
+			onBackgroundPickerClick = {},
+			modifier = Modifier.fillMaxWidth()
+		)
+	}
 }

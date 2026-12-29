@@ -46,8 +46,13 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>me.floow.iosApp.posts</string>
+	</array>
 	<key>UIBackgroundModes</key>
 	<array>
+		<string>processing</string>
 		<string>audio</string>
 		<string>remote-notification</string>
 	</array>
@@ -55,6 +60,8 @@
 	<string>Flow требуется доступ к камере для съёмки видеокружочков и фото</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Flow требуется доступ к микрофону для записи голосовых сообщений и видеокружочков</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Flow сохраняет выбранные вами фотографии из чата в медиатеку.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Flow требуется доступ к галерее для выбора фотографий для постов и аватара</string>
 	<key>CFBundleURLTypes</key>

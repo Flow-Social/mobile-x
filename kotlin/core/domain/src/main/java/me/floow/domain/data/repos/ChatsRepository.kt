@@ -13,6 +13,9 @@ import me.floow.domain.models.DirectChatReadState
 import me.floow.domain.models.DirectChatRealtimeEvent
 
 interface ChatsRepository {
+    suspend fun forwardMessage(conversationId: Long, sourceId: Long, comment: Boolean, hideAuthor: Boolean, key: String): Boolean = false
+    suspend fun searchMessages(conversationId: Long, query: String, beforeId: Long?): DirectChatMessagesPage? = null
+
 	fun observeConversations(): Flow<List<DirectChatConversation>>
 
 	fun observeLocalReadStates(): Flow<Map<Long, DirectChatReadState>>

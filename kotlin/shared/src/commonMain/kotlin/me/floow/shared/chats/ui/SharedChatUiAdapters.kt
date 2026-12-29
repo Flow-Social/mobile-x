@@ -45,8 +45,14 @@ internal fun DirectChatScreenState.inputValue(): String = when (this) {
 	is DirectChatScreenState.Error -> ""
 }
 
+internal fun DirectChatScreenState.HasData.datedWindow(): List<DatedChatMessages> {
+	val window = historyUpperBound?.let { bound -> messages.filter { it.id in 1L..bound } } ?: messages
+	return window.toDatedChatMessages()
+}
+
 internal fun DirectChatScreenState.toSharedChatUiState(
 	selectionState: ChatSelectionState,
+	cachedWindow: List<DatedChatMessages>? = null,
 ): ChatScreenUiState {
 	return when (this) {
 		DirectChatScreenState.Loading -> ChatScreenUiState.Loading(
@@ -76,18 +82,13 @@ internal fun DirectChatScreenState.toSharedChatUiState(
 		)
 
 		is DirectChatScreenState.HasData -> {
-			val visibleWindow = historyUpperBound?.let { bound -> messages.filter { it.id in 1L..bound } } ?: messages
-            val datedMessages = visibleWindow.toDatedChatMessages()
-			val latestServerMessageId = messages.maxOfOrNull { message ->
-				message.id.takeIf { id -> id > 0L } ?: 0L
-			} ?: 0L
 			val resolvedPeerLastReadMessageId = if (header.isSavedMessages) {
-				maxOf(peerLastReadMessageId, latestServerMessageId)
+				maxOf(peerLastReadMessageId, messages.maxOfOrNull { it.id } ?: 0L, 0L)
 			} else {
 				peerLastReadMessageId
 			}
 			ChatScreenUiState.HasData(
-				messages = datedMessages,
+				messages = cachedWindow ?: datedWindow(),
 				chatInterlocutorId = header.peerUserId,
 				chatInterlocutorAvatarUrl = header.avatarUrl,
 				messageFieldValue = input,
@@ -96,11 +97,6 @@ internal fun DirectChatScreenState.toSharedChatUiState(
 				peerIsOnline = peerIsOnline,
 				peerLastSeenAtMillis = peerLastSeenAtMillis,
 				timelineSessionToken = conversationId,
-				initialViewport = directInitialViewport(
-					messages = datedMessages,
-					openAnchorMessageId = anchorRequestMessageId,
-					openAnchorOffsetPx = anchorRequestOffsetPx,
-				),
 				anchorRequest = anchorRequestMessageId?.let { messageId ->
 					ChatAnchorRequest(
 						messageId = messageId,
@@ -128,8 +124,10 @@ internal fun DirectChatScreenState.toSharedChatUiState(
 				scrollToBottomBadgeCount = scrollToBottomBadgeCount,
 				peerLastReadMessageId = resolvedPeerLastReadMessageId,
 				showUnreadIndicators = showUnreadIndicators && !header.isSavedMessages,
-				canLoadMore = canLoadMore,
+				canLoadMore = canLoadMore && pageLoadFailedAtOlderEdge == null,
 				isLoadingMore = isLoadingMore,
+				pageLoadingAtOlderEdge = pageLoadingAtOlderEdge,
+				pageLoadFailedAtOlderEdge = pageLoadFailedAtOlderEdge,
 				selectionState = selectionState,
 			)
 		}
@@ -168,11 +166,7 @@ internal fun RepliesScreenState.toSharedRepliesUiState(): ChatScreenUiState = wh
 		messageFieldValue = "",
 		chatInterlocutorName = "Ответы",
 		messageFieldReply = null,
-		timelineSessionToken = repliesTimelineSessionToken(
-			unreadCount = unreadCount,
-			openAnchorMessageId = openAnchorMessageId,
-			unreadBoundaryMessageId = unreadBoundaryMessageId,
-		),
+		timelineSessionToken = openAnchorMessageId ?: 0L,
 			initialViewport = repliesInitialViewport(
 				messages = items.toRepliesTimeline(),
 				openAnchorMessageId = openAnchorMessageId,
@@ -180,11 +174,7 @@ internal fun RepliesScreenState.toSharedRepliesUiState(): ChatScreenUiState = wh
 			anchorRequest = openAnchorMessageId?.let { messageId ->
 				ChatAnchorRequest(
 					messageId = messageId,
-					requestToken = repliesTimelineSessionToken(
-						unreadCount = unreadCount,
-						openAnchorMessageId = openAnchorMessageId,
-						unreadBoundaryMessageId = unreadBoundaryMessageId,
-					),
+					requestToken = messageId,
 					keepAnchored = true,
 				)
 		},
@@ -326,6 +316,7 @@ private fun ChatMessageItemModel.toChatMessage(): ChatMessage {
 	if (image != null) {
 		return ImageMessage(
 			id = id,
+			forwardedFrom = forwardedFrom,
 			uiKey = clientMessageId?.let { "cmid_$it" } ?: "msg_$id",
 			clientMessageId = clientMessageId,
 			messageText = imageCaption(),
@@ -358,6 +349,7 @@ private fun ChatMessageItemModel.toChatMessage(): ChatMessage {
 	if (videoCircle != null) {
 		return VideoCircleOutMessage(
 			id = id,
+			forwardedFrom = forwardedFrom,
 			uiKey = clientMessageId?.let { "cmid_$it" } ?: "msg_$id",
 			clientMessageId = clientMessageId,
 			messageText = text,
@@ -381,6 +373,7 @@ private fun ChatMessageItemModel.toChatMessage(): ChatMessage {
 	if (voice != null) {
 		return VoiceMessage(
 			id = id,
+			forwardedFrom = forwardedFrom,
 			uiKey = clientMessageId?.let { "cmid_$it" } ?: "msg_$id",
 			clientMessageId = clientMessageId,
 			messageText = text,
@@ -401,6 +394,7 @@ private fun ChatMessageItemModel.toChatMessage(): ChatMessage {
 	if (postPreview != null) {
 		return PostPreviewMessage(
 			id = id,
+			forwardedFrom = forwardedFrom,
 			uiKey = clientMessageId?.let { "cmid_$it" } ?: "msg_$id",
 			clientMessageId = clientMessageId,
 			messageText = text,
@@ -423,6 +417,7 @@ private fun ChatMessageItemModel.toChatMessage(): ChatMessage {
 	return when {
 		isOutgoing && replyToMessageId != null -> ReplyOutMessage(
 			id = id,
+			forwardedFrom = forwardedFrom,
 			uiKey = clientMessageId?.let { "cmid_$it" } ?: "msg_$id",
 			clientMessageId = clientMessageId,
 			messageText = text,
@@ -436,6 +431,7 @@ private fun ChatMessageItemModel.toChatMessage(): ChatMessage {
 
 		!isOutgoing && replyToMessageId != null -> ReplyInMessage(
 			id = id,
+			forwardedFrom = forwardedFrom,
 			uiKey = clientMessageId?.let { "cmid_$it" } ?: "msg_$id",
 			clientMessageId = clientMessageId,
 			messageText = text,
@@ -451,6 +447,7 @@ private fun ChatMessageItemModel.toChatMessage(): ChatMessage {
 
 		isOutgoing -> PrimaryOutMessage(
 			id = id,
+			forwardedFrom = forwardedFrom,
 			uiKey = clientMessageId?.let { "cmid_$it" } ?: "msg_$id",
 			clientMessageId = clientMessageId,
 			messageText = text,
@@ -462,6 +459,7 @@ private fun ChatMessageItemModel.toChatMessage(): ChatMessage {
 
 		else -> PrimaryInMessage(
 			id = id,
+			forwardedFrom = forwardedFrom,
 			uiKey = clientMessageId?.let { "cmid_$it" } ?: "msg_$id",
 			clientMessageId = clientMessageId,
 			messageText = text,
@@ -490,38 +488,6 @@ private fun repliesInitialViewport(
 	}
 }
 
-private fun directInitialViewport(
-	messages: List<DatedChatMessages>,
-	openAnchorMessageId: Long?,
-	openAnchorOffsetPx: Int,
-): ChatInitialViewport? {
-	return findNewestAtBottomMessageIndex(
-		messages = messages,
-		targetMessageId = openAnchorMessageId,
-	)?.let { itemIndex ->
-		ChatInitialViewport(
-			itemIndex = itemIndex,
-			itemScrollOffsetPx = openAnchorOffsetPx,
-		)
-	}
-}
-
-private fun findNewestAtBottomMessageIndex(
-	messages: List<DatedChatMessages>,
-	targetMessageId: Long?,
-): Int? {
-	val messageId = targetMessageId ?: return null
-	var flatIndex = 0
-	for (group in messages.asReversed()) {
-		for (message in group.messages.asReversed()) {
-			if (message.id == messageId) return flatIndex
-			flatIndex += 1
-		}
-		flatIndex += 1
-	}
-	return null
-}
-
 private fun findRepliesMessageIndex(
 	messages: List<DatedChatMessages>,
 	targetMessageId: Long?,
@@ -536,17 +502,6 @@ private fun findRepliesMessageIndex(
 		}
 	}
 	return null
-}
-
-private fun repliesTimelineSessionToken(
-	unreadCount: Int,
-	openAnchorMessageId: Long?,
-	unreadBoundaryMessageId: Long?,
-): Long {
-	var token = unreadCount.toLong()
-	token = token * 31 + (openAnchorMessageId ?: 0L)
-	token = token * 31 + (unreadBoundaryMessageId ?: 0L)
-	return token
 }
 
 private fun RepliesThreadItemModel.toChatMessage(): ChatMessage {

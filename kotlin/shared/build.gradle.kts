@@ -35,6 +35,7 @@ kotlin {
             implementation(compose.material3)
             implementation(compose.materialIconsExtended)
             implementation(compose.components.resources)
+            implementation(compose.components.uiToolingPreview)
             implementation(project(":feature:chatssearch"))
             implementation(project(":feature:comments"))
             implementation(project(":core:domain"))
@@ -100,7 +101,7 @@ kotlin {
 
 android {
     namespace = "me.floow.shared"
-    compileSdk = 35
+    compileSdk = 37
 
     defaultConfig {
         minSdk = 28
@@ -129,6 +130,7 @@ android {
 }
 
 dependencies {
+    debugImplementation(libs.androidx.ui.tooling)
     add("kspAndroid", libs.room.compiler)
     add("kspIosSimulatorArm64", libs.room.compiler)
     add("kspIosArm64", libs.room.compiler)

@@ -37,8 +37,11 @@ actual fun rememberCreatePostGalleryState(): CreatePostGalleryState {
     LaunchedEffect(hasPermission) {
         if (!hasPermission) return@LaunchedEffect
         isLoading = true
-        images = loadAndroidGalleryImages(context)
-        isLoading = false
+        try {
+            images = loadAndroidGalleryImages(context)
+        } finally {
+            isLoading = false
+        }
     }
 
     return remember(images, isLoading, hasPermission, permissionLauncher) {

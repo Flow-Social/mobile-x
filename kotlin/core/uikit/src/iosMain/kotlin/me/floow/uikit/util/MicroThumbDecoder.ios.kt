@@ -17,7 +17,7 @@ actual fun decodeAndBlurMicroThumb(bytes: ByteArray, blurRadius: Int): ImageBitm
             val skiaImage = Image.makeFromEncoded(bytes)
             val rawW = skiaImage.width
             val rawH = skiaImage.height
-            if (rawW <= 0 || rawH <= 0) {
+            if (rawW !in 1..256 || rawH !in 1..256) {
                 skiaImage.close()
                 return@runCatching null
             }

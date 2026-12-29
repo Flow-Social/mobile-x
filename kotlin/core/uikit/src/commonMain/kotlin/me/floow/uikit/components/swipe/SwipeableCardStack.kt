@@ -8,7 +8,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -30,6 +35,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 import kotlin.math.abs
 
 val LocalSwipeItemIndex = staticCompositionLocalOf { 0 }
@@ -434,3 +441,64 @@ private fun <T> GhostCard(
         }
     }
 }
+
+@Preview
+@Composable
+private fun SwipeableCardStackPreview() {
+    FlowPreview(darkTheme = false) {
+        Box(
+            modifier = Modifier.fillMaxWidth().height(400.dp).padding(16.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            SwipeableCardStack(
+                items = listOf("Карточка 1", "Карточка 2", "Карточка 3"),
+                onSwipe = { _, _ -> },
+            ) { item ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(16.dp))
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = item,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Preview
+@Composable
+private fun SwipeableCardStackDarkPreview() {
+    FlowPreview(darkTheme = true) {
+        Box(
+            modifier = Modifier.fillMaxWidth().height(400.dp).padding(16.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            SwipeableCardStack(
+                items = listOf("Карточка 1", "Карточка 2", "Карточка 3"),
+                onSwipe = { _, _ -> },
+            ) { item ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(16.dp))
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = item,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+

@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import me.floow.domain.paging.TimelinePagingPolicy
 
 class ChatsListStateHolder(
 	private val repository: ChatsListRepository,
@@ -70,6 +71,7 @@ class ChatsListStateHolder(
 			_state.value = ChatsScreenState.Loading
 		}
 		scope.launch {
+			try {
 			repository.refreshChats()
 				.onSuccess { chats ->
 					didNetworkRefresh = true
@@ -90,7 +92,15 @@ class ChatsListStateHolder(
 						_state.value = ChatsScreenState.Error
 					}
 				}
-			isLoading = false
+			} catch (cancelled: kotlinx.coroutines.CancellationException) {
+				throw cancelled
+			} catch (_: Exception) {
+				if (!hasLocalData && _state.value !is ChatsScreenState.HasData && _state.value !is ChatsScreenState.NoChats) {
+					_state.value = ChatsScreenState.Error
+				}
+			} finally {
+				isLoading = false
+			}
 		}
 	}
 
@@ -98,12 +108,16 @@ class ChatsListStateHolder(
 		load(force = true)
 	}
 
+	fun setVisiblePresencePeerIds(userIds: List<String>) {
+		repository.setVisiblePresencePeerIds(userIds)
+	}
+
 	fun loadMore() {
-		if (isLoadingMore) return
 		val current = _state.value as? ChatsScreenState.HasData ?: return
-		if (!current.hasMore || current.isLoadingMore) return
+		if (!TimelinePagingPolicy.canRequest(isLoadingMore || current.isLoadingMore, current.hasMore)) return
 		isLoadingMore = true
 		scope.launch {
+			try {
 			repository.loadMoreChats()
 				.onFailure {
 					val state = _state.value as? ChatsScreenState.HasData ?: return@onFailure
@@ -112,7 +126,14 @@ class ChatsListStateHolder(
 						loadMoreError = true,
 					)
 				}
-			isLoadingMore = false
+			} catch (cancelled: kotlinx.coroutines.CancellationException) {
+				throw cancelled
+			} catch (_: Exception) {
+				val state = _state.value as? ChatsScreenState.HasData
+				if (state != null) _state.value = state.copy(isLoadingMore = false, loadMoreError = true)
+			} finally {
+				isLoadingMore = false
+			}
 		}
 	}
 

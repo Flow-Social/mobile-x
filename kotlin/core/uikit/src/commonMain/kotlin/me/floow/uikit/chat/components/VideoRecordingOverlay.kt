@@ -1,5 +1,7 @@
 package me.floow.uikit.chat.components
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -66,6 +68,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import me.floow.uikit.chat.model.VideoRecordingMode
 import me.floow.uikit.chat.model.VideoRecordingState
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 
 private val FigmaCircleSize = 340.dp
 private const val FigmaOverlayHeightPx = 777f
@@ -306,10 +310,10 @@ private fun SwitchCameraButton(
         contentAlignment = Alignment.Center,
     ) {
         Icon(
-            imageVector = Icons.Filled.Cameraswitch,
+            imageVector = me.floow.assetboard.coreuikit.AssetIconsFilledCameraswitch,
             contentDescription = "switch camera",
             tint = Color.White,
-            modifier = Modifier.size(24.dp),
+            modifier = Modifier.size(FlowIconSize.Default),
         )
     }
 }
@@ -439,3 +443,43 @@ private fun FailedOverlay(
         }
     }
 }
+
+@Preview
+@Composable
+private fun VideoRecordingOverlayPreview() {
+    FlowPreview(darkTheme = false) {
+        VideoRecordingOverlay(
+            state = VideoRecordingState(
+                mode = VideoRecordingMode.Recording,
+                elapsedMs = 12_000L,
+                audioLevel = 0.5f,
+                isLocked = true,
+            ),
+            cameraPreview = {
+                Box(
+                    modifier = Modifier.fillMaxSize().background(Color.DarkGray)
+                )
+            },
+        )
+    }
+}
+
+@Preview
+@Composable
+private fun VideoRecordingOverlayDarkPreview() {
+    FlowPreview(darkTheme = true) {
+        VideoRecordingOverlay(
+            state = VideoRecordingState(
+                mode = VideoRecordingMode.Preview,
+                elapsedMs = 25_000L,
+                recordedDurationMs = 25_000L,
+            ),
+            videoPreview = {
+                Box(
+                    modifier = Modifier.fillMaxSize().background(Color.DarkGray)
+                )
+            },
+        )
+    }
+}
+

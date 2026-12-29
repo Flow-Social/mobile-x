@@ -15,6 +15,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 
 @Composable
 fun VideoRecordRing(
@@ -57,5 +59,29 @@ fun VideoRecordRing(
                 style = Stroke(width = strokeW, cap = StrokeCap.Round),
             )
         }
+    }
+}
+
+@Preview
+@Composable
+private fun VideoRecordRingPreview() {
+    FlowPreview(darkTheme = false) {
+        VideoRecordRing(
+            progress = 0.65f,
+            circleSize = 180.dp,
+            progressColor = Color(0xFF007AFF)
+        )
+    }
+}
+
+@Preview
+@Composable
+private fun VideoRecordRingDarkPreview() {
+    FlowPreview(darkTheme = true) {
+        VideoRecordRing(
+            progress = 0.3f,
+            circleSize = 180.dp,
+            progressColor = Color(0xFF007AFF)
+        )
     }
 }

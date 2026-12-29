@@ -299,10 +299,16 @@ class ChatMediaController(
 		if (enqueueOutbox) {
 			conversationId?.takeIf { it > 0L }?.let { activeConversationId ->
 				scope.launch {
-					repository.storeOptimisticOutgoingMessage(activeConversationId, header, message)
-				}
-				val fileReader = PlatformFileReader(videoPath)
-				mediaOutboxEngine?.enqueue(
+					if (repository.storeOptimisticOutgoingMessage(activeConversationId, header, message).isFailure) {
+						markLocalVideoCircleFailed(clientMessageId)
+						return@launch
+					}
+					if (timelineReducer.isCancelledClientMessageId(clientMessageId)) {
+						repository.deleteLocalMessageByClientMessageId(activeConversationId, clientMessageId)
+						return@launch
+					}
+					val fileReader = PlatformFileReader(videoPath)
+					mediaOutboxEngine?.enqueue(
 					clientMessageId = clientMessageId,
 					conversationId = activeConversationId,
 					filePath = videoPath,
@@ -313,7 +319,8 @@ class ChatMediaController(
 					height = if (clip.height > 0) clip.height else 480,
 					thumbnailUrl = clip.thumbnailPath,
                     replyToMessageId = message.replyToMessageId,
-				)
+					)
+				}
 			}
 		}
 		stateFlow.update { state ->
@@ -364,11 +371,6 @@ class ChatMediaController(
 				else -> null
 			}
 			val updatedMsg = localVideoCircleMessages[clientMessageId]
-			if (header != null && updatedMsg != null) {
-				scope.launch {
-					repository.storeOptimisticOutgoingMessage(activeConversationId, header, updatedMsg)
-				}
-			}
 			scope.launch {
 				var fileReader = PlatformFileReader(clip.path)
 				var attempts = 0
@@ -377,7 +379,16 @@ class ChatMediaController(
 					fileReader = PlatformFileReader(clip.path)
 					attempts++
 				}
-				val finalLength = fileReader.length.coerceAtLeast(1L)
+				if (header == null || updatedMsg == null || !fileReader.exists || fileReader.length <= 0L ||
+					repository.storeOptimisticOutgoingMessage(activeConversationId, header, updatedMsg).isFailure) {
+					markLocalVideoCircleFailed(clientMessageId)
+					return@launch
+				}
+				if (timelineReducer.isCancelledClientMessageId(clientMessageId)) {
+					repository.deleteLocalMessageByClientMessageId(activeConversationId, clientMessageId)
+					return@launch
+				}
+				val finalLength = fileReader.length
 				mediaOutboxEngine?.enqueue(
 					clientMessageId = clientMessageId,
 					conversationId = activeConversationId,
@@ -460,9 +471,11 @@ class ChatMediaController(
 				val fileReader = PlatformFileReader(localPath)
 				if (fileReader.exists && fileReader.length > 0L) {
 					scope.launch {
-						repository.storeOptimisticOutgoingMessage(conversationId, header, message)
-					}
-					mediaOutboxEngine?.enqueue(
+						if (repository.storeOptimisticOutgoingMessage(conversationId, header, message).isFailure) {
+							markLocalVideoCircleFailed(clientMessageId)
+							return@launch
+						}
+						mediaOutboxEngine?.enqueue(
 						clientMessageId = clientMessageId,
 						conversationId = conversationId,
 						filePath = localPath,
@@ -472,7 +485,8 @@ class ChatMediaController(
 						width = if (content.width > 0) content.width else 480,
 						height = if (content.height > 0) content.height else 480,
                         replyToMessageId = message.replyToMessageId,
-					)
+						)
+					}
 				}
 			}
 		}
@@ -563,9 +577,15 @@ class ChatMediaController(
 		localVoiceMessages[clientMessageId] = message
 		conversationId?.takeIf { it > 0L }?.let { activeConversationId ->
 			scope.launch(start = CoroutineStart.UNDISPATCHED) {
-				repository.storeOptimisticOutgoingMessage(activeConversationId, header, message)
-			}
-			mediaOutboxEngine?.enqueue(
+				if (repository.storeOptimisticOutgoingMessage(activeConversationId, header, message).isFailure) {
+					markLocalVoiceFailed(clientMessageId)
+					return@launch
+				}
+				if (timelineReducer.isCancelledClientMessageId(clientMessageId)) {
+					repository.deleteLocalMessageByClientMessageId(activeConversationId, clientMessageId)
+					return@launch
+				}
+				mediaOutboxEngine?.enqueue(
 				clientMessageId = clientMessageId,
 				conversationId = activeConversationId,
 				filePath = voicePath,
@@ -573,7 +593,8 @@ class ChatMediaController(
 				durationMs = clip.durationMs,
 				waveform = clip.waveform,
                 replyToMessageId = message.replyToMessageId,
-			)
+				)
+			}
 		}
 		stateFlow.update { state ->
 			when (state) {
@@ -606,6 +627,9 @@ class ChatMediaController(
 		replyToMessageId: Long? = null,
 		enqueueOutbox: Boolean = true,
 	): List<String> {
+		if (!groupId.isNullOrBlank() && items.size > 1) {
+			mediaOutboxEngine?.registerAlbum(groupId, items.size)
+		}
 		if (items.isEmpty()) return emptyList()
 		val current = stateFlow.value
         val draft = (current as? DirectChatScreenState.HasData)?.replyDraft
@@ -767,18 +791,6 @@ class ChatMediaController(
 				state.copy(messages = timelineReducer.upsertMessage(state.messages, updatedMessage))
 			} else state
 		}
-		activeConversationIdOrNull()?.let { conversationId ->
-			val header = when (val s = stateFlow.value) {
-				is DirectChatScreenState.HasData -> s.header
-				is DirectChatScreenState.NoMessages -> s.header
-				else -> null
-			}
-			if (header != null) {
-				scope.launch {
-					repository.storeOptimisticOutgoingMessage(conversationId, header, updatedMessage)
-				}
-			}
-		}
 	}
 
 	fun enqueuePreparedImageOutbox(
@@ -793,7 +805,23 @@ class ChatMediaController(
 		thumbnailUrl: String? = null,
 	) {
 		val conversationId = activeConversationIdOrNull() ?: return
-		mediaOutboxEngine?.enqueue(
+		val header = when (val state = stateFlow.value) {
+			is DirectChatScreenState.HasData -> state.header
+			is DirectChatScreenState.NoMessages -> state.header
+			else -> return
+		}
+		val message = localImageMessages[clientMessageId] ?: return
+		scope.launch {
+			val stored = repository.storeOptimisticOutgoingMessage(conversationId, header, message)
+			if (stored.isFailure) {
+				markLocalImageFailed(clientMessageId)
+				return@launch
+			}
+			if (timelineReducer.isCancelledClientMessageId(clientMessageId)) {
+				repository.deleteLocalMessageByClientMessageId(conversationId, clientMessageId)
+				return@launch
+			}
+			mediaOutboxEngine?.enqueue(
 			clientMessageId = clientMessageId,
 			conversationId = conversationId,
 			filePath = filePath,
@@ -805,7 +833,8 @@ class ChatMediaController(
 			position = position,
 			replyToMessageId = replyToMessageId,
 			thumbnailUrl = thumbnailUrl,
-		)
+			)
+		}
 	}
 
 	fun resolveLocalImageSent(

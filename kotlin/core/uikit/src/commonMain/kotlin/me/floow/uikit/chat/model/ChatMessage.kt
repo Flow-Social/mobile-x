@@ -41,6 +41,7 @@ data class ChatQuote(val messageId: Long, val preview: String) {
 
 @Immutable
 sealed interface ChatMessage {
+    val forwardedFrom: String? get() = null
     val quote: ChatQuote? get() = null
 	val uiKey: String
 	val id: Long
@@ -70,6 +71,7 @@ data class PrimaryOutMessage(
 	override val messageText: String,
 	override val createdAtMillis: Long,
 	override val isPinned: Boolean = false,
+	override val forwardedFrom: String? = null,
 	override val authorName: String? = null,
 	override val authorUsername: String? = null,
 	override val authorAvatarUrl: String? = null,
@@ -87,6 +89,7 @@ data class ReplyOutMessage(
 	override val replyMessageId: Long,
 	override val replyMessageText: String,
 	override val isPinned: Boolean = false,
+	override val forwardedFrom: String? = null,
 	override val authorName: String? = null,
 	override val authorUsername: String? = null,
 	override val authorAvatarUrl: String? = null,
@@ -102,6 +105,7 @@ data class PrimaryInMessage(
 	override val messageText: String,
 	override val createdAtMillis: Long,
 	override val isPinned: Boolean = false,
+	override val forwardedFrom: String? = null,
 	override val authorName: String? = null,
 	override val authorUsername: String? = null,
 	override val authorAvatarUrl: String? = null,
@@ -119,6 +123,7 @@ data class ReplyInMessage(
 	override val messageText: String,
 	override val createdAtMillis: Long,
 	override val isPinned: Boolean = false,
+	override val forwardedFrom: String? = null,
 	override val authorName: String? = null,
 	override val authorUsername: String? = null,
 	override val authorAvatarUrl: String? = null,
@@ -143,6 +148,7 @@ data class VideoCircleOutMessage(
 	override val createdAtMillis: Long,
 	val isOutgoing: Boolean = true,
 	override val isPinned: Boolean = false,
+	override val forwardedFrom: String? = null,
 	override val authorName: String? = null,
 	override val authorUsername: String? = null,
 	override val authorAvatarUrl: String? = null,
@@ -158,7 +164,7 @@ data class VideoCircleOutMessage(
     override val quote: ChatQuote? = null,
 ) : ChatMessage {
 	/** Returns the best available playable source (remote preferred, falls back to local). */
-	val playableSource: String? get() = remoteVideoUrl?.takeIf(String::isNotBlank) ?: localVideoPath
+	val playableSource: String? get() = localVideoPath?.takeIf { me.floow.uikit.chat.components.platformChatFileExists(it) } ?: remoteVideoUrl?.takeIf(String::isNotBlank)
 }
 
 @Immutable
@@ -170,6 +176,7 @@ data class VoiceMessage(
 	override val createdAtMillis: Long,
 	val isOutgoing: Boolean = true,
 	override val isPinned: Boolean = false,
+	override val forwardedFrom: String? = null,
 	override val authorName: String? = null,
 	override val authorUsername: String? = null,
 	override val authorAvatarUrl: String? = null,
@@ -181,7 +188,7 @@ data class VoiceMessage(
 	val uploadStatus: VideoCircleUploadStatus = VideoCircleUploadStatus.Uploaded,
     override val quote: ChatQuote? = null,
 ) : ChatMessage {
-	val playableSource: String? get() = remoteAudioUrl ?: localAudioPath
+	val playableSource: String? get() = localAudioPath?.takeIf { me.floow.uikit.chat.components.platformChatFileExists(it) } ?: remoteAudioUrl
 }
 
 @Immutable
@@ -196,6 +203,7 @@ data class PostPreviewMessage(
 	override val authorAvatarUrl: String?,
 	override val authorAvatarThumb: String? = null,
 	override val isPinned: Boolean = false,
+	override val forwardedFrom: String? = null,
 	override val authorName: String? = null,
 	override val authorUsername: String? = null,
 	override val deliveryStatus: ChatMessageDeliveryStatus = ChatMessageDeliveryStatus.SENT,
@@ -233,6 +241,7 @@ data class ImageMessage(
 	override val createdAtMillis: Long,
 	val isOutgoing: Boolean = true,
 	override val isPinned: Boolean = false,
+	override val forwardedFrom: String? = null,
 	override val authorName: String? = null,
 	override val authorUsername: String? = null,
 	override val authorAvatarUrl: String? = null,

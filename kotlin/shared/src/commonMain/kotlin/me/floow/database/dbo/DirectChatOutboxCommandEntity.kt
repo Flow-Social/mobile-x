@@ -41,6 +41,8 @@ data class DirectChatOutboxCommandEntity(
 	val localFilePath: String? = null,
 	@ColumnInfo(name = "media_url")
 	val mediaUrl: String? = null,
+	@ColumnInfo(name = "media_object_key")
+	val mediaObjectKey: String? = null,
 	@ColumnInfo(name = "media_thumbnail_url")
 	val mediaThumbnailUrl: String? = null,
 	@ColumnInfo(name = "media_mime_type")

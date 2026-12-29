@@ -1,5 +1,7 @@
 package me.floow.shared.profile.ui.settings
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -34,6 +36,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,9 +49,59 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import me.floow.shared.chats.ui.PlatformBackHandler
+import flow.shared.generated.resources.Res
+import flow.shared.generated.resources.flow_icon_christmas
+import flow.shared.generated.resources.flow_icon_dark
+import flow.shared.generated.resources.flow_icon_default
+import flow.shared.generated.resources.flow_icon_halloween
+import org.jetbrains.compose.resources.painterResource
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
+
+@Composable
+public fun SettingsContent(
+    currentTheme: AppThemeMode = AppThemeMode.DARK,
+    onThemeChange: (AppThemeMode) -> Unit = {},
+    currentIcon: AppIconMode = AppIconMode.DEFAULT,
+    onIconChange: (AppIconMode) -> Unit = {},
+    onLogout: () -> Unit = {},
+    onBackClick: () -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
+    SettingsScreen(
+        currentTheme = currentTheme,
+        onThemeChange = onThemeChange,
+        currentIcon = currentIcon,
+        onIconChange = onIconChange,
+        onLogout = onLogout,
+        onBackClick = onBackClick,
+        modifier = modifier,
+    )
+}
+
+@Preview
+@Composable
+private fun SettingsScreenPreview() {
+    FlowPreview(darkTheme = false) {
+        SettingsContent(
+            currentTheme = AppThemeMode.LIGHT,
+        )
+    }
+}
+
+@Preview
+@Composable
+private fun SettingsScreenDarkPreview() {
+    FlowPreview(darkTheme = true) {
+        SettingsContent(
+            currentTheme = AppThemeMode.DARK,
+        )
+    }
+}
 
 @Composable
 fun SettingsScreen(
@@ -59,6 +112,7 @@ fun SettingsScreen(
     onLogout: () -> Unit,
     onBackClick: () -> Unit,
     modifier: Modifier = Modifier,
+    pushApi: me.floow.domain.api.PushTokensApi? = null,
 ) {
     var showLogoutDialog by remember { mutableStateOf(false) }
     var showDataAndStorage by remember { mutableStateOf(false) }
@@ -106,6 +160,7 @@ fun SettingsScreen(
         ) {
             ThemeSection(currentTheme = currentTheme, onThemeChange = onThemeChange)
             IconSection(currentIcon = currentIcon, onIconChange = onIconChange)
+            if (pushApi != null) ChatPreviewSetting(pushApi)
             DataAndStorageSection(onClick = { showDataAndStorage = true })
         }
 
@@ -142,9 +197,10 @@ private fun SettingsTopBar(onBackClick: () -> Unit) {
     ) {
         IconButton(onClick = onBackClick) {
             Icon(
-                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                imageVector = me.floow.assetboard.shared.AssetIconsAutoMirroredFilledArrowBack,
                 contentDescription = "Назад",
                 tint = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.size(FlowIconSize.Default),
             )
         }
         Text(
@@ -182,21 +238,21 @@ private fun ThemeSection(
         ) {
             ThemeCard(
                 label = "Системная",
-                icon = Icons.Default.BrightnessAuto,
+                icon = me.floow.assetboard.shared.AssetIconsFilledBrightnessAuto,
                 selected = currentTheme == AppThemeMode.SYSTEM,
                 onClick = { onThemeChange(AppThemeMode.SYSTEM) },
                 modifier = Modifier.weight(1f)
             )
             ThemeCard(
                 label = "Светлая",
-                icon = Icons.Default.LightMode,
+                icon = me.floow.assetboard.shared.AssetIconsFilledLightMode,
                 selected = currentTheme == AppThemeMode.LIGHT,
                 onClick = { onThemeChange(AppThemeMode.LIGHT) },
                 modifier = Modifier.weight(1f)
             )
             ThemeCard(
                 label = "Темная",
-                icon = Icons.Default.DarkMode,
+                icon = me.floow.assetboard.shared.AssetIconsFilledDarkMode,
                 selected = currentTheme == AppThemeMode.DARK,
                 onClick = { onThemeChange(AppThemeMode.DARK) },
                 modifier = Modifier.weight(1f)
@@ -228,7 +284,7 @@ private fun ThemeCard(
             imageVector = icon,
             contentDescription = null,
             tint = textColor,
-            modifier = Modifier.size(24.dp)
+            modifier = Modifier.size(FlowIconSize.Default)
         )
         Text(
             text = label,
@@ -250,34 +306,49 @@ private fun IconSection(
             .padding(vertical = 18.dp, horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(text = "Иконка приложения", color = MaterialTheme.colorScheme.onBackground, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
-                text = "Иконка будет применена после перезапуска",
+                text = "Иконка приложения",
+                color = MaterialTheme.colorScheme.onBackground,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Medium
+            )
+            Text(
+                text = "Иконка будет применена на домашнем экране",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 13.sp
             )
         }
-        Row(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             AppIconCard(
                 label = "Обычная",
-                accentColor = Color(0xFF6576FF),
+                icon = Res.drawable.flow_icon_default,
                 selected = currentIcon == AppIconMode.DEFAULT,
                 onClick = { onIconChange(AppIconMode.DEFAULT) },
                 modifier = Modifier.weight(1f)
             )
             AppIconCard(
-                label = "Черная",
-                accentColor = Color(0xFF1E1F24),
-                selected = currentIcon == AppIconMode.BLACK,
-                onClick = { onIconChange(AppIconMode.BLACK) },
+                label = "Тёмная",
+                icon = Res.drawable.flow_icon_dark,
+                selected = currentIcon == AppIconMode.DARK,
+                onClick = { onIconChange(AppIconMode.DARK) },
                 modifier = Modifier.weight(1f)
             )
             AppIconCard(
-                label = "Голубая",
-                accentColor = Color(0xFF3897F0),
-                selected = currentIcon == AppIconMode.BLUE,
-                onClick = { onIconChange(AppIconMode.BLUE) },
+                label = "Хеллоуин",
+                icon = Res.drawable.flow_icon_halloween,
+                selected = currentIcon == AppIconMode.HALLOWEEN,
+                onClick = { onIconChange(AppIconMode.HALLOWEEN) },
+                modifier = Modifier.weight(1f)
+            )
+            AppIconCard(
+                label = "Рождество",
+                icon = Res.drawable.flow_icon_christmas,
+                selected = currentIcon == AppIconMode.CHRISTMAS,
+                onClick = { onIconChange(AppIconMode.CHRISTMAS) },
                 modifier = Modifier.weight(1f)
             )
         }
@@ -288,59 +359,44 @@ private fun IconSection(
 @Composable
 private fun AppIconCard(
     label: String,
-    accentColor: Color,
+    icon: org.jetbrains.compose.resources.DrawableResource,
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Box(
+    val borderColor = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+    val textColor = if (selected) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant
+
+    Column(
         modifier = modifier
-            .alpha(if (selected) 1f else 0.45f)
+            .border(if (selected) 2.dp else 1.dp, borderColor, RoundedCornerShape(16.dp))
             .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 14.dp),
-        contentAlignment = Alignment.Center
+            .padding(horizontal = 6.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+        Box(
+            modifier = Modifier
+                .size(52.dp)
+                .clip(RoundedCornerShape(14.dp)),
+            contentAlignment = Alignment.Center
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                Box(
-                    modifier = Modifier
-                        .size(54.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(accentColor),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "F",
-                        color = Color.White,
-                        fontSize = 28.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                if (selected) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .offset(x = 4.dp, y = 4.dp)
-                            .size(18.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Check,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(12.dp)
-                        )
-                    }
-                }
-            }
-            Text(text = label, color = MaterialTheme.colorScheme.onBackground, fontSize = 14.sp)
+            androidx.compose.foundation.Image(
+                painter = painterResource(icon),
+                contentDescription = label,
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
         }
+        Text(
+            text = label,
+            color = textColor,
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -380,12 +436,41 @@ private fun DataAndStorageSection(onClick: () -> Unit) {
                     )
                 }
                 Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowForwardIos,
+                    imageVector = me.floow.assetboard.shared.AssetIconsAutoMirroredFilledArrowForwardIos,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(14.dp)
+                    modifier = Modifier.size(FlowIconSize.Status)
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun ChatPreviewSetting(api: me.floow.domain.api.PushTokensApi) {
+    var enabled by remember { mutableStateOf<Boolean?>(null) }
+    var busy by remember { mutableStateOf(true) }
+    var failed by remember { mutableStateOf(false) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    suspend fun sync(value: Boolean?) {
+        busy = true
+        val result = api.chatPreview(value)
+        if (result != null) enabled = result
+        failed = result == null
+        busy = false
+    }
+    androidx.compose.runtime.LaunchedEffect(Unit) { sync(null) }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Текст сообщений в уведомлениях", modifier = Modifier.weight(1f),
+                color = MaterialTheme.colorScheme.onBackground, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            androidx.compose.material3.Switch(
+                checked = enabled == true, enabled = enabled != null && !busy,
+                onCheckedChange = { scope.launch { sync(it) } },
+            )
+        }
+        if (failed) TextButton(onClick = { scope.launch { sync(null) } }, enabled = !busy) {
+            Text("Не удалось обновить. Повторить")
         }
     }
 }

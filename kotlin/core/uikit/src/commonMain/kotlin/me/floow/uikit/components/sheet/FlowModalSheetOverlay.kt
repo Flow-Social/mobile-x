@@ -52,6 +52,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
@@ -59,6 +60,9 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import me.floow.uikit.platform.PlatformBackHandler
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
+import androidx.compose.material3.Text
 
 interface FlowModalSheetScope {
     val dragHandleModifier: Modifier
@@ -94,7 +98,8 @@ fun FlowModalSheetOverlay(
     val density = LocalDensity.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    var sheetOffsetY by remember(entryId) { mutableFloatStateOf(Float.NaN) }
+    val isInspection = LocalInspectionMode.current
+    var sheetOffsetY by remember(entryId) { mutableFloatStateOf(if (isInspection) 0f else Float.NaN) }
     var sheetExpansionPx by remember(entryId) { mutableFloatStateOf(0f) }
     var sheetGestureImeDismissRequested by remember(entryId) { mutableStateOf(false) }
 
@@ -394,7 +399,11 @@ fun FlowModalSheetOverlay(
 
         PlatformBackHandler(onBack = ::closeWithAnimation)
 
-        LaunchedEffect(entryId) {
+        LaunchedEffect(entryId, isInspection) {
+            if (isInspection) {
+                onRevealChanged(1f)
+                return@LaunchedEffect
+            }
             if (sheetOffsetY.isNaN()) {
                 isClosing = false
                 sheetExpansionPx = 0f
@@ -571,6 +580,54 @@ fun FlowModalSheetOverlay(
                 .nestedScroll(sheetNestedScrollConnection)
         ) {
             sheetScope.content()
+        }
+    }
+}
+
+@Preview
+@Composable
+private fun FlowModalSheetOverlayPreview() {
+    FlowPreview(darkTheme = false) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            FlowModalSheetOverlay(
+                entryId = 1L,
+                onClose = {},
+                canDragToDismiss = true,
+                sheetHeightFraction = 0.5f,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("Содержимое шторки")
+                }
+            }
+        }
+    }
+}
+
+@Preview
+@Composable
+private fun FlowModalSheetOverlayDarkPreview() {
+    FlowPreview(darkTheme = true) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            FlowModalSheetOverlay(
+                entryId = 2L,
+                onClose = {},
+                canDragToDismiss = true,
+                sheetHeightFraction = 0.5f,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("Содержимое шторки в темной теме")
+                }
+            }
         }
     }
 }

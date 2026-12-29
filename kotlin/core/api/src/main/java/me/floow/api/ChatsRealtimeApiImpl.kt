@@ -30,6 +30,7 @@ import me.floow.api.chats.toChatMessageItemOrNull
 import me.floow.api.util.ApiConfig
 import me.floow.api.util.HttpClientProvider
 import me.floow.api.util.JsonSerializer
+import me.floow.api.util.collectTimelineSocket
 import me.floow.api.util.extensions.addAuthTokenHeader
 import me.floow.domain.api.ChatsRealtimeApi
 import me.floow.domain.api.models.ChatsRealtimeEvent
@@ -38,7 +39,8 @@ import me.floow.domain.auth.AuthenticationManager
 import me.floow.domain.lifecycle.AppLifecycleBridge
 import me.floow.domain.network.NetworkMonitor
 import me.floow.domain.utils.Logger
-import me.floow.domain.utils.computeExponentialBackoffWithJitter
+import me.floow.domain.realtime.RealtimeTransportPolicy
+import me.floow.domain.realtime.mergeRealtimeCursor
 
 private const val REALTIME_EVENT_HELLO = "hello"
 private const val REALTIME_EVENT_MESSAGE_CREATED = "message_created"
@@ -52,8 +54,6 @@ private const val REALTIME_EVENT_RESYNC_REQUIRED = "resync_required"
 
 private const val DEFAULT_REALTIME_REPLAY_LIMIT = 200
 private const val MAX_REALTIME_REPLAY_LIMIT = 500
-private const val INITIAL_REALTIME_RECONNECT_DELAY_MS = 1000L
-private const val MAX_REALTIME_RECONNECT_DELAY_MS = 30000L
 
 class ChatsRealtimeApiImpl(
 	config: ApiConfig,
@@ -98,110 +98,53 @@ class ChatsRealtimeApiImpl(
 		replayLimit: Int,
 		logScope: String
 	): Flow<ChatsRealtimeEvent> = flow {
-		val authToken = authenticationManager.getAuthTokenOrNull()
-			?: return@flow
 		val sanitizedReplayLimit = replayLimit.coerceIn(1, MAX_REALTIME_REPLAY_LIMIT)
-		var nextAfterSeq = afterSeq.coerceAtLeast(0L)
-		var reconnectDelayMs = INITIAL_REALTIME_RECONNECT_DELAY_MS
-
-		while (currentCoroutineContext().isActive) {
-			val session = try {
+		var messageCursor = afterSeq.coerceAtLeast(0L)
+		var appliedEventSeq = 0L
+		collectTimelineSocket(
+			networkMonitor, logger, logScope,
+			connect = connect@{
+				val token = authenticationManager.getAuthTokenOrNull() ?: return@connect null
 				httpClient.webSocketSession {
-					addAuthTokenHeader(authToken)
+					addAuthTokenHeader(token)
 					url {
 						protocol = wsUrl.protocol
 						host = wsUrl.host
 						port = wsUrl.port
 						pathSegments = wsUrl.rawSegments
-						conversationId
-							?.takeIf { it > 0L }
-							?.let { id ->
-								parameters.append("conversation_id", id.toString())
-							}
-						if (nextAfterSeq > 0L) {
-							parameters.append("after_seq", nextAfterSeq.toString())
+						conversationId?.let {
+							parameters.append("conversation_id", it.toString())
+							parameters.append("after_event_seq", appliedEventSeq.toString())
 						}
+						if (messageCursor > 0L) parameters.append("after_seq", messageCursor.toString())
 						if (sanitizedReplayLimit != DEFAULT_REALTIME_REPLAY_LIMIT) {
 							parameters.append("replay_limit", sanitizedReplayLimit.toString())
 						}
 					}
 				}
-			} catch (throwable: Throwable) {
-				logger.d(
-					logScope,
-					"Failed to open websocket session: ${throwable.message}"
-				)
-				if (networkMonitor != null && !networkMonitor.isOnline.value) {
-					logger.d(logScope, "Network is offline. Waiting for connection...")
-					networkMonitor.isOnline.first { it }
-				}
-				AppLifecycleBridge.delayWithForegroundWakeup(reconnectDelayMs)
-				reconnectDelayMs = computeExponentialBackoffWithJitter(
-					currentDelayMs = reconnectDelayMs,
-					minDelayMs = INITIAL_REALTIME_RECONNECT_DELAY_MS,
-					maxDelayMs = MAX_REALTIME_RECONNECT_DELAY_MS,
-				)
-				continue
+			},
+			onOpen = { sessionRef.value = it },
+			onClose = { sessionRef.compareAndSet(it, null) },
+		) consume@{ raw ->
+			val root = runCatching { JsonSerializer.parseToJsonElement(raw).jsonObject }
+				.getOrNull() ?: return@consume false
+			val eventSeq = root.longOrNullFlexible("event_seq") ?: 0L
+			if (root.stringOrNull("type") == "timeline_checkpoint") {
+				appliedEventSeq = maxOf(appliedEventSeq, eventSeq)
+				return@consume true
 			}
-
-			sessionRef.value = session
-			var receivedAnyEvent = false
-			coroutineScope {
-				val lifecycleWatcher = launch {
-					AppLifecycleBridge.isForeground.collectLatest { isForeground ->
-						if (!isForeground) {
-							runCatching {
-								session.close(
-									CloseReason(
-										CloseReason.Codes.NORMAL,
-										"App in background"
-									)
-								)
-							}
-						}
-					}
-				}
-				try {
-					for (frame in session.incoming) {
-						if (frame !is Frame.Text) continue
-						val event = parseRealtimeEvent(frame.readText()) ?: continue
-						if (event.seq > nextAfterSeq) {
-							nextAfterSeq = event.seq
-						}
-						receivedAnyEvent = true
-						emit(event)
-					}
-				} catch (throwable: Throwable) {
-					logger.d(
-						logScope,
-						"WebSocket stream error: ${throwable.message}"
-					)
-				} finally {
-					lifecycleWatcher.cancel()
-					if (sessionRef.value === session) {
-						sessionRef.value = null
-					}
-					runCatching { session.outgoing.close() }
-				}
+			if (eventSeq > 0L && eventSeq <= appliedEventSeq) return@consume false
+			val event = parseRealtimeEvent(root)
+			if (event == null) {
+				check(eventSeq == 0L) { "Unsupported chat journal event" }
+				return@consume false
 			}
-
-			if (!currentCoroutineContext().isActive) {
-				break
+			emit(event)
+			if (eventSeq > 0L) appliedEventSeq = eventSeq
+			else if (event is ChatsRealtimeEvent.MessageCreated) {
+				messageCursor = maxOf(messageCursor, event.message.id)
 			}
-			if (networkMonitor != null && !networkMonitor.isOnline.value) {
-				logger.d(logScope, "Network is offline. Waiting for connection...")
-				networkMonitor.isOnline.first { it }
-			}
-			reconnectDelayMs = if (receivedAnyEvent) {
-				INITIAL_REALTIME_RECONNECT_DELAY_MS
-			} else {
-				computeExponentialBackoffWithJitter(
-					currentDelayMs = reconnectDelayMs,
-					minDelayMs = INITIAL_REALTIME_RECONNECT_DELAY_MS,
-					maxDelayMs = MAX_REALTIME_RECONNECT_DELAY_MS,
-				)
-			}
-			AppLifecycleBridge.delayWithForegroundWakeup(reconnectDelayMs)
+			true
 		}
 	}
 	override fun sendPushAck(request: PushAckRequest): Boolean {
@@ -218,11 +161,7 @@ class ChatsRealtimeApiImpl(
 	}
 }
 
-private fun parseRealtimeEvent(rawText: String): ChatsRealtimeEvent? {
-	val root = runCatching { JsonSerializer.parseToJsonElement(rawText).jsonObject }
-		.getOrNull()
-		?: return null
-
+private fun parseRealtimeEvent(root: JsonObject): ChatsRealtimeEvent? {
 	val type = root.stringOrNull("type") ?: return null
 	val eventId = root.stringOrNull("event_id")
 	val seq = root.longOrNullFlexible("seq") ?: 0L
@@ -234,6 +173,7 @@ private fun parseRealtimeEvent(rawText: String): ChatsRealtimeEvent? {
 		?: 0
 	val firstUnreadId = root.longOrNullFlexible("first_unread_id")
 	val maxMessageId = root.longOrNullFlexible("max_message_id") ?: 0L
+		val peerLastReadMessageId = root.longOrNullFlexible("peer_last_read_message_id")
 
 	return when (type) {
 		REALTIME_EVENT_HELLO -> {
@@ -245,7 +185,8 @@ private fun parseRealtimeEvent(rawText: String): ChatsRealtimeEvent? {
 				lastReadMessageId = lastReadMessageId,
 				unreadCount = unreadCount,
 				firstUnreadId = firstUnreadId,
-				maxMessageId = maxMessageId
+				maxMessageId = maxMessageId,
+				peerLastReadMessageId = peerLastReadMessageId
 			)
 		}
 

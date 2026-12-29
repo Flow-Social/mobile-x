@@ -78,6 +78,50 @@ import me.floow.uikit.util.state.ValidatedField
 import me.floow.uikit.util.state.ValidationErrorType
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
+import me.floow.shared.preview.PreviewFixtures
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
+
+@Composable
+fun EditProfileContent(
+    state: EditProfileState = PreviewFixtures.mockEditProfileState,
+    onDismissRequest: () -> Unit = {},
+    onDoneClick: () -> Unit = {},
+    onAvatarPickerClick: () -> Unit = {},
+    onBackgroundPickerClick: () -> Unit = {},
+    onNameChange: (String) -> Unit = {},
+    onUsernameChange: (String) -> Unit = {},
+    onBiographyChange: (String) -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
+    EditProfileBottomSheet(
+        state = state,
+        onDismissRequest = onDismissRequest,
+        onDoneClick = onDoneClick,
+        onAvatarPickerClick = onAvatarPickerClick,
+        onBackgroundPickerClick = onBackgroundPickerClick,
+        onNameChange = onNameChange,
+        onUsernameChange = onUsernameChange,
+        onBiographyChange = onBiographyChange,
+        modifier = modifier,
+    )
+}
+
+@Preview
+@Composable
+private fun EditProfileContentPreview() {
+    FlowPreview(darkTheme = false) {
+        EditProfileContent()
+    }
+}
+
+@Preview
+@Composable
+private fun EditProfileContentDarkPreview() {
+    FlowPreview(darkTheme = true) {
+        EditProfileContent()
+    }
+}
 
 @Composable
 fun EditProfileScreen(

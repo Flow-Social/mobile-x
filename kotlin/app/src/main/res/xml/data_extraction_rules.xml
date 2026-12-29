@@ -6,15 +6,15 @@
 -->
 <data-extraction-rules>
     <cloud-backup>
-        <!-- TODO: Use <include> and <exclude> to control what is backed up.
-        <include .../>
-        <exclude .../>
-        -->
+        <exclude domain="sharedpref" path="me.floow.secure_auth_tokens.xml"/>
+        <exclude domain="sharedpref" path="flowme.auth.xml"/>
+        <exclude domain="sharedpref" path="flow_google_oauth_pkce.xml"/>
+        <exclude domain="file" path="datastore/flow_login_auth.preferences_pb"/>
     </cloud-backup>
-    <!--
     <device-transfer>
-        <include .../>
-        <exclude .../>
+        <exclude domain="sharedpref" path="me.floow.secure_auth_tokens.xml"/>
+        <exclude domain="sharedpref" path="flowme.auth.xml"/>
+        <exclude domain="sharedpref" path="flow_google_oauth_pkce.xml"/>
+        <exclude domain="file" path="datastore/flow_login_auth.preferences_pb"/>
     </device-transfer>
-    -->
 </data-extraction-rules>

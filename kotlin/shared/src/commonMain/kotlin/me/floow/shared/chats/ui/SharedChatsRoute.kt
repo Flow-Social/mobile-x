@@ -26,6 +26,7 @@ fun SharedChatsRoute(
 		onChatLongClick = stateHolder::toggleConversationPinned,
 		onDeleteConversation = stateHolder::deleteConversation,
 		onLoadMore = stateHolder::loadMore,
+		onVisiblePeerIdsChanged = stateHolder::setVisiblePresencePeerIds,
 		modifier = modifier,
 		playbackBar = playbackBar,
 		floatingVideo = floatingVideo,

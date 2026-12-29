@@ -1,10 +1,14 @@
 package me.floow.shared.profile.uilogic.compose
 
+import me.floow.shared.media.outbox.decodeImagePayload
+import me.floow.shared.media.outbox.decodeStagedMedia
+import me.floow.shared.media.outbox.resolveDisplayUrls
+import me.floow.shared.media.outbox.forPostOwner
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
+import me.floow.shared.media.outbox.postJson
 import me.floow.domain.api.models.CreatePostData
 import me.floow.domain.cache.PendingPostMutation
 import me.floow.domain.cache.PendingPostMutationState
@@ -19,7 +23,6 @@ import me.floow.domain.data.repos.PendingPostImageEntryKind
 import me.floow.domain.data.repos.PendingPostImagePayload
 import me.floow.domain.data.repos.PendingPostMediaStore
 import me.floow.domain.data.repos.PendingPostStagedMedia
-import me.floow.domain.data.repos.PendingPostsSyncScheduler
 import me.floow.domain.data.repos.PostsRepository
 import me.floow.domain.data.repos.UploadImageData
 import me.floow.domain.data.repos.UploadsRepository
@@ -43,15 +46,15 @@ private fun generatePostUuid(): String {
 }
 
 class CommonPostComposerRepository(
+    private val authenticationManager: me.floow.domain.auth.AuthenticationManager,
     private val categoryCatalogRepository: CategoryCatalogRepository,
     private val postsRepository: PostsRepository,
     private val uploadsRepository: UploadsRepository,
     private val postsLocalStore: PostsLocalStore,
     private val pendingPostsLocalStore: PendingPostsLocalStore,
-    private val pendingPostsSyncScheduler: PendingPostsSyncScheduler,
+    private val postOutbox: me.floow.shared.media.outbox.PostOutbox,
     private val pendingPostMediaStore: PendingPostMediaStore,
 ) : PostComposerRepository {
-    private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true; encodeDefaults = true }
 
     override suspend fun loadCategories(): Result<List<PostCategory>> {
         return when (val response = categoryCatalogRepository.getOrRefresh()) {
@@ -97,6 +100,8 @@ class CommonPostComposerRepository(
         categoryCode: String,
         localPostId: String?,
     ): Result<ProfilePost> {
+        val ownerId = authenticationManager.getSelfUserIdOrNull()?.takeIf { it.isNotBlank() }
+            ?: return Result.failure(IllegalStateException("Не удалось определить автора публикации"))
         if (images.isEmpty()) {
             return Result.failure(IllegalArgumentException("Create post requires at least one image"))
         }
@@ -129,7 +134,7 @@ class CommonPostComposerRepository(
                 me.floow.shared.media.pipeline.deletePreparedTempFile(path)
             }
         }
-        val payload = images.toPendingImagePayload(stagedMedia)
+        val payload = images.toPendingImagePayload(stagedMedia).copy(ownerId = ownerId)
         val optimisticPost = createOptimisticProfilePost(
             id = effectiveLocalPostId,
             description = description,
@@ -156,8 +161,8 @@ class CommonPostComposerRepository(
                 state = PendingPostMutationState.PENDING,
                 description = description,
                 category = categoryCode,
-                imagePayloadJson = json.encodeToString(payload),
-                stagedMediaJson = json.encodeToString(stagedMedia),
+                imagePayloadJson = postJson.encodeToString(payload),
+                stagedMediaJson = postJson.encodeToString(stagedMedia),
                 previousPostSnapshotJson = null,
                 lastError = null,
                 retryCount = 0,
@@ -166,8 +171,7 @@ class CommonPostComposerRepository(
                 updatedAt = now,
             )
         )
-        pendingPostsSyncScheduler.enqueueNow()
-        pendingPostsSyncScheduler.ensurePeriodic()
+        postOutbox.syncPosts()
 
         return Result.success(optimisticPost)
     }
@@ -178,6 +182,8 @@ class CommonPostComposerRepository(
         images: List<PostComposerImageInput>,
         categoryCode: String?,
     ): Result<ProfilePost> {
+        val ownerId = authenticationManager.getSelfUserIdOrNull()?.takeIf { it.isNotBlank() }
+            ?: return Result.failure(IllegalStateException("Не удалось определить автора публикации"))
         if (images.isEmpty()) {
             return Result.failure(IllegalArgumentException("Update post requires at least one image"))
         }
@@ -201,7 +207,7 @@ class CommonPostComposerRepository(
                 )
             }
         )
-        val payload = images.toPendingImagePayload(stagedMedia)
+        val payload = images.toPendingImagePayload(stagedMedia).copy(ownerId = ownerId)
         val previousSnapshot = ExistingPostSnapshot.from(existingPost)
         val optimisticPost = createOptimisticProfilePost(
             id = postId,
@@ -244,9 +250,9 @@ class CommonPostComposerRepository(
                 state = PendingPostMutationState.PENDING,
                 description = description,
                 category = categoryCode ?: existingPost.category,
-                imagePayloadJson = json.encodeToString(payload),
-                stagedMediaJson = json.encodeToString(stagedMedia),
-                previousPostSnapshotJson = json.encodeToString(previousSnapshot),
+                imagePayloadJson = postJson.encodeToString(payload),
+                stagedMediaJson = postJson.encodeToString(stagedMedia),
+                previousPostSnapshotJson = postJson.encodeToString(previousSnapshot),
                 lastError = null,
                 retryCount = 0,
                 nextRetryAt = now,
@@ -254,8 +260,7 @@ class CommonPostComposerRepository(
                 updatedAt = now,
             )
         )
-        pendingPostsSyncScheduler.enqueueNow()
-        pendingPostsSyncScheduler.ensurePeriodic()
+        postOutbox.syncPosts()
         return Result.success(optimisticPost)
     }
 
@@ -320,9 +325,8 @@ class CommonPostComposerRepository(
         remotePosts: List<ProfilePost>,
         pendingCommands: List<PendingPostMutation>,
     ): List<ProfilePost> {
-        val activeCommands = pendingCommands.filter { command ->
-            command.state != PendingPostMutationState.DONE && command.state != PendingPostMutationState.CANCELED
-        }
+        val ownerId = authenticationManager.getSelfUserIdOrNull() ?: return remotePosts
+        val activeCommands = pendingCommands.forPostOwner(ownerId)
         if (activeCommands.isEmpty()) return remotePosts
 
         val hiddenRemoteIds = activeCommands
@@ -442,35 +446,6 @@ class CommonPostComposerRepository(
                 }
             }
         )
-    }
-
-    private fun PendingPostImagePayload.resolveDisplayUrls(
-        stagedMedia: List<PendingPostStagedMedia>,
-        mediaStore: PendingPostMediaStore,
-    ): List<String> {
-        val stagedById = stagedMedia.associateBy(PendingPostStagedMedia::id)
-        return entries.mapNotNull { entry ->
-            when (entry.kind) {
-                PendingPostImageEntryKind.REMOTE -> entry.remoteUrl
-                PendingPostImageEntryKind.STAGED -> stagedById[entry.stagedMediaId]?.let(mediaStore::previewUri)
-            }
-        }
-    }
-
-    private fun decodeImagePayload(payloadJson: String): PendingPostImagePayload {
-        return runCatching {
-            json.decodeFromString<PendingPostImagePayload>(payloadJson)
-        }.getOrElse {
-            PendingPostImagePayload()
-        }
-    }
-
-    private fun decodeStagedMedia(payloadJson: String): List<PendingPostStagedMedia> {
-        return runCatching {
-            json.decodeFromString<List<PendingPostStagedMedia>>(payloadJson)
-        }.getOrElse {
-            emptyList()
-        }
     }
 
     private companion object {

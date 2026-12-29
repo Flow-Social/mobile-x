@@ -71,7 +71,8 @@ private data class ApiComment(
 	@SerialName("is_read") val isRead: Boolean = true,
 	@SerialName("created_at") val createdAt: Long,
 	@SerialName("updated_at") val updatedAt: Long,
-	@SerialName("reply_to") val replyTo: ApiCommentReply? = null
+	@SerialName("reply_to") val replyTo: ApiCommentReply? = null,
+	@SerialName("client_comment_id") val clientCommentId: String? = null,
 )
 
 @Serializable
@@ -81,13 +82,17 @@ private data class ApiCommentsListResponse(
 	@SerialName("unread_count") val unreadCount: Int = 0,
 	@SerialName("last_read_seq") val lastReadSeq: String? = null,
 	@SerialName("first_unread_seq") val firstUnreadSeq: String? = null,
-	@SerialName("max_seq") val maxSeq: String? = null
+	@SerialName("max_seq") val maxSeq: String? = null,
+	@SerialName("realtime_seq") val realtimeSeq: String? = null,
+	@SerialName("prev_cursor") val prevCursor: String? = null,
+	@SerialName("has_more_before") val hasMoreBefore: Boolean = false
 )
 
 @Serializable
 private data class CreateCommentRequest(
 	val text: String,
-	@SerialName("reply_to_id") val replyToId: Long? = null
+	@SerialName("reply_to_id") val replyToId: Long? = null,
+	@SerialName("client_comment_id") val clientCommentId: String? = null
 )
 
 @Serializable
@@ -126,7 +131,8 @@ class CommentsApiImpl(
 		limit: Int,
 		anchorCommentId: Long?,
 		anchorBefore: Int?,
-		anchorAfter: Int?
+		anchorAfter: Int?,
+		beforeCursor: String?
 	): GetCommentsResponse {
 		return safeApiCall(errorResponse = GetCommentsResponse.Error) {
 			val authToken = authenticationManager.getAuthTokenOrNull()
@@ -134,6 +140,7 @@ class CommentsApiImpl(
 			val cacheKey = buildCommentsCacheKey(
 				postId = postId,
 				cursor = cursor,
+				beforeCursor = beforeCursor,
 				limit = limit,
 				anchorCommentId = anchorCommentId,
 				anchorBefore = anchorBefore,
@@ -145,6 +152,7 @@ class CommentsApiImpl(
 				authToken = authToken,
 				postId = postId,
 				cursor = cursor,
+				beforeCursor = beforeCursor,
 				limit = limit,
 				anchorCommentId = anchorCommentId,
 				anchorBefore = anchorBefore,
@@ -163,7 +171,10 @@ class CommentsApiImpl(
 						unreadCount = cachedPage.payload.unreadCount.coerceAtLeast(0),
 						lastReadSeq = cachedPage.payload.lastReadSeq?.toLongOrNull() ?: 0L,
 						firstUnreadSeq = cachedPage.payload.firstUnreadSeq?.toLongOrNull(),
-						maxSeq = cachedPage.payload.maxSeq?.toLongOrNull() ?: 0L
+						maxSeq = cachedPage.payload.maxSeq?.toLongOrNull() ?: 0L,
+						realtimeSeq = cachedPage.payload.realtimeSeq?.toLongOrNull() ?: 0L,
+					prevCursor = cachedPage.payload.prevCursor,
+					hasMoreBefore = cachedPage.payload.hasMoreBefore
 					)
 				}
 
@@ -173,6 +184,7 @@ class CommentsApiImpl(
 					authToken = authToken,
 					postId = postId,
 					cursor = cursor,
+					beforeCursor = beforeCursor,
 					limit = limit,
 					anchorCommentId = anchorCommentId,
 					anchorBefore = anchorBefore,
@@ -211,7 +223,10 @@ class CommentsApiImpl(
 				unreadCount = payload.unreadCount.coerceAtLeast(0),
 				lastReadSeq = payload.lastReadSeq?.toLongOrNull() ?: 0L,
 				firstUnreadSeq = payload.firstUnreadSeq?.toLongOrNull(),
-				maxSeq = payload.maxSeq?.toLongOrNull() ?: 0L
+					maxSeq = payload.maxSeq?.toLongOrNull() ?: 0L,
+					realtimeSeq = payload.realtimeSeq?.toLongOrNull() ?: 0L,
+					prevCursor = payload.prevCursor,
+					hasMoreBefore = payload.hasMoreBefore
 			)
 		}
 	}
@@ -256,7 +271,10 @@ class CommentsApiImpl(
 				unreadCount = payload.unreadCount.coerceAtLeast(0),
 				lastReadSeq = payload.lastReadSeq?.toLongOrNull() ?: 0L,
 				firstUnreadSeq = payload.firstUnreadSeq?.toLongOrNull(),
-				maxSeq = payload.maxSeq?.toLongOrNull() ?: 0L
+					maxSeq = payload.maxSeq?.toLongOrNull() ?: 0L,
+				realtimeSeq = payload.realtimeSeq?.toLongOrNull() ?: 0L,
+					prevCursor = payload.prevCursor,
+					hasMoreBefore = payload.hasMoreBefore
 			)
 		}
 	}
@@ -266,7 +284,7 @@ class CommentsApiImpl(
 			val authToken = authenticationManager.getAuthTokenOrNull()
 				?: return@safeApiCall CreateCommentResponse.Error
 
-			val requestBody = CreateCommentRequest(text = data.text, replyToId = data.replyToId)
+			val requestBody = CreateCommentRequest(text = data.text, replyToId = data.replyToId, clientCommentId = data.clientCommentId)
 			val startedAt = currentTimeMillis()
 
 			val response = httpClient.post("${config.apiUrl}/posts/${data.postId}/comments") {
@@ -381,6 +399,7 @@ class CommentsApiImpl(
 	private fun buildCommentsCacheKey(
 		postId: String,
 		cursor: String?,
+		beforeCursor: String?,
 		limit: Int,
 		anchorCommentId: Long?,
 		anchorBefore: Int?,
@@ -390,6 +409,8 @@ class CommentsApiImpl(
 			append(postId)
 			append('|')
 			append(cursor.orEmpty())
+			append('|')
+			append(beforeCursor.orEmpty())
 			append('|')
 			append(limit)
 			append('|')
@@ -405,6 +426,7 @@ class CommentsApiImpl(
 		authToken: String,
 		postId: String,
 		cursor: String?,
+		beforeCursor: String?,
 		limit: Int,
 		anchorCommentId: Long?,
 		anchorBefore: Int?,
@@ -418,6 +440,9 @@ class CommentsApiImpl(
 				parameters.append("limit", limit.toString())
 				if (!cursor.isNullOrBlank()) {
 					parameters.append("cursor", cursor)
+				}
+				if (!beforeCursor.isNullOrBlank()) {
+					parameters.append("before_cursor", beforeCursor)
 				}
 				anchorCommentId?.let { anchorId ->
 					parameters.append("anchor_comment_id", anchorId.toString())
@@ -516,6 +541,7 @@ private fun ApiComment.toDomainItem(): CommentItem {
 		isRead = isRead,
 		createdAt = createdAt,
 		updatedAt = updatedAt,
+		clientCommentId = clientCommentId,
 		replyTo = replyTo?.let {
 			CommentReplyItem(
 				id = it.id,

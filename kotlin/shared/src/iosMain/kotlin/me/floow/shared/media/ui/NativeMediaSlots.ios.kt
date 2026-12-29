@@ -5,6 +5,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -34,6 +35,7 @@ import androidx.compose.ui.viewinterop.UIKitInteropProperties
 import coil3.compose.AsyncImage
 import me.floow.uikit.components.media.FlowImageSource
 import me.floow.uikit.components.media.ProgressiveImage
+import me.floow.uikit.chat.components.videocircle.cachedThumbnail
 import me.floow.uikit.chat.components.videocircle.videoCircleSeekGesture
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.readValue
@@ -77,7 +79,7 @@ actual fun NativeCameraRecordingPreview(
         contentAlignment = Alignment.Center
     ) {
         Icon(
-            imageVector = Icons.Default.Videocam,
+            imageVector = me.floow.assetboard.shared.AssetIconsFilledVideocam,
             contentDescription = "Camera Preview",
             tint = Color.White.copy(alpha = 0.7f),
             modifier = Modifier.size(48.dp)
@@ -144,6 +146,7 @@ internal actual fun NativeVideoCirclePlayer(
     onSeek: (Float) -> Unit,
     modifier: Modifier
 ) {
+    val preview = remember(videoUrl) { cachedThumbnail(videoUrl) }
     val isPlaying = playbackUiState.isPlaying
     val isPaused = playbackUiState.isPaused
     val isProgressVisible = showPlaybackControls && playbackUiState.isProgressVisible
@@ -190,6 +193,13 @@ internal actual fun NativeVideoCirclePlayer(
             ProgressiveImage(
                 source = FlowImageSource.of(url = null, microThumb = thumbnailUrl),
                 contentDescription = "Video Thumbnail",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else if (preview != null) {
+            Image(
+                bitmap = preview,
+                contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )

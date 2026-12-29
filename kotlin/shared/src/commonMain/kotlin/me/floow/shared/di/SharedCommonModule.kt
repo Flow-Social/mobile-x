@@ -1,10 +1,8 @@
 package me.floow.shared.di
 
 import me.floow.database.localstore.CommonPendingPostMediaStore
-import me.floow.database.localstore.CommonPendingPostsSyncScheduler
 import me.floow.domain.data.repos.DirectMessagesReadCursorStore
 import me.floow.domain.data.repos.PendingPostMediaStore
-import me.floow.domain.data.repos.PendingPostsSyncScheduler
 import me.floow.domain.utils.Logger
 import me.floow.shared.chats.data.AndroidChatPresenceContract
 import me.floow.shared.chats.data.AndroidChatRealtimeContract
@@ -21,7 +19,6 @@ import me.floow.shared.chats.uilogic.direct.ChatThreadRepository
 import me.floow.shared.chats.uilogic.direct.DirectChatStateHolder
 import me.floow.shared.chats.uilogic.replies.RepliesRepository
 import me.floow.shared.chats.uilogic.replies.RepliesStateHolder
-import me.floow.shared.chats.uilogic.replies.StaticRepliesRepository
 import me.floow.shared.chats.uilogic.session.SharedChatSessionCache
 import me.floow.shared.feed.uilogic.SharedFeedStateHolder
 import me.floow.shared.login.createprofile.AndroidCreateProfileRepository
@@ -54,7 +51,6 @@ val sharedCommonModule = module {
     single<OAuthLauncher> { createOAuthLauncher() }
     single<LocalImageFileReader> { createLocalImageFileReader() }
     single<PendingPostMediaStore> { CommonPendingPostMediaStore() }
-    single<PendingPostsSyncScheduler> { CommonPendingPostsSyncScheduler { getOrNull<me.floow.shared.media.outbox.MediaOutboxEngine>() } }
     single<DirectMessagesReadCursorStore> { InMemoryDirectMessagesReadCursorStore() }
     single<me.floow.domain.cache.UsernameToIdCache> { me.floow.database.sharedpref.InMemoryUsernameToIdCache() }
     single { ConversationActivityStore() }
@@ -62,6 +58,7 @@ val sharedCommonModule = module {
 
     single<ProfileRepository> {
         AndroidProfileRepository(
+            authenticationManager = get(),
             profileRepository = get<me.floow.domain.data.repos.ProfileRepository>(),
             postsRepository = get(),
             presenceRepository = get(),
@@ -70,9 +67,8 @@ val sharedCommonModule = module {
             usernameToIdCache = get(),
             pendingPostsLocalStore = get(),
             pendingPostMediaStore = get(),
-            pendingPostsSyncScheduler = get(),
+            postOutbox = get(),
             usersApi = get(),
-            mediaOutboxEngine = getOrNull(),
             chatsListRepository = getOrNull(),
         )
     }
@@ -95,6 +91,7 @@ val sharedCommonModule = module {
 
     single<ChatsListRepository> {
         AndroidChatsListRepository(
+            sessionCache = get(),
             chatsRepository = get(),
             notificationsRealtimeRepository = get(),
             presenceRepository = get(),
@@ -105,50 +102,35 @@ val sharedCommonModule = module {
     single<ChatThreadRepository> { AndroidChatThreadRepository(get(), get(), get(), get(), get(), get()) }
     single<ChatRealtimeContract> { AndroidChatRealtimeContract(get(), get(), get()) }
     single<ChatPresenceContract> { AndroidChatPresenceContract(get()) }
-    single<RepliesRepository> {
-        runCatching { AndroidRepliesRepository(get(), get(), get()) }
-            .getOrElse { StaticRepliesRepository() }
-    }
+    single<RepliesRepository> { AndroidRepliesRepository(get(), get(), get()) }
 
     single { SharedChatSessionCache() }
+    single { me.floow.shared.auth.AccountLogout(
+        get(), get(), get(), get(), get(), get(), get(), getOrNull(), getOrNull(), getOrNull()
+    ) }
+    single { me.floow.shared.media.outbox.PostOutbox(get(), get(), get(), get(), get(), get()) }
     single {
         me.floow.shared.media.outbox.MediaOutboxEngine(
             directChatsLocalStore = get<me.floow.domain.cache.DirectChatsLocalStore>(),
-            uploadsApi = get<me.floow.domain.api.UploadsApi>(),
-            chatsApi = getOrNull<me.floow.domain.api.ChatsApi>(),
-            pendingPostsLocalStore = getOrNull<me.floow.domain.cache.PendingPostsLocalStore>(),
-            postsRepository = getOrNull<me.floow.domain.data.repos.PostsRepository>(),
-            uploadsRepository = getOrNull<me.floow.domain.data.repos.UploadsRepository>(),
-            postsLocalStore = getOrNull<me.floow.domain.cache.PostsLocalStore>(),
-            pendingPostMediaStore = getOrNull<me.floow.domain.data.repos.PendingPostMediaStore>(),
+            uploadsApi = get(),
+            chatsApi = get(),
         )
     }
 
-    single<me.floow.shared.profile.image.LocalImageFileReader> { me.floow.shared.profile.image.createLocalImageFileReader() }
-    single<me.floow.domain.data.repos.PendingPostMediaStore> { me.floow.database.localstore.CommonPendingPostMediaStore() }
-    single<me.floow.domain.data.repos.PendingPostsSyncScheduler> { me.floow.database.localstore.CommonPendingPostsSyncScheduler { getOrNull() } }
     single<me.floow.shared.profile.uilogic.compose.PostComposerRepository> {
         me.floow.shared.profile.uilogic.compose.CommonPostComposerRepository(
+            authenticationManager = get(),
             categoryCatalogRepository = get(),
             postsRepository = get(),
             uploadsRepository = get(),
             postsLocalStore = get(),
             pendingPostsLocalStore = get(),
-            pendingPostsSyncScheduler = get(),
+            postOutbox = get(),
             pendingPostMediaStore = get(),
         )
     }
     single<me.floow.domain.data.repos.CommentsReadCursorStore> {
-        me.floow.shared.comments.CommonCommentsReadCursorStore()
-    }
-    single<me.floow.shared.profile.uilogic.edit.ProfileEditorRepository> {
-        me.floow.shared.profile.uilogic.edit.AndroidProfileEditorRepository(
-            profileRepository = get(),
-            profileLocalStore = get(),
-            usernameToIdCache = get(),
-            authenticationManager = get(),
-            authApi = get(),
-        )
+        me.floow.shared.comments.CommonCommentsReadCursorStore(get(), get(), getOrNull())
     }
 
     factory { LoginViewModel(get()) }
@@ -160,8 +142,8 @@ val sharedCommonModule = module {
     factory { params ->
         DirectChatStateHolder(
             repository = get(),
-            realtimeContract = params.getOrNull(),
-            presenceContract = params.getOrNull(),
+            realtimeContract = getOrNull<ChatRealtimeContract>(),
+            presenceContract = getOrNull<ChatPresenceContract>(),
             activityStore = get(),
             logger = get<Logger>(),
             mediaOutboxEngine = get<me.floow.shared.media.outbox.MediaOutboxEngine>(),
@@ -187,10 +169,14 @@ val sharedCommonModule = module {
             uploadsRepository = get(),
         )
     }
+    single<me.floow.comments.uilogic.PendingCommentStore> {
+        me.floow.shared.comments.RoomPendingCommentStore(get<me.floow.database.AppDatabase>().pendingCommentsDao())
+    }
     factory {
         CommentsStateHolder(
             commentsRepository = get(),
             commentsReadCursorStore = get(),
+            pendingCommentStore = get(),
             authenticationManager = get(),
             logger = get(),
         )

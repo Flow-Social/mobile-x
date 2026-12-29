@@ -1,5 +1,7 @@
 package me.floow.shared.profile.ui.segments.content
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -191,31 +193,28 @@ fun ProfilePostCard(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(bottom = 12.dp, end = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                StatsGlassButton(
-                    painter = painter,
-                    backgroundBoundsInWindow = backgroundImageBounds.value,
+                PostStatItem(
                     icon = {
                         Icon(
-                            imageVector = Icons.Default.Favorite,
+                            imageVector = me.floow.assetboard.shared.AssetIconsOutlinedFavoriteBorder,
                             contentDescription = null,
                             tint = Color.White,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(FlowIconSize.Status)
                         )
                     },
                     text = post.likesCount.toString()
                 )
 
-                StatsGlassButton(
-                    painter = painter,
-                    backgroundBoundsInWindow = backgroundImageBounds.value,
+                PostStatItem(
                     icon = {
                         Icon(
                             painter = painterResource(Res.drawable.chats_icon),
                             contentDescription = null,
                             tint = Color.White,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(FlowIconSize.Status)
                         )
                     },
                     text = post.commentsCount.toString()
@@ -310,36 +309,29 @@ private fun buildProfilePostSnapshot(
 }
 
 @Composable
-private fun StatsGlassButton(
-    painter: Painter,
-    backgroundBoundsInWindow: androidx.compose.ui.geometry.Rect?,
+private fun PostStatItem(
     icon: @Composable () -> Unit,
-    text: String
+    text: String,
+    modifier: Modifier = Modifier
 ) {
-    BlurGlassButton(
-        painter = painter,
-        showBackgroundImage = false,
-        backgroundBoundsInWindow = backgroundBoundsInWindow,
-        backgroundContentScale = ContentScale.Crop,
-        shape = RoundedCornerShape(127.dp),
-        containerColor = Color.White.copy(alpha = 0.3f),
-        blurRadius = 2.dp,
-        refractionScale = 1.2f
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
-        ) {
-            icon()
-            Text(
-                text = text,
-                color = Color.White,
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold
+        icon()
+        Text(
+            text = text,
+            color = Color.White,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                shadow = androidx.compose.ui.graphics.Shadow(
+                    color = Color.Black.copy(alpha = 0.5f),
+                    offset = androidx.compose.ui.geometry.Offset(0f, 1f),
+                    blurRadius = 4f
                 )
             )
-        }
+        )
     }
 }

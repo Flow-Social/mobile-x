@@ -14,6 +14,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import me.floow.uikit.theme.LocalTypography
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 
 @Composable
 fun TypingIndicator(
@@ -69,5 +71,25 @@ private fun TypingDots() {
                     .background(MaterialTheme.colorScheme.secondary)
             )
         }
+    }
+}
+
+@Preview
+@Composable
+private fun TypingIndicatorPreview() {
+    FlowPreview(darkTheme = false) {
+        TypingIndicator(
+            typingUsers = listOf("Лера")
+        )
+    }
+}
+
+@Preview
+@Composable
+private fun TypingIndicatorDarkPreview() {
+    FlowPreview(darkTheme = true) {
+        TypingIndicator(
+            typingUsers = listOf("Лера", "Богдан")
+        )
     }
 }

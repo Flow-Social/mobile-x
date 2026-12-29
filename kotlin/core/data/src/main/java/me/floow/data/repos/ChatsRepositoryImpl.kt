@@ -621,6 +621,24 @@ class ChatsRepositoryImpl(
 		}
 	}
 
+    override suspend fun forwardMessage(conversationId: Long, sourceId: Long, comment: Boolean, hideAuthor: Boolean, key: String): Boolean {
+        val result = chatsApi.forwardMessage(conversationId, sourceId, comment, hideAuthor, key)
+        val item = when (result) {
+            is ChatsSendMessageResponse.Success -> result.message
+            is ChatsSendMessageResponse.Conflict -> result.existingMessage ?: return false
+            else -> return false
+        }
+        if (item.conversationId != conversationId) return false
+        localStore.upsertMessage(item.toDomain().asSentWithClientMessageId(key))
+        invalidateConversationsMemoryCache()
+        return true
+    }
+
+    override suspend fun searchMessages(conversationId: Long, query: String, beforeId: Long?): DirectChatMessagesPage? {
+        val page = chatsApi.searchMessages(conversationId, query, beforeId) as? ChatsGetMessagesResponse.Success ?: return null
+        return DirectChatMessagesPage(items = page.items.map(ChatMessageItem::toDomain), nextBeforeId = page.nextBeforeId, peerLastReadMessageId = page.peerLastReadMessageId)
+    }
+
 	override suspend fun sendMessage(
 		conversationId: Long,
 		text: String,
@@ -1141,9 +1159,12 @@ class ChatsRepositoryImpl(
 		forEveryone: Boolean
 	): UpdateDataResponse {
 		if (conversationId <= 0L) return UpdateDataResponse.Failure()
-		localStore.deleteConversation(conversationId)
 		return when (chatsApi.deleteConversation(conversationId = conversationId, forEveryone = forEveryone)) {
-			ChatsDeleteConversationResponse.Success -> UpdateDataResponse.Success()
+			ChatsDeleteConversationResponse.Success -> {
+                localStore.deleteConversation(conversationId)
+                invalidateConversationsMemoryCache()
+                UpdateDataResponse.Success()
+            }
 			ChatsDeleteConversationResponse.NotFound,
 			ChatsDeleteConversationResponse.Error -> {
 				logger.d("ChatsRepositoryImpl.deleteConversation", "Failure response from backend")
@@ -1200,7 +1221,8 @@ class ChatsRepositoryImpl(
 				unreadCount = event.unreadCount,
 				firstUnreadId = event.firstUnreadId,
 				maxMessageId = event.maxMessageId,
-				readStateVersion = event.readStateVersion
+				readStateVersion = event.readStateVersion,
+				peerLastReadMessageId = event.peerLastReadMessageId
 			).also {
 				applyReadState(event)
 			}
@@ -1237,10 +1259,13 @@ class ChatsRepositoryImpl(
 				readStateVersion = event.readStateVersion
 			).also {
 				applyReadState(event)
-				event.actorLastReadMessageId?.let { messageId ->
+					event.actorLastReadMessageId
+						.takeIf { it != null && it > 0L }
+						?.let { messageId ->
 					localStore.applyPeerLastReadUpTo(
 						conversationId = event.conversationId,
-						messageId = messageId
+						messageId = messageId,
+						actorUserId = event.actorUserId,
 					)
 				}
 				invalidateConversationsMemoryCache()
@@ -1396,6 +1421,7 @@ private fun ChatMessageItem.toDomain(): DirectChatMessage {
 		clientMessageId = clientMessageId,
 		replyToMessageId = replyToMessageId,
 		replyToMessageText = replyToMessageText,
+		forwardedFrom = forwardedFrom,
 		isPinned = isPinned,
 		pinnedAt = pinnedAt,
 		pinnedByUserId = pinnedByUserId,

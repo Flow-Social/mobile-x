@@ -1,5 +1,7 @@
 package me.floow.shared.chats.media.editor
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -164,21 +166,24 @@ fun ChatImageEditorScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = onCancel, enabled = !isSaving) {
-                    Icon(Icons.Default.Close, contentDescription = "Отмена", tint = Color.White)
+                    Icon(me.floow.assetboard.shared.AssetIconsFilledClose, contentDescription = "Отмена", tint = Color.White,
+                        modifier = Modifier.size(FlowIconSize.Default))
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (isDrawingMode && strokes.isNotEmpty()) {
                         IconButton(onClick = { if (strokes.isNotEmpty()) strokes.removeAt(strokes.lastIndex) }) {
-                            Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "Отменить", tint = Color.White)
+                            Icon(me.floow.assetboard.shared.AssetIconsAutoMirroredFilledUndo, contentDescription = "Отменить", tint = Color.White,
+                        modifier = Modifier.size(FlowIconSize.Default))
                         }
                     }
 
                     IconButton(onClick = { isDrawingMode = !isDrawingMode }) {
                         Icon(
-                            Icons.Default.Edit,
+                            me.floow.assetboard.shared.AssetIconsFilledEdit,
                             contentDescription = "Рисование",
-                            tint = if (isDrawingMode) MaterialTheme.colorScheme.primary else Color.White
+                            tint = if (isDrawingMode) MaterialTheme.colorScheme.primary else Color.White,
+                        modifier = Modifier.size(FlowIconSize.Default)
                         )
                     }
 
@@ -186,7 +191,8 @@ fun ChatImageEditorScreen(
                         rotationDegrees = (rotationDegrees + 90f) % 360f
                         updateCropRectForPreset(activePreset, img.width, img.height, rotationDegrees)
                     }) {
-                        Icon(Icons.Default.RotateRight, contentDescription = "Повернуть", tint = Color.White)
+                        Icon(me.floow.assetboard.shared.AssetIconsFilledRotateRight, contentDescription = "Повернуть", tint = Color.White,
+                        modifier = Modifier.size(FlowIconSize.Default))
                     }
 
                     IconButton(
@@ -194,13 +200,20 @@ fun ChatImageEditorScreen(
                             if (isSaving) return@IconButton
                             isSaving = true
                             scope.launch {
-                                val resultPath = processor.processAndSaveImage(
-                                    sourcePath = sourceUri,
-                                    rotationDegrees = rotationDegrees,
-                                    strokes = strokes.toList(),
-                                    cropRectNormalized = cropRectNormalized
-                                )
-                                isSaving = false
+                                val resultPath = try {
+                                    processor.processAndSaveImage(
+                                        sourcePath = sourceUri,
+                                        rotationDegrees = rotationDegrees,
+                                        strokes = strokes.toList(),
+                                        cropRectNormalized = cropRectNormalized
+                                    )
+                                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) {
+                                    null
+                                } finally {
+                                    isSaving = false
+                                }
                                 if (resultPath != null) {
                                     onApply(resultPath)
                                 } else {
@@ -213,7 +226,8 @@ fun ChatImageEditorScreen(
                         if (isSaving) {
                             CircularProgressIndicator(color = Color.White, modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                         } else {
-                            Icon(Icons.Default.Check, contentDescription = "Готово", tint = MaterialTheme.colorScheme.primary)
+                            Icon(me.floow.assetboard.shared.AssetIconsFilledCheck, contentDescription = "Готово", tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(FlowIconSize.Default))
                         }
                     }
                 }

@@ -13,10 +13,14 @@ interface FeedSyncCommandsDao {
 
 	@Query(
 		"""
-		SELECT * FROM feed_sync_commands
-		WHERE userId = :userId
-		  AND nextAttemptAt <= :nowMs
-		ORDER BY nextAttemptAt ASC, id ASC
+		SELECT c.* FROM feed_sync_commands AS c
+		WHERE c.userId = :userId
+		  AND c.nextAttemptAt <= :nowMs
+		  AND NOT EXISTS (
+		      SELECT 1 FROM feed_sync_commands AS prior
+		      WHERE prior.userId = c.userId AND prior.postId = c.postId AND prior.id < c.id
+		  )
+		ORDER BY c.nextAttemptAt ASC, c.id ASC
 		LIMIT 1
 		"""
 	)
@@ -28,7 +32,13 @@ interface FeedSyncCommandsDao {
 	@Query("UPDATE feed_sync_commands SET attempts = attempts + 1, nextAttemptAt = :nextAttemptAt WHERE id = :id")
 	suspend fun incrementAttempts(id: Long, nextAttemptAt: Long)
 
-	@Query("SELECT MIN(nextAttemptAt) FROM feed_sync_commands WHERE userId = :userId")
+	@Query("""
+		SELECT MIN(c.nextAttemptAt) FROM feed_sync_commands AS c
+		WHERE c.userId = :userId AND NOT EXISTS (
+		    SELECT 1 FROM feed_sync_commands AS prior
+		    WHERE prior.userId = c.userId AND prior.postId = c.postId AND prior.id < c.id
+		)
+	""")
 	suspend fun nextAttemptAt(userId: String): Long?
 
 	@Query("SELECT COUNT(*) FROM feed_sync_commands WHERE userId = :userId")

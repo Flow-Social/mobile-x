@@ -68,6 +68,7 @@ data class DirectChatOutboxCommand(
 	val updatedAt: Long,
 	val localFilePath: String? = null,
 	val mediaUrl: String? = null,
+	val mediaObjectKey: String? = null,
 	val mediaThumbnailUrl: String? = null,
 	val mediaMimeType: String? = null,
 	val mediaSizeBytes: Long = 0L,
@@ -91,6 +92,7 @@ data class DirectChatMessage(
 	val clientMessageId: String? = null,
 	val replyToMessageId: Long?,
 	val replyToMessageText: String?,
+	val forwardedFrom: String? = null,
 	val isPinned: Boolean,
 	val pinnedAt: Long?,
 	val pinnedByUserId: String?,
@@ -181,7 +183,8 @@ sealed interface DirectChatRealtimeEvent {
 		val unreadCount: Int,
 		val firstUnreadId: Long?,
 		val maxMessageId: Long,
-		val readStateVersion: Long = 0L
+		val readStateVersion: Long = 0L,
+		val peerLastReadMessageId: Long? = null,
 	) : DirectChatRealtimeEvent
 
 	data class MessageCreated(

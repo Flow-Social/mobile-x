@@ -63,7 +63,11 @@ private data class CreateDirectChatRequest(
 )
 
 @Serializable
+private data class ForwardSource(@SerialName("message_id") val messageId: Long?, @SerialName("comment_id") val commentId: Long?, @SerialName("hide_author") val hideAuthor: Boolean)
+
+@Serializable
 private data class SendChatMessageRequest(
+    val forward: ForwardSource? = null,
 	val text: String,
 	@SerialName("client_message_id") val clientMessageId: String? = null,
 	@SerialName("idempotency_key") val idempotencyKey: String? = null,
@@ -425,7 +429,12 @@ class ChatsApiImpl(
 		conversationId: Long,
 		limit: Int,
 		beforeId: Long?
-	): ChatsGetMessagesResponse {
+	): ChatsGetMessagesResponse = messagePage(conversationId, limit, beforeId, null)
+
+    override suspend fun searchMessages(conversationId: Long, query: String, beforeId: Long?): ChatsGetMessagesResponse =
+        messagePage(conversationId, 50, beforeId, query)
+
+    private suspend fun messagePage(conversationId: Long, limit: Int, beforeId: Long?, query: String?): ChatsGetMessagesResponse {
 		return safeApiCall(errorResponse = ChatsGetMessagesResponse.Error) {
 			val authToken = authenticationManager.getAuthTokenOrNull()
 				?: return@safeApiCall ChatsGetMessagesResponse.Error
@@ -437,6 +446,7 @@ class ChatsApiImpl(
 				addAuthTokenHeader(authToken)
 				url {
 					parameters.append("limit", limit.coerceIn(1, MAX_CHAT_MESSAGES_LIMIT).toString())
+					if (!query.isNullOrBlank()) parameters.append("search", query)
 					if (beforeId != null && beforeId > 0L) {
 						parameters.append("before_id", beforeId.toString())
 					}
@@ -528,11 +538,16 @@ class ChatsApiImpl(
 		text: String,
 		clientMessageId: String?,
 		replyToMessageId: Long?
-	): ChatsSendMessageResponse {
+	): ChatsSendMessageResponse = sendContent(conversationId, text, clientMessageId, replyToMessageId, null)
+
+    override suspend fun forwardMessage(conversationId: Long, sourceId: Long, comment: Boolean, hideAuthor: Boolean, key: String): ChatsSendMessageResponse =
+        sendContent(conversationId, "", key, null, ForwardSource(sourceId.takeUnless { comment }, sourceId.takeIf { comment }, hideAuthor))
+
+    private suspend fun sendContent(conversationId: Long, text: String, clientMessageId: String?, replyToMessageId: Long?, source: ForwardSource?): ChatsSendMessageResponse {
 		return safeApiCall(errorResponse = ChatsSendMessageResponse.Error) {
 			val authToken = authenticationManager.getAuthTokenOrNull()
 				?: return@safeApiCall ChatsSendMessageResponse.Error
-			if (conversationId <= 0L || text.isBlank()) {
+			if (conversationId <= 0L || (text.isBlank() && source == null)) {
 				return@safeApiCall ChatsSendMessageResponse.Error
 			}
 
@@ -542,6 +557,7 @@ class ChatsApiImpl(
 				setBody(
 					JsonSerializer.encodeToString(
 						SendChatMessageRequest(
+							forward = source,
 							text = text.trim(),
 							clientMessageId = clientMessageId?.trim()?.takeIf(String::isNotEmpty),
 							replyToMessageId = replyToMessageId?.takeIf { it > 0L }?.toString()

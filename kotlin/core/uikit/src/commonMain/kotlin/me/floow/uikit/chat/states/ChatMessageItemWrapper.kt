@@ -67,8 +67,9 @@ import androidx.compose.ui.unit.sp
 import me.floow.uikit.chat.common.ElevatedMessageData
 import me.floow.uikit.chat.components.ChatAlbumBubble
 import me.floow.uikit.chat.components.ReplyPill
-import me.floow.uikit.chat.components.LocalChatTextSendTransitions
-import me.floow.uikit.chat.components.ChatTextSendTarget
+import me.floow.uikit.chat.components.LocalChatSendTransitions
+import me.floow.uikit.chat.components.ChatSendTarget
+import me.floow.uikit.chat.components.ChatVideoSendSource
 import androidx.compose.runtime.DisposableEffect
 import me.floow.uikit.chat.components.ChatMessageTimestamp
 import me.floow.uikit.chat.components.ChatTailVector
@@ -166,9 +167,7 @@ internal fun LazyItemScope.ChatMessageItemWrapper(
     val shouldShowUnreadBoundaryAfterMessage = isReverseLayout && isUnreadBoundary
 
 	val isPostPreview = message is PostPreviewMessage
-	val isVideoCircle = message is VideoCircleOutMessage ||
-		(message as? VideoCircleOutMessage) != null ||
-		message::class.simpleName?.contains("VideoCircle", ignoreCase = true) == true
+	val isVideoCircle = message is VideoCircleOutMessage
 	val elevationLayer = rememberGraphicsLayer()
 	val isVoice = message is VoiceMessage
 	val isImage = message is ImageMessage
@@ -178,20 +177,24 @@ internal fun LazyItemScope.ChatMessageItemWrapper(
 		((message as? VideoCircleOutMessage)?.isOutgoing == true) ||
 		(message is VoiceMessage && message.isOutgoing)
 
-    val flights = LocalChatTextSendTransitions.current
-    val textFlight = if (isOut) flights?.get(message.uiKey) else null
-    val flightLayer = if (textFlight != null) rememberGraphicsLayer() else null
-    if (textFlight != null) {
-        DisposableEffect(textFlight) {
+    val flights = LocalChatSendTransitions.current
+    val activeFlight = if (isOut) flights?.get(message.uiKey) else null
+    val videoFlight = activeFlight?.takeIf { it.source == ChatVideoSendSource }
+    val drawnFlight = activeFlight?.takeUnless { it.source == ChatVideoSendSource }
+    val flightLayer = if (drawnFlight != null) rememberGraphicsLayer() else null
+    val flightDetails = if (drawnFlight == null) Modifier else Modifier.graphicsLayer {
+        alpha = ((drawnFlight.progress.value - 0.65f) / 0.35f).coerceIn(0f, 1f)
+    }
+    if (activeFlight != null) {
+        DisposableEffect(activeFlight) {
             onDispose {
                 // A recycled row can no longer provide a valid layer.
-                flights?.finish(message.uiKey, textFlight)
+                flights?.finish(message.uiKey, activeFlight)
             }
         }
     }
-    val isTextEntry = !isImage && !isVideoCircle && !isVoice && !isPostPreview
     val entrance = remember(message.uiKey, entryTimeMillis) {
-        if (textFlight == null && isTextEntry && entryTimeMillis != null &&
+        if (activeFlight == null && entryTimeMillis != null &&
             currentChatTimeMillis() - entryTimeMillis in 0..650L &&
             playedEntrances[message.uiKey] != entryTimeMillis
         ) Animatable(0f) else null
@@ -238,6 +241,7 @@ internal fun LazyItemScope.ChatMessageItemWrapper(
 			)
 			val bounds = coordinates.boundsInRoot()
 			visibleBubbleRect = bounds
+            if (bounds.width > 0f && bounds.height > 0f) videoFlight?.videoTargetReady = true
 			if (!isScrollBusy || isVideoCircle) {
 				bubbleBoundsByMessageKey[message.uiKey] = bounds
 				bubbleBoundsByMessageKey["msg_${message.id}"] = bounds
@@ -248,9 +252,9 @@ internal fun LazyItemScope.ChatMessageItemWrapper(
 			}
 		}
 		.drawWithContent {
-            if (textFlight != null && flightLayer != null) {
+            if (drawnFlight != null && flightLayer != null) {
                 flightLayer.record { this@drawWithContent.drawContent() }
-                bubbleRect?.let { textFlight.target = ChatTextSendTarget(it, flightLayer) }
+                bubbleRect?.let { drawnFlight.target = ChatSendTarget(it, flightLayer) }
                 return@drawWithContent
             }
 			if (activeElevation != null && activeElevation.foregroundLayer === elevationLayer) {
@@ -371,10 +375,20 @@ internal fun LazyItemScope.ChatMessageItemWrapper(
 		}
 
 
+        message.forwardedFrom?.let { name ->
+            androidx.compose.material3.Text(
+                text = "Переслано от $name",
+                style = androidx.compose.material3.MaterialTheme.typography.labelMedium,
+                color = androidx.compose.material3.MaterialTheme.colorScheme.primary,
+                maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                modifier = Modifier.align(if (isOut) Alignment.End else Alignment.Start)
+                    .padding(horizontal = 18.dp, vertical = 3.dp)
+            )
+        }
         val mediaQuote = message.quote
         if ((isImage || isVoice || isVideoCircle || isPostPreview) && mediaQuote != null) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                modifier = flightDetails.fillMaxWidth().padding(horizontal = 16.dp),
                 horizontalArrangement = if (isOut) Arrangement.End else Arrangement.Start,
             ) {
                 ReplyPill(
@@ -399,7 +413,6 @@ internal fun LazyItemScope.ChatMessageItemWrapper(
 				interactionEnabled = false,
 				modifier = Modifier
 					.fillMaxWidth()
-					.animateItem(fadeInSpec = null, placementSpec = null, fadeOutSpec = null)
                     .then(if (entrance != null) Modifier.graphicsLayer {
                         val progress = entrance.value
                         val remaining = 1f - progress
@@ -612,7 +625,7 @@ internal fun LazyItemScope.ChatMessageItemWrapper(
 										message = message,
 										isOutgoing = message.isOutgoing,
 										showUnreadDot = showUnreadDot,
-										modifier = Modifier.chatMessageTimestampPadding(message.isOutgoing),
+										modifier = flightDetails.chatMessageTimestampPadding(message.isOutgoing),
 									)
 								}
 							}
@@ -667,7 +680,7 @@ internal fun LazyItemScope.ChatMessageItemWrapper(
 										message = message,
 										isOutgoing = message.isOutgoing,
 										showUnreadDot = showUnreadDot,
-										modifier = Modifier.chatMessageTimestampPadding(message.isOutgoing),
+										modifier = flightDetails.chatMessageTimestampPadding(message.isOutgoing),
 									)
 								}
 							}

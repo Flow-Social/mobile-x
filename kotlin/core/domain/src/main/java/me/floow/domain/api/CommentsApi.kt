@@ -14,7 +14,8 @@ interface CommentsApi {
 		limit: Int,
 		anchorCommentId: Long? = null,
 		anchorBefore: Int? = null,
-		anchorAfter: Int? = null
+		anchorAfter: Int? = null,
+		beforeCursor: String? = null
 	): GetCommentsResponse
 
 	suspend fun getCommentsContext(

@@ -22,6 +22,21 @@ class SharedChatSessionCache {
 	var savedMessagesConversationId: Long? = null
 		private set
 
+	fun clear() {
+		_chats.value = null
+		threadSnapshotsByConversationId.clear()
+		conversationIdByPeerUserId.clear()
+		savedMessagesEnsureStarted = false
+		savedMessagesEnsured = false
+		savedMessagesConversationId = null
+	}
+
+    fun forgetThread(id: Long) {
+        threadSnapshotsByConversationId.remove(id)
+        conversationIdByPeerUserId.entries.removeAll { it.value == id }
+        _chats.value = _chats.value?.filterNot { it.conversationId == id }
+    }
+
 	fun updateChats(items: List<ChatListItemModel>) {
 		_chats.value = items
 	}
@@ -42,7 +57,11 @@ class SharedChatSessionCache {
 
 	fun cacheThreadSnapshot(snapshot: ChatThreadSnapshot) {
 		val conversationId = snapshot.conversationId ?: return
+		threadSnapshotsByConversationId.remove(conversationId)
 		threadSnapshotsByConversationId[conversationId] = snapshot
+		if (threadSnapshotsByConversationId.size > 12) {
+			threadSnapshotsByConversationId.remove(threadSnapshotsByConversationId.keys.first())
+		}
 		conversationIdByPeerUserId[snapshot.header.peerUserId] = conversationId
 		if (snapshot.header.isSavedMessages) {
 			savedMessagesConversationId = conversationId

@@ -72,6 +72,7 @@ class EditPostStateHolder(
     fun reloadCategories() {
         scope.launch {
             _state.update { it.copy(isCategoriesLoading = true, isCategoriesError = false, errorMessage = null) }
+            try {
             repository.loadCategories()
                 .onSuccess { categories ->
                     _state.update { current ->
@@ -101,6 +102,11 @@ class EditPostStateHolder(
                 .onFailure {
                     _state.update { it.copy(isCategoriesLoading = false, isCategoriesError = true) }
                 }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _state.update { it.copy(isCategoriesLoading = false, isCategoriesError = true) }
+            }
         }
     }
 

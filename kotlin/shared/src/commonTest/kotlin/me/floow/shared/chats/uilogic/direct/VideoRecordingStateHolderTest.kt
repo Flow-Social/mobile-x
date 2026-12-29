@@ -228,15 +228,19 @@ class VideoRecordingStateHolderTest {
 
     @Test
     fun `pause recording transitions to preview mode without sending until sendRecordedVideo`() = runTest {
-        val recorder = FakeVideoRecorderBridge()
+        val recorder = FakeVideoRecorderBridge().apply {
+            currentRecordingFilePath = "/tmp/video_circle_preview.mp4"
+        }
         val sentClips = mutableListOf<RecordedClip>()
         val holder = createHolder(backgroundScope, recorder, sentClips) { testScheduler.currentTime }
+        holder.onInstantFlightTrigger = { clip, _ -> sentClips += clip }
 
         holder.onRecordButtonPress()
         advanceTimeBy(1_200)
         holder.pauseRecording()
 
         assertEquals(1, recorder.stopCalls)
+        assertTrue(sentClips.isEmpty())
         recorder.complete("/tmp/video_circle_preview.mp4", durationMs = 1_200L)
         advanceUntilIdle()
 

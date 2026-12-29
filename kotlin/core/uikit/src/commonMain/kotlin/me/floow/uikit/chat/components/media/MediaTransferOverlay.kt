@@ -1,5 +1,7 @@
 package me.floow.uikit.chat.components.media
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -51,7 +53,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import me.floow.uikit.chat.model.MediaTransferActionIcon
+import me.floow.uikit.chat.model.MediaTransferPhase
 import me.floow.uikit.chat.model.MediaTransferUiState
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 
 @Composable
 fun MediaTransferOverlay(
@@ -124,7 +129,11 @@ private fun MediaTransferControl(
 		state.canCancel && onCancel != null -> onCancel
 		else -> onClick
 	}
-	val iconSize = (controlSize * 0.48f).coerceAtLeast(14.dp)
+	val iconSize = when {
+        controlSize >= FlowIconSize.TouchTarget -> FlowIconSize.Default
+        controlSize >= 36.dp -> FlowIconSize.Compact
+        else -> FlowIconSize.Status
+    }
 
 	Column(
 		horizontalAlignment = Alignment.CenterHorizontally,
@@ -335,11 +344,11 @@ private fun MediaTransferActionIcon.toImageVector(): ImageVector? {
 	return when (this) {
 		MediaTransferActionIcon.None,
 		MediaTransferActionIcon.Loader -> null
-		MediaTransferActionIcon.Upload -> Icons.Filled.KeyboardArrowUp
-		MediaTransferActionIcon.Download -> Icons.Filled.KeyboardArrowDown
-		MediaTransferActionIcon.Retry -> Icons.Filled.Refresh
-		MediaTransferActionIcon.Cancel -> Icons.Filled.Close
-		MediaTransferActionIcon.Play -> Icons.Filled.PlayArrow
+		MediaTransferActionIcon.Upload -> me.floow.assetboard.coreuikit.AssetIconsFilledKeyboardArrowUp
+		MediaTransferActionIcon.Download -> me.floow.assetboard.coreuikit.AssetIconsFilledKeyboardArrowDown
+		MediaTransferActionIcon.Retry -> me.floow.assetboard.coreuikit.AssetIconsFilledRefresh
+		MediaTransferActionIcon.Cancel -> me.floow.assetboard.coreuikit.AssetIconsFilledClose
+		MediaTransferActionIcon.Play -> me.floow.assetboard.coreuikit.AssetIconsFilledPlayArrow
 	}
 }
 
@@ -355,3 +364,45 @@ private fun MediaTransferUiState.shouldShowIndeterminateRing(): Boolean {
 		MediaTransferActionIcon.Play -> false
 	}
 }
+
+@Preview
+@Composable
+private fun MediaTransferOverlayPreview() {
+	FlowPreview(darkTheme = false) {
+		Box(
+			modifier = Modifier.size(160.dp).background(Color.Gray),
+			contentAlignment = Alignment.Center,
+		) {
+			MediaTransferOverlay(
+				state = MediaTransferUiState(
+					phase = MediaTransferPhase.Uploading,
+					progress = 0.65f,
+					actionIcon = MediaTransferActionIcon.Cancel,
+					canCancel = true,
+					sizeText = "4.2 MB",
+				),
+			)
+		}
+	}
+}
+
+@Preview
+@Composable
+private fun MediaTransferOverlayDarkPreview() {
+	FlowPreview(darkTheme = true) {
+		Box(
+			modifier = Modifier.size(160.dp).background(Color.DarkGray),
+			contentAlignment = Alignment.Center,
+		) {
+			MediaTransferOverlay(
+				state = MediaTransferUiState(
+					phase = MediaTransferPhase.Failed,
+					canRetry = true,
+					actionIcon = MediaTransferActionIcon.Retry,
+					sizeText = "Ошибка",
+				),
+			)
+		}
+	}
+}
+

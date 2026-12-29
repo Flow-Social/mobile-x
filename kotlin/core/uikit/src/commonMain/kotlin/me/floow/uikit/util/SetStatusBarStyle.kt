@@ -16,6 +16,8 @@ fun SetSystemBarStyle(
     darkNavigationBarIcons: Boolean? = null,
     navigationBarContrastEnforced: Boolean? = null
 ) {
+    if (androidx.compose.ui.platform.LocalInspectionMode.current) return
+
     val controller = LocalSystemBarStyle.current
     val token = remember { Any() }
     val style = SystemBarStyle(

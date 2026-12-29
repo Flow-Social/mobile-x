@@ -84,7 +84,7 @@ actual fun NativeCameraRecordingPreview(
         contentAlignment = Alignment.Center,
     ) {
         Icon(
-            imageVector = Icons.Default.Videocam,
+            imageVector = me.floow.assetboard.shared.AssetIconsFilledVideocam,
             contentDescription = "Camera Preview",
             tint = Color.White.copy(alpha = 0.7f),
             modifier = Modifier.size(48.dp),
@@ -179,8 +179,8 @@ internal actual fun NativeVideoCirclePlayer(
                             ?: retriever.frameAtTime
                         if (bmp != null) {
                             val imgBmp = bmp.asImageBitmap()
-                            storeCachedThumbnail(videoUrl, imgBmp)
                             withContext(Dispatchers.Main) {
+                                storeCachedThumbnail(videoUrl, imgBmp)
                                 localThumbnailBitmap = imgBmp
                             }
                         }

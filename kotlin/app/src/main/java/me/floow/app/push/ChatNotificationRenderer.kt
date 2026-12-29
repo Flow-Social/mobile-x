@@ -52,8 +52,12 @@ class ChatNotificationRenderer(
 		val notificationId = buildConversationNotificationId(payload.conversationId)
 		val notification = buildNotification(payload, tag, notificationId)
 		val manager = NotificationManagerCompat.from(context)
-		manager.notify(tag, notificationId, notification)
-		manager.notify(tag, SUMMARY_NOTIFICATION_ID, buildSummaryNotification(payload))
+		try {
+			manager.notify(tag, notificationId, notification)
+			manager.notify(tag, SUMMARY_NOTIFICATION_ID, buildSummaryNotification(payload))
+		} catch (_: SecurityException) {
+			return RenderOutcome.Failed
+		}
 
 		DirectChatNotificationCenter.registerConversationNotification(
 			context = context,

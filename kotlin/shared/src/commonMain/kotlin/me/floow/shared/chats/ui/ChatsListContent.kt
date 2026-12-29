@@ -1,9 +1,12 @@
 package me.floow.shared.chats.ui
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -23,13 +27,15 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material3.CircularProgressIndicator
+import me.floow.uikit.components.loading.FlowInlineLoadingIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -65,10 +71,26 @@ fun ChatsListContent(
 	isLoadingMore: Boolean = false,
 	hasMore: Boolean = false,
 	loadMoreError: Boolean = false,
+	onVisiblePeerIdsChanged: (List<String>) -> Unit = {},
 	modifier: Modifier = Modifier,
 ) {
+	val listState = rememberLazyListState()
+	LaunchedEffect(listState, items) {
+		snapshotFlow {
+			listState.layoutInfo.visibleItemsInfo.mapNotNull { info -> info.key as? String }
+				.toSet()
+				.let { visibleKeys ->
+					items.asSequence()
+						.filter { it.id in visibleKeys }
+						.mapNotNull { it.peerUserId?.trim()?.takeIf(String::isNotEmpty) }
+						.distinct()
+						.toList()
+				}
+		}.distinctUntilChanged().collect(onVisiblePeerIdsChanged)
+	}
 	LazyColumn(
 		modifier = modifier,
+		state = listState,
 	) {
 		item { Spacer(Modifier.height(8.dp)) }
 		items(
@@ -104,10 +126,7 @@ fun ChatsListContent(
 				) {
 					when {
 						isLoadingMore -> {
-							CircularProgressIndicator(
-								modifier = Modifier.size(24.dp),
-								strokeWidth = 2.dp,
-							)
+							FlowInlineLoadingIndicator()
 						}
 						loadMoreError -> {
 							TextButton(onClick = onLoadMore) {
@@ -149,7 +168,7 @@ private fun ChatListItem(
 
 	Row(
 		modifier = modifier
-			.clickable { onClick(chat) }
+			.combinedClickable(onClick = { onClick(chat) }, onLongClick = { onLongClick(chat) })
 			.padding(horizontal = 14.dp, vertical = 8.dp)
 			.height(62.dp),
 		verticalAlignment = Alignment.CenterVertically,
@@ -186,7 +205,8 @@ private fun ChatListItem(
 					Icon(
 						painter = mutedIcon,
 						contentDescription = null,
-						tint = Color.Unspecified,
+						tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(FlowIconSize.Status),
 					)
 				}
 
@@ -194,22 +214,23 @@ private fun ChatListItem(
 					Spacer(Modifier.width(4.dp))
 					when (chat.deliveryStatus) {
 						ChatDeliveryStatus.Sending -> Icon(
-							imageVector = Icons.Outlined.Schedule,
+							imageVector = me.floow.assetboard.shared.AssetIconsOutlinedSchedule,
 							contentDescription = null,
 							tint = MaterialTheme.colorScheme.onSurfaceVariant,
-							modifier = Modifier.size(16.dp),
+							modifier = Modifier.size(FlowIconSize.Delivery),
 						)
 						ChatDeliveryStatus.Failed -> Icon(
-							imageVector = Icons.Outlined.ErrorOutline,
+							imageVector = me.floow.assetboard.shared.AssetIconsOutlinedErrorOutline,
 							contentDescription = null,
 							tint = MaterialTheme.colorScheme.error,
-							modifier = Modifier.size(16.dp),
+							modifier = Modifier.size(FlowIconSize.Delivery),
 						)
 						ChatDeliveryStatus.Sent,
 						ChatDeliveryStatus.Read -> Icon(
 							painter = if (chat.deliveryStatus == ChatDeliveryStatus.Read) readIcon else sentIcon,
 							contentDescription = null,
-							tint = Color.Unspecified,
+							tint = if (chat.deliveryStatus == ChatDeliveryStatus.Read) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(FlowIconSize.Delivery),
 						)
 					}
 				}
@@ -217,10 +238,10 @@ private fun ChatListItem(
 				if (chat.isPinned) {
 					Spacer(Modifier.width(4.dp))
 					Icon(
-						imageVector = Icons.Default.PushPin,
+						imageVector = me.floow.assetboard.shared.AssetIconsFilledPushPin,
 						contentDescription = null,
 						tint = MaterialTheme.colorScheme.primary,
-						modifier = Modifier.size(15.dp),
+						modifier = Modifier.size(FlowIconSize.Status),
 					)
 				}
 
@@ -332,10 +353,10 @@ private fun AvatarBox(
 					contentAlignment = Alignment.Center,
 				) {
 					Icon(
-						imageVector = Icons.Default.Bookmark,
+						imageVector = me.floow.assetboard.shared.AssetIconsFilledBookmark,
 						contentDescription = null,
 						tint = MaterialTheme.colorScheme.onPrimary,
-						modifier = Modifier.size(26.dp),
+						modifier = Modifier.size(FlowIconSize.Default),
 					)
 				}
 			}

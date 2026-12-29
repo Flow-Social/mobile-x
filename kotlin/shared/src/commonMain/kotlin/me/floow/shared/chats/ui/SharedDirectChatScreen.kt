@@ -47,10 +47,11 @@ import me.floow.uikit.chat.common.ChatScreenBody
 import me.floow.uikit.chat.common.MessageContextMenuOverlay
 import me.floow.uikit.chat.input.ChatInputMode
 import me.floow.uikit.chat.components.FlowPinnedMessagesBar
+import me.floow.uikit.chat.components.ChatMediaSendAnchor
 import me.floow.uikit.chat.components.ChatTextSendSource
-import me.floow.uikit.chat.components.ChatTextSendTransitions
-import me.floow.uikit.chat.components.ChatTextSendTransitionLayer
-import me.floow.uikit.chat.components.LocalChatTextSendTransitions
+import me.floow.uikit.chat.components.ChatSendTransitions
+import me.floow.uikit.chat.components.ChatSendTransitionLayer
+import me.floow.uikit.chat.components.LocalChatSendTransitions
 import me.floow.uikit.chat.input.ChatInputController
 import me.floow.uikit.chat.input.rememberChatInputController
 import me.floow.uikit.chat.input.rememberChatInputLayoutState
@@ -68,6 +69,11 @@ import me.floow.uikit.chat.states.HasDataState
 import me.floow.uikit.chat.states.LocalContextMenuElevation
 import me.floow.uikit.util.overlayHorizontalSwipeZone
 import org.jetbrains.compose.resources.painterResource
+import me.floow.shared.preview.PreviewFixtures
+import me.floow.uikit.chat.components.ChatAlbumBubble
+import me.floow.uikit.chat.components.VoiceMessageBubble
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 
 @Composable
 internal fun SharedDirectChatScreen(
@@ -79,8 +85,12 @@ internal fun SharedDirectChatScreen(
 	resolveContextMenuActions: (Long) -> List<ChatContextMenuAction>,
 	onBackClick: () -> Unit,
 	onHeaderClick: (() -> Unit)?,
+	onMoreClick: (() -> Unit)? = null,
+	onForwardSelectionClick: (() -> Unit)? = null,
 	onInputChange: (String) -> Unit,
 	onSendClick: () -> String?,
+    sendTransitions: ChatSendTransitions,
+    onMediaSendAnchor: (ChatMediaSendAnchor, Rect) -> Unit,
 	onReplyClick: (Long) -> Unit,
 	onClearReplyClick: () -> Unit,
 	onEditClick: (Long) -> Unit,
@@ -88,6 +98,7 @@ internal fun SharedDirectChatScreen(
 	onDeleteClick: (Long) -> Unit,
 	onTogglePinClick: (Long, Boolean) -> Unit,
 	onLoadMore: () -> Unit,
+	onRetryNewerPage: () -> Unit,
 	onRequestScrollToBottom: () -> Unit,
 	onUserStartedScroll: () -> Unit,
 	onViewportSnapshotChanged: (ChatViewportSnapshot) -> Unit,
@@ -120,7 +131,6 @@ internal fun SharedDirectChatScreen(
 	onReplyCreatedFeedback: () -> Unit = {},
 	emojiPanel: @Composable (ChatInputController) -> Unit = {},
 	videoRecordingOverlay: @Composable (Int, Rect?, Modifier) -> Unit = { _, _, _ -> },
-	flightState: me.floow.uikit.chat.model.FlightState? = null,
 	videoCircleFlightOverlay: @Composable (Modifier) -> Unit = {},
 	recordingState: me.floow.uikit.chat.model.VideoRecordingState = me.floow.uikit.chat.model.VideoRecordingState(),
 	onRecordButtonPress: () -> Unit = {},
@@ -173,9 +183,12 @@ internal fun SharedDirectChatScreen(
 		)
 	}
 	val config = remember(header) { sharedDirectChatConfig(header) }
-    val textFlights = remember(header.peerUserId) { ChatTextSendTransitions() }
     val textSource = remember(header.peerUserId) { mutableStateOf<ChatTextSendSource?>(null) }
-    val uiState = remember(state, selectionState) { state.toSharedChatUiState(selectionState) }
+	val thread = state as? DirectChatScreenState.HasData
+	val datedWindow = remember(thread?.messages, thread?.historyUpperBound) { thread?.datedWindow() }
+	val uiState = remember(state, selectionState, datedWindow) {
+		state.toSharedChatUiState(selectionState, datedWindow)
+	}
 	val density = LocalDensity.current
 	val fallbackPanelHeightPx = remember(density) { with(density) { 340.dp.roundToPx() } }
 	val inputController = rememberChatInputController(
@@ -351,7 +364,7 @@ internal fun SharedDirectChatScreen(
 
 	CompositionLocalProvider(
         LocalContextMenuElevation provides contextMenuElevatedData,
-        LocalChatTextSendTransitions provides textFlights,
+        LocalChatSendTransitions provides sendTransitions,
     ) {
         Box(Modifier.fillMaxSize()) {
 		ChatScreenBody(
@@ -376,12 +389,13 @@ internal fun SharedDirectChatScreen(
 		inputController = inputController,
 		actualImeHeightPx = actualImeHeightPx,
         onTextSendSource = { textSource.value = it },
+        onMediaSendAnchor = onMediaSendAnchor,
         onSendClick = {
             val draft = inputController.textFieldValue.text.trim()
             val source = textSource.value?.takeIf { it.layout.layoutInput.text.text.trim() == draft }
             val clientId = onSendClick()
             if (clientId != null && source != null && draft.isNotEmpty()) {
-                textFlights.start("cmid_$clientId", source)
+                sendTransitions.start("cmid_$clientId", source)
             }
         },
 		sendButtonActive = sendButtonActive,
@@ -423,7 +437,8 @@ internal fun SharedDirectChatScreen(
 			else -> replyField?.replyMessageText
 		},
 		onComposerReplyClose = if (hasDataState?.messageToEditId != null) onCancelEditClick else onClearReplyClick,
-		onTrailingClick = null,
+		onTrailingClick = onMoreClick,
+		onForwardSelectionClick = onForwardSelectionClick,
 		headerAvatarPainter = savedMessagesAvatarPainter,
 		dividerColor = config.dividerColor,
 		snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -446,7 +461,7 @@ internal fun SharedDirectChatScreen(
 		emojiPanel = {
 			emojiPanel(inputController)
 		},
-		content = { contentModifier, composerBottomInset ->
+		content = { contentModifier, composerBottomInset, composerReady ->
 			when (uiState) {
 				is ChatScreenUiState.Loading -> ChatMessagesSkeleton(
 					showIncomingAvatarSpace = config.interactionPolicy.showAuthorHeaderForInMessages,
@@ -495,6 +510,7 @@ internal fun SharedDirectChatScreen(
 						onScrollSettled = onScrollSettled,
 						onAnchorRestoreSettled = onAnchorRestoreSettled,
 						onAnchorRestoreTimedOut = onAnchorRestoreTimedOut,
+						suspendInitialPlacement = !composerReady && uiState.anchorRequest?.keepAnchored == true,
 						resolveContextMenuActions = { message ->
 							resolveContextMenuActions(message.id)
 						},
@@ -505,6 +521,7 @@ internal fun SharedDirectChatScreen(
 						rowBoundsByMessageKey = rowBoundsByMessageKey,
 						bubbleBoundsByMessageKey = bubbleBoundsByMessageKey,
 						onLoadMore = onLoadMore,
+						onLoadNewer = onRetryNewerPage,
 						config = config,
 						composerBottomInset = composerBottomInset,
 						messageListScrollEnabled = !videoCircleInteractionActive,
@@ -518,19 +535,12 @@ internal fun SharedDirectChatScreen(
 			}
 		},
 		bodyContentModifier = recordingContentTransformModifier,
-		screenOverlay = when {
-			recordingState.isActive -> {
-				{ overlayModifier ->
+		screenOverlay = { overlayModifier ->
+			when {
+				recordingState.isActive -> {
 					videoRecordingOverlay(recordingOverlayBottomInsetPx, recordingButtonBounds, overlayModifier)
 				}
-			}
-			flightState != null && flightState.phase == me.floow.uikit.chat.model.FlightPhase.InFlight -> {
-				{ overlayModifier ->
-					videoCircleFlightOverlay(overlayModifier)
-				}
-			}
-			isVoiceRecording -> {
-				{ overlayModifier ->
+				isVoiceRecording -> {
 					val voiceState = voiceRecordingState()
 					val lockThreshold = if (recordingState.lockThresholdPx > 0f) recordingState.lockThresholdPx else 180f
 					val lockProgress = ((-voiceState.dragOffsetY) / lockThreshold).coerceIn(0f, 1f)
@@ -554,8 +564,8 @@ internal fun SharedDirectChatScreen(
 						}
 					}
 				}
+				else -> videoCircleFlightOverlay(overlayModifier)
 			}
-			else -> null
 		},
 		contextMenuOverlay = { viewport ->
 			MessageContextMenuOverlay(
@@ -574,7 +584,7 @@ internal fun SharedDirectChatScreen(
 			.fillMaxSize()
 			.then(recordingSwipeBlockModifier),
         )
-        ChatTextSendTransitionLayer(textFlights)
+        ChatSendTransitionLayer(sendTransitions)
         }
     }
 }
@@ -610,4 +620,263 @@ private fun currentMessageIds(
 		.flatMap { datedMessages -> datedMessages.messages }
 		.map { message -> message.id }
 		.toSet()
+}
+
+@Composable
+internal fun SharedDirectChatContent(
+	state: DirectChatScreenState,
+	modifier: Modifier = Modifier,
+	initialHeader: ChatThreadHeaderModel = state.headerOrNull() ?: remember {
+		ChatThreadHeaderModel(
+			peerUserId = "preview_user",
+			title = "Богдан",
+			subtitle = "был(а) недавно",
+			avatarUrl = "https://images.unsplash.com/avatar-bogdan.jpg",
+		)
+	},
+	selectionState: ChatSelectionState = remember { ChatSelectionState() },
+	activeContextMenuMessageId: Long? = null,
+	contextMenuActions: List<ChatContextMenuAction> = emptyList(),
+	resolveContextMenuActions: (Long) -> List<ChatContextMenuAction> = { emptyList() },
+	onBackClick: () -> Unit = {},
+	onHeaderClick: (() -> Unit)? = null,
+	onInputChange: (String) -> Unit = {},
+	onSendClick: () -> String? = { null },
+	sendTransitions: ChatSendTransitions = remember { ChatSendTransitions() },
+	onMediaSendAnchor: (ChatMediaSendAnchor, Rect) -> Unit = { _, _ -> },
+	onReplyClick: (Long) -> Unit = {},
+	onClearReplyClick: () -> Unit = {},
+	onEditClick: (Long) -> Unit = {},
+	onCancelEditClick: () -> Unit = {},
+	onDeleteClick: (Long) -> Unit = {},
+	onTogglePinClick: (Long, Boolean) -> Unit = { _, _ -> },
+	onLoadMore: () -> Unit = {},
+	onRetryNewerPage: () -> Unit = {},
+	onRequestScrollToBottom: () -> Unit = {},
+	onUserStartedScroll: () -> Unit = {},
+	onViewportSnapshotChanged: (ChatViewportSnapshot) -> Unit = {},
+	onScrollSettled: () -> Unit = {},
+	onAnchorRestoreSettled: (Long, Int) -> Unit = { _, _ -> },
+	onAnchorRestoreTimedOut: (Long) -> Unit = {},
+	onMessageClick: (Long) -> Unit = {},
+	onMessageLongClick: (Long) -> Unit = {},
+	onReplyPreviewClick: (Long) -> Unit = {},
+	onContextMenuOpen: (Long, Rect?, Rect?, me.floow.uikit.chat.common.ElevatedMessageData?) -> Unit = { _, _, _, _ -> },
+	contextMenuAnchorRect: Rect? = null,
+	contextMenuHighlightRect: Rect? = null,
+	contextMenuElevatedData: me.floow.uikit.chat.common.ElevatedMessageData? = null,
+	isContextMenuOutgoing: Boolean? = null,
+	onDismissContextMenu: () -> Unit = {},
+	onContextMenuActionClick: (ChatContextMenuAction) -> Unit = {},
+	pendingDeleteMessageId: Long? = null,
+	isDeleteSelectionConfirmationVisible: Boolean = false,
+	onDismissDeleteMessageConfirmation: () -> Unit = {},
+	onDismissDeleteSelectionConfirmation: () -> Unit = {},
+	onConfirmDeleteMessage: (Long) -> Boolean = { false },
+	onUndoDeleteClick: () -> Unit = {},
+	onConfirmDeleteSelection: () -> Unit = {},
+	onSelectionCloseClick: () -> Unit = {},
+	onCopySelectionClick: () -> Unit = {},
+	onDeleteSelectionClick: () -> Unit = {},
+	onPinnedMessageClick: (Long) -> Unit = {},
+	snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
+	playbackBar: @Composable () -> Unit = {},
+	onReplyCreatedFeedback: () -> Unit = {},
+	emojiPanel: @Composable (ChatInputController) -> Unit = {},
+	videoRecordingOverlay: @Composable (Int, Rect?, Modifier) -> Unit = { _, _, _ -> },
+	videoCircleFlightOverlay: @Composable (Modifier) -> Unit = {},
+	recordingState: me.floow.uikit.chat.model.VideoRecordingState = remember { me.floow.uikit.chat.model.VideoRecordingState() },
+	onRecordButtonPress: () -> Unit = {},
+	onRecordButtonRelease: () -> Unit = {},
+	onRecordSwipeUp: () -> Unit = {},
+	onRecordSwipeLeft: () -> Unit = {},
+	onRecordDrag: (Float, Float) -> Unit = { _, _ -> },
+	onRecordStopClick: () -> Unit = {},
+	onRecordSendClick: () -> Unit = onRecordStopClick,
+	videoCircleInteractionActive: Boolean = false,
+	videoCircleContent: @Composable (me.floow.uikit.chat.model.VideoCircleOutMessage, Boolean, Dp, () -> Unit) -> Unit = { _, _, _, _ -> },
+	voiceContent: @Composable (me.floow.uikit.chat.model.VoiceMessage, Boolean, () -> Unit) -> Unit = { voiceMsg, _, _ ->
+		VoiceMessageBubble(
+			message = voiceMsg,
+			isPlaying = false,
+			currentPositionMs = 4_000L,
+			speed = 1.0f,
+			onPlayPauseClick = {},
+			onSeek = {},
+			onToggleSpeed = {},
+		)
+	},
+	imageContent: @Composable (
+		message: me.floow.uikit.chat.model.ImageMessage,
+		isSelectionMode: Boolean,
+		selectedImageIds: Set<Long>,
+		onToggleImageSelection: (Long) -> Unit,
+		onClick: () -> Unit,
+		onLongClick: () -> Unit,
+		onRetry: (String) -> Unit,
+		onCancel: (String) -> Unit,
+	) -> Unit = { albumMsg, isSelectionMode, selectedImageIds, onToggle, onClick, onLongClick, _, _ ->
+		ChatAlbumBubble(
+			message = albumMsg,
+			isSelectionMode = isSelectionMode,
+			selectedImageIds = selectedImageIds,
+			onClick = onClick,
+			onLongClick = onLongClick,
+			onToggleImageSelection = onToggle,
+			onImageClick = { _, _, _ -> },
+		)
+	},
+	onImageRetry: ((String) -> Unit)? = null,
+	onImageCancel: ((String) -> Unit)? = null,
+	onAttachClick: (() -> Unit)? = null,
+	recordButtonMode: me.floow.uikit.chat.model.ChatRecordButtonMode = me.floow.uikit.chat.model.ChatRecordButtonMode.Voice,
+	onRecordButtonModeToggle: () -> Unit = {},
+	voiceDraft: me.floow.uikit.chat.model.VoiceDraftUiState? = null,
+	onVoiceDraftPlayPause: () -> Unit = {},
+	onVoiceDraftSeek: (Float) -> Unit = {},
+	onVoiceDraftDelete: () -> Unit = {},
+	onVoiceDraftSend: () -> Unit = {},
+	voiceRecordingState: () -> me.floow.uikit.chat.model.VoiceRecordingInputState = { me.floow.uikit.chat.model.VoiceRecordingInputState() },
+	imageDrafts: List<ChatDraftImage> = emptyList(),
+	onImageDraftRemove: (String) -> Unit = {},
+	onImageDraftReorder: (List<String>) -> Unit = {},
+	rowBoundsByMessageKey: androidx.compose.runtime.snapshots.SnapshotStateMap<String, androidx.compose.ui.geometry.Rect> = remember { androidx.compose.runtime.mutableStateMapOf() },
+	bubbleBoundsByMessageKey: androidx.compose.runtime.snapshots.SnapshotStateMap<String, androidx.compose.ui.geometry.Rect> = remember { androidx.compose.runtime.mutableStateMapOf() },
+	onHighlightDismissed: () -> Unit = {},
+) {
+	SharedDirectChatScreen(
+		state = state,
+		initialHeader = initialHeader,
+		selectionState = selectionState,
+		activeContextMenuMessageId = activeContextMenuMessageId,
+		contextMenuActions = contextMenuActions,
+		resolveContextMenuActions = resolveContextMenuActions,
+		onBackClick = onBackClick,
+		onHeaderClick = onHeaderClick,
+		onInputChange = onInputChange,
+		onSendClick = onSendClick,
+		sendTransitions = sendTransitions,
+		onMediaSendAnchor = onMediaSendAnchor,
+		onReplyClick = onReplyClick,
+		onClearReplyClick = onClearReplyClick,
+		onEditClick = onEditClick,
+		onCancelEditClick = onCancelEditClick,
+		onDeleteClick = onDeleteClick,
+		onTogglePinClick = onTogglePinClick,
+		onLoadMore = onLoadMore,
+		onRetryNewerPage = onRetryNewerPage,
+		onRequestScrollToBottom = onRequestScrollToBottom,
+		onUserStartedScroll = onUserStartedScroll,
+		onViewportSnapshotChanged = onViewportSnapshotChanged,
+		onScrollSettled = onScrollSettled,
+		onAnchorRestoreSettled = onAnchorRestoreSettled,
+		onAnchorRestoreTimedOut = onAnchorRestoreTimedOut,
+		onMessageClick = onMessageClick,
+		onMessageLongClick = onMessageLongClick,
+		onReplyPreviewClick = onReplyPreviewClick,
+		onContextMenuOpen = onContextMenuOpen,
+		contextMenuAnchorRect = contextMenuAnchorRect,
+		contextMenuHighlightRect = contextMenuHighlightRect,
+		contextMenuElevatedData = contextMenuElevatedData,
+		isContextMenuOutgoing = isContextMenuOutgoing,
+		onDismissContextMenu = onDismissContextMenu,
+		onContextMenuActionClick = onContextMenuActionClick,
+		pendingDeleteMessageId = pendingDeleteMessageId,
+		isDeleteSelectionConfirmationVisible = isDeleteSelectionConfirmationVisible,
+		onDismissDeleteMessageConfirmation = onDismissDeleteMessageConfirmation,
+		onDismissDeleteSelectionConfirmation = onDismissDeleteSelectionConfirmation,
+		onConfirmDeleteMessage = onConfirmDeleteMessage,
+		onUndoDeleteClick = onUndoDeleteClick,
+		onConfirmDeleteSelection = onConfirmDeleteSelection,
+		onSelectionCloseClick = onSelectionCloseClick,
+		onCopySelectionClick = onCopySelectionClick,
+		onDeleteSelectionClick = onDeleteSelectionClick,
+		onPinnedMessageClick = onPinnedMessageClick,
+		snackbarHostState = snackbarHostState,
+		playbackBar = playbackBar,
+		onReplyCreatedFeedback = onReplyCreatedFeedback,
+		emojiPanel = emojiPanel,
+		videoRecordingOverlay = videoRecordingOverlay,
+		videoCircleFlightOverlay = videoCircleFlightOverlay,
+		recordingState = recordingState,
+		onRecordButtonPress = onRecordButtonPress,
+		onRecordButtonRelease = onRecordButtonRelease,
+		onRecordSwipeUp = onRecordSwipeUp,
+		onRecordSwipeLeft = onRecordSwipeLeft,
+		onRecordDrag = onRecordDrag,
+		onRecordStopClick = onRecordStopClick,
+		onRecordSendClick = onRecordSendClick,
+		videoCircleInteractionActive = videoCircleInteractionActive,
+		videoCircleContent = videoCircleContent,
+		voiceContent = voiceContent,
+		imageContent = imageContent,
+		onImageRetry = onImageRetry,
+		onImageCancel = onImageCancel,
+		onAttachClick = onAttachClick,
+		recordButtonMode = recordButtonMode,
+		onRecordButtonModeToggle = onRecordButtonModeToggle,
+		voiceDraft = voiceDraft,
+		onVoiceDraftPlayPause = onVoiceDraftPlayPause,
+		onVoiceDraftSeek = onVoiceDraftSeek,
+		onVoiceDraftDelete = onVoiceDraftDelete,
+		onVoiceDraftSend = onVoiceDraftSend,
+		voiceRecordingState = voiceRecordingState,
+		imageDrafts = imageDrafts,
+		onImageDraftRemove = onImageDraftRemove,
+		onImageDraftReorder = onImageDraftReorder,
+		rowBoundsByMessageKey = rowBoundsByMessageKey,
+		bubbleBoundsByMessageKey = bubbleBoundsByMessageKey,
+		onHighlightDismissed = onHighlightDismissed,
+		modifier = modifier,
+	)
+}
+
+@Preview
+@Composable
+private fun SharedDirectChatContentPreview() {
+	FlowPreview(darkTheme = false) {
+		SharedDirectChatContent(
+			state = PreviewFixtures.mockDirectChatStateHasData,
+		)
+	}
+}
+
+@Preview
+@Composable
+private fun SharedDirectChatContentDarkPreview() {
+	FlowPreview(darkTheme = true) {
+		SharedDirectChatContent(
+			state = PreviewFixtures.mockDirectChatStateHasData,
+		)
+	}
+}
+
+@Preview
+@Composable
+private fun SharedDirectChatContentEmptyPreview() {
+	FlowPreview(darkTheme = false) {
+		SharedDirectChatContent(
+			state = PreviewFixtures.mockDirectChatStateNoMessages,
+		)
+	}
+}
+
+@Preview
+@Composable
+private fun SharedDirectChatContentLoadingPreview() {
+	FlowPreview(darkTheme = false) {
+		SharedDirectChatContent(
+			state = PreviewFixtures.mockDirectChatStateLoading,
+		)
+	}
+}
+
+@Preview
+@Composable
+private fun SharedDirectChatContentErrorDarkPreview() {
+	FlowPreview(darkTheme = true) {
+		SharedDirectChatContent(
+			state = PreviewFixtures.mockDirectChatStateError,
+		)
+	}
 }

@@ -1,6 +1,8 @@
 package me.floow.api
 
 import io.ktor.client.request.delete
+import io.ktor.client.request.get
+import io.ktor.client.request.put
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
@@ -43,6 +45,9 @@ private data class ApiPushResponse(
     val ok: Boolean = false
 )
 
+@Serializable
+private data class ChatPreview(val enabled: Boolean)
+
 class PushTokensApiImpl(
     private val config: ApiConfig,
     private val logger: Logger,
@@ -50,6 +55,22 @@ class PushTokensApiImpl(
     httpClientProvider: HttpClientProvider
 ) : PushTokensApi {
     private val httpClient = httpClientProvider.getClientWithoutHttpCache()
+
+    override suspend fun chatPreview(enabled: Boolean?): Boolean? = safeApiCall<Boolean?>(errorResponse = null) {
+        val token = authenticationManager.getAuthTokenOrNull() ?: return@safeApiCall null
+        val url = "${config.apiUrl}/devices/chat-preview"
+        val response = if (enabled == null) {
+            httpClient.get(url) { addAuthTokenHeader(token) }
+        } else {
+            httpClient.put(url) {
+                addAuthTokenHeader(token)
+                contentType(ContentType.Application.Json)
+                setBody(JsonSerializer.encodeToString(ChatPreview(enabled)))
+            }
+        }
+        if (!response.status.isSuccess()) return@safeApiCall null
+        JsonSerializer.decodeFromString<ChatPreview>(response.bodyAsText()).enabled
+    }
 
     override suspend fun registerToken(data: RegisterPushTokenData): RegisterPushTokenResponse {
         return safeApiCall(errorResponse = RegisterPushTokenResponse.Error) {

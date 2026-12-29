@@ -102,6 +102,7 @@ class FeedApiImpl(
 			val bodyText = response.bodyAsText()
 			if (!response.status.isSuccess()) {
 				logger.logFailureResponse("FeedApiImpl recordSwipe", response.status, bodyText)
+				if (response.status.value in setOf(410, 422)) return@safeApiCall RecordSwipeResponse.Rejected
 				return@safeApiCall RecordSwipeResponse.Error
 			}
 
@@ -132,6 +133,7 @@ class FeedApiImpl(
 			val bodyText = response.bodyAsText()
 			if (!response.status.isSuccess()) {
 				logger.logFailureResponse("FeedApiImpl undoSwipe", response.status, bodyText)
+				if (response.status.value in setOf(410, 422)) return@safeApiCall RecordSwipeResponse.Rejected
 				return@safeApiCall RecordSwipeResponse.Error
 			}
 

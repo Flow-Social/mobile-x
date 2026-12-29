@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.StateFlow
 class SearchUsersScreenViewModel(
 	private val stateHolder: SearchUsersStateHolder,
 ) : ViewModel(), SearchUsersRouteComponent {
+	override fun retrySearch() = stateHolder.retrySearch()
 	override val state: StateFlow<SearchUsersScreenUiState>
 		get() = stateHolder.state
 

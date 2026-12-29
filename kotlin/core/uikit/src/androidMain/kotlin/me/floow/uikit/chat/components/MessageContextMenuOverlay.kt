@@ -281,18 +281,20 @@ private fun MessageContextMenuItem(
 
 private val ChatContextMenuAction.icon: ImageVector
 	get() = when (this) {
-		ChatContextMenuAction.Reply -> Icons.Outlined.ContentCopy
+		ChatContextMenuAction.Forward -> me.floow.assetboard.coreuikit.AssetIconsAutoMirroredFilledArrowBack
+		ChatContextMenuAction.Reply -> me.floow.assetboard.coreuikit.AssetIconsOutlinedContentCopy
 		ChatContextMenuAction.Pin,
-		ChatContextMenuAction.Unpin -> Icons.Outlined.PushPin
-		ChatContextMenuAction.CopyText -> Icons.Outlined.ContentCopy
-		ChatContextMenuAction.Edit -> Icons.Outlined.Edit
-		ChatContextMenuAction.Delete -> Icons.Outlined.DeleteOutline
-		ChatContextMenuAction.Retry -> Icons.Outlined.Edit // Fallback icon, actual rendering replaced above
-		ChatContextMenuAction.Select -> Icons.Outlined.ContentCopy
+		ChatContextMenuAction.Unpin -> me.floow.assetboard.coreuikit.AssetIconsOutlinedPushPin
+		ChatContextMenuAction.CopyText -> me.floow.assetboard.coreuikit.AssetIconsOutlinedContentCopy
+		ChatContextMenuAction.Edit -> me.floow.assetboard.coreuikit.AssetIconsOutlinedEdit
+		ChatContextMenuAction.Delete -> me.floow.assetboard.coreuikit.AssetIconsOutlinedDeleteOutline
+		ChatContextMenuAction.Retry -> me.floow.assetboard.coreuikit.AssetIconsOutlinedEdit // Fallback icon, actual rendering replaced above
+		ChatContextMenuAction.Select -> me.floow.assetboard.coreuikit.AssetIconsOutlinedContentCopy
 	}
 
 internal val ChatContextMenuAction.labelResId: Int
 	get() = when (this) {
+		ChatContextMenuAction.Forward -> R.string.chat_menu_forward
 		ChatContextMenuAction.Reply -> R.string.chat_menu_reply
 		ChatContextMenuAction.Pin -> R.string.chat_menu_pin
 		ChatContextMenuAction.Unpin -> R.string.chat_menu_unpin

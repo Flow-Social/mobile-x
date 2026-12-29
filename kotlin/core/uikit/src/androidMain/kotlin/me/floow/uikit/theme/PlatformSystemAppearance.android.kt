@@ -18,20 +18,23 @@ actual fun PlatformSystemAppearance(
     colorScheme: ColorScheme,
     systemBarStyle: SystemBarStyle
 ) {
+    if (androidx.compose.ui.platform.LocalInspectionMode.current) return
+
     val view = LocalView.current
+    if (view.isInEditMode) return
+
+    val activity = view.context as? Activity ?: return
     val defaultNavigationBarContrastEnforced = remember(view) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !view.isInEditMode) {
-            (view.context as Activity).window.isNavigationBarContrastEnforced
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            activity.window.isNavigationBarContrastEnforced
         } else {
             false
         }
     }
 
-    if (view.isInEditMode) return
-
     @Suppress("DEPRECATION")
     SideEffect {
-        val window = (view.context as Activity).window
+        val window = activity.window
         window.setBackgroundDrawable(ColorDrawable(colorScheme.surfaceContainer.toArgb()))
 
         val appliedStatusBarColor = systemBarStyle.statusBarColor ?: colorScheme.background

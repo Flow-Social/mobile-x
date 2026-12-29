@@ -3,6 +3,7 @@ package me.floow.api
 import io.ktor.client.request.post
 import io.ktor.client.request.put
 import io.ktor.client.request.setBody
+import io.ktor.client.plugins.timeout
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
@@ -119,6 +120,7 @@ class UploadsApiImpl(
 		for (attempt in 1..maxAttempts) {
 			val success = safeApiCall(errorResponse = false) {
 				val response = httpClient.put(uploadUrl) {
+					timeout { requestTimeoutMillis = 5 * 60_000L; socketTimeoutMillis = 60_000L }
 					contentType(parsedContentType)
 					headers {
 						set(HttpHeaders.ContentType, parsedContentType.toString())
@@ -207,6 +209,7 @@ class UploadsApiImpl(
 				}
 
 				val response = httpClient.put(uploadUrl) {
+					timeout { requestTimeoutMillis = 5 * 60_000L; socketTimeoutMillis = 60_000L }
 					contentType(parsedContentType)
 					headers {
 						set(HttpHeaders.ContentType, parsedContentType.toString())

@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import me.floow.uikit.chat.components.ChatBottomHost
 import me.floow.uikit.chat.components.ChatDraftImageStrip
+import me.floow.uikit.chat.components.ChatMediaSendAnchor
 import me.floow.uikit.chat.components.MessageInputField
 import me.floow.uikit.chat.input.ChatInputController
 import me.floow.uikit.chat.model.ChatDraftImage
@@ -73,6 +74,7 @@ fun ChatScreenBody(
 	actualImeHeightPx: Int,
 	onSendClick: () -> Unit,
     onTextSendSource: (me.floow.uikit.chat.components.ChatTextSendSource) -> Unit = {},
+    onMediaSendAnchor: (ChatMediaSendAnchor, Rect) -> Unit = { _, _ -> },
 	sendButtonActive: Boolean,
 	isEditMode: Boolean,
 	showEmojiButton: Boolean,
@@ -106,6 +108,7 @@ fun ChatScreenBody(
 	onComposerReplyClick: (() -> Unit)? = null,
 	onHeaderClick: (() -> Unit)? = null,
 	onTrailingClick: (() -> Unit)? = null,
+	onForwardSelectionClick: (() -> Unit)? = null,
 	headerAvatarPainter: Painter? = null,
 	dividerColor: Color? = null,
 	modifier: Modifier = Modifier,
@@ -113,7 +116,7 @@ fun ChatScreenBody(
 	snackbarHost: @Composable (() -> Unit)? = null,
 	playbackBar: @Composable () -> Unit = {},
 	pinnedMessages: @Composable (() -> Unit)? = null,
-	content: @Composable (Modifier, Dp) -> Unit,
+	content: @Composable (modifier: Modifier, bottomInset: Dp, composerReady: Boolean) -> Unit,
 	screenOverlay: @Composable ((Modifier) -> Unit)? = null,
 	emojiPanel: @Composable BoxScope.() -> Unit = {},
 	contextMenuOverlay: @Composable (Rect?) -> Unit = {},
@@ -171,6 +174,7 @@ fun ChatScreenBody(
 						canDelete = canDeleteSelection,
 						onCloseClick = onSelectionCloseClick,
 						onCopyClick = onCopySelectionClick,
+						onForwardClick = onForwardSelectionClick,
 						onDeleteClick = onDeleteSelectionClick,
 						selectedCountLabel = selectedCountLabel,
 						closeContentDescription = closeContentDescription,
@@ -203,7 +207,7 @@ fun ChatScreenBody(
 					.background(chatBg)
 					.onGloballyPositioned { timelineBounds = it.boundsInRoot() },
 			) {
-				content(Modifier.fillMaxSize(), timelineBottomInset)
+				content(Modifier.fillMaxSize(), timelineBottomInset, !showComposer || composerHeightPx > 0)
 				if (!isSelectionMode) playbackBar()
 			}
 		}
@@ -233,7 +237,10 @@ fun ChatScreenBody(
 							onOrderCommit = onImageDraftReorder,
 							modifier = Modifier
 								.fillMaxWidth()
-								.padding(vertical = 4.dp),
+								.padding(vertical = 4.dp)
+                                .onGloballyPositioned {
+                                    onMediaSendAnchor(ChatMediaSendAnchor.ImageDraft, it.boundsInRoot())
+                                },
 						)
 					}
 					if (dividerColor != null) {
@@ -243,6 +250,7 @@ fun ChatScreenBody(
 						controller = inputController,
 						onSendClick = onSendClick,
                         onTextSendSource = onTextSendSource,
+                        onMediaSendAnchor = onMediaSendAnchor,
 						sendButtonActive = sendButtonActive,
 						isEditMode = isEditMode,
 						showEmojiButton = showEmojiButton,

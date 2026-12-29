@@ -32,6 +32,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 
 private val ChatSkeletonBubbleShape = RoundedCornerShape(20.dp)
 private val ChatSkeletonRows = listOf(
@@ -145,3 +147,25 @@ private data class ChatSkeletonRowSpec(
 	val height: Dp,
 	val topSpacing: Dp,
 )
+
+@Preview
+@Composable
+private fun ChatMessagesSkeletonPreview() {
+	FlowPreview(darkTheme = false) {
+		ChatMessagesSkeleton(
+			showIncomingAvatarSpace = true,
+			modifier = Modifier.size(width = 360.dp, height = 560.dp),
+		)
+	}
+}
+
+@Preview
+@Composable
+private fun ChatMessagesSkeletonDarkPreview() {
+	FlowPreview(darkTheme = true) {
+		ChatMessagesSkeleton(
+			showIncomingAvatarSpace = true,
+			modifier = Modifier.size(width = 360.dp, height = 560.dp),
+		)
+	}
+}

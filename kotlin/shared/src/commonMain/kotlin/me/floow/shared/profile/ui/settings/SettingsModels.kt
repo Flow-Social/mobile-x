@@ -11,10 +11,21 @@ internal val LogoutRed = Color(0xFFD44848)
 internal val LogoutBg = Color(0x29D44848)
 
 enum class AppThemeMode { SYSTEM, LIGHT, DARK }
-enum class AppIconMode { DEFAULT, BLUE, BLACK }
+enum class AppIconMode { DEFAULT, DARK, HALLOWEEN, CHRISTMAS }
+
+/** Shared preference state so settings immediately updates the root theme on both platforms. */
+object CommonThemePreference {
+    private val _mode = MutableStateFlow(PlatformThemeBridge.getTheme())
+    val mode: StateFlow<AppThemeMode> = _mode.asStateFlow()
+
+    fun set(mode: AppThemeMode) {
+        PlatformThemeBridge.setTheme(mode)
+        _mode.value = mode
+    }
+}
 
 object CommonMediaAutoDownloadSettings {
-    private val _config = MutableStateFlow(AutoDownloadConfig())
+    private val _config = MutableStateFlow(PlatformAutoDownloadSettings.load())
     val config: StateFlow<AutoDownloadConfig> = _config.asStateFlow()
 
     fun setPreset(preset: AutoDownloadPreset) {
@@ -58,19 +69,28 @@ object CommonMediaAutoDownloadSettings {
             )
         }
         _config.value = updated
+        PlatformAutoDownloadSettings.save(updated)
     }
 
     fun setCellularEnabled(enabled: Boolean) {
         _config.value = _config.value.copy(cellularEnabled = enabled)
+        PlatformAutoDownloadSettings.save(_config.value)
     }
 
     fun setWifiEnabled(enabled: Boolean) {
         _config.value = _config.value.copy(wifiEnabled = enabled)
+        PlatformAutoDownloadSettings.save(_config.value)
     }
 
     fun setRoamingEnabled(enabled: Boolean) {
         _config.value = _config.value.copy(roamingEnabled = enabled)
+        PlatformAutoDownloadSettings.save(_config.value)
     }
+}
+
+expect object PlatformAutoDownloadSettings {
+    fun load(): AutoDownloadConfig
+    fun save(config: AutoDownloadConfig)
 }
 
 expect object PlatformMediaCacheManager {
@@ -81,5 +101,7 @@ expect object PlatformMediaCacheManager {
 expect object PlatformThemeBridge {
     fun getTheme(): AppThemeMode
     fun setTheme(mode: AppThemeMode)
+    fun getIcon(): AppIconMode
+    fun setIcon(mode: AppIconMode)
 }
 

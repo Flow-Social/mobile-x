@@ -77,10 +77,13 @@ actual fun rememberCreatePostGalleryState(): CreatePostGalleryState {
         platform.Foundation.NSLog("FlowGallery: LaunchedEffect hasPermission=%s", hasPermission.toString())
         if (!hasPermission) return@LaunchedEffect
         isLoading = true
-        loadIosGalleryImages { batch ->
-            images = batch
+        try {
+            loadIosGalleryImages { batch ->
+                images = batch
+            }
+        } finally {
+            isLoading = false
         }
-        isLoading = false
     }
 
     return remember(images, isLoading, hasPermission) {

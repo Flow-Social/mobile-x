@@ -13,8 +13,10 @@ internal fun PrefetchImageUrlsEffect(
     urls: List<String>,
     size: IntSize?,
 ) {
+    if (androidx.compose.ui.platform.LocalInspectionMode.current) return
+
     val context = LocalPlatformContext.current
-    val imageLoader = remember(context) { SingletonImageLoader.get(context) }
+    val imageLoader = remember(context) { runCatching { SingletonImageLoader.get(context) }.getOrNull() } ?: return
     val normalizedUrls = remember(urls) {
         urls.mapNotNull { it.trim().takeIf(String::isNotBlank) }.distinct()
     }

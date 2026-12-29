@@ -1,5 +1,7 @@
 package me.floow.shared.profile.ui.settings
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -49,6 +51,35 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import me.floow.domain.settings.AutoDownloadPreset
 import me.floow.shared.chats.ui.PlatformBackHandler
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
+
+@Composable
+public fun DataAndStorageContent(
+    modifier: Modifier = Modifier,
+    onBackClick: () -> Unit = {},
+) {
+    DataAndStorageScreen(
+        onBackClick = onBackClick,
+        modifier = modifier,
+    )
+}
+
+@Preview
+@Composable
+private fun DataAndStorageScreenPreview() {
+    FlowPreview(darkTheme = false) {
+        DataAndStorageContent()
+    }
+}
+
+@Preview
+@Composable
+private fun DataAndStorageScreenDarkPreview() {
+    FlowPreview(darkTheme = true) {
+        DataAndStorageContent()
+    }
+}
 
 @Composable
 fun DataAndStorageScreen(
@@ -230,9 +261,10 @@ private fun DataAndStorageTopBar(onBackClick: () -> Unit) {
     ) {
         IconButton(onClick = onBackClick) {
             Icon(
-                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                imageVector = me.floow.assetboard.shared.AssetIconsAutoMirroredFilledArrowBack,
                 contentDescription = "Назад",
                 tint = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.size(FlowIconSize.Default),
             )
         }
         Text(

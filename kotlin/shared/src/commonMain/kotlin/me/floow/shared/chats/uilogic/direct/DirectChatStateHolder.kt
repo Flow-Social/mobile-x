@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import me.floow.domain.paging.TimelinePagingPolicy
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import me.floow.domain.utils.Logger
@@ -58,6 +59,8 @@ sealed interface DirectChatScreenState {
 		val canLoadMore: Boolean = false,
 		val nextBeforeMessageId: Long? = null,
 		val isLoadingMore: Boolean = false,
+		val pageLoadingAtOlderEdge: Boolean? = null,
+		val pageLoadFailedAtOlderEdge: Boolean? = null,
         val hasNewerMessages: Boolean = false,
         val historyUpperBound: Long? = null,
         val provisionalHistory: Boolean = false,
@@ -275,7 +278,6 @@ class DirectChatStateHolder(
     }
 
     fun onUserStartedScroll() {
-        failedOlderEdge = null
         if ((_state.value as? DirectChatScreenState.HasData)?.isLoadingMore != true) lastNewerEdgeRequested = null
         scrollAnchorController.onUserStartedScroll()
     }
@@ -283,7 +285,8 @@ class DirectChatStateHolder(
 	fun onViewportSnapshotChanged(snapshot: ChatViewportSnapshot) {
         scrollAnchorController.onViewportSnapshotChanged(snapshot)
         val state = _state.value as? DirectChatScreenState.HasData ?: return
-        if (snapshot.isAtBottom && !state.keepAnchorRequest && state.hasNewerMessages && !state.provisionalHistory) {
+        if (snapshot.isAtBottom && !state.keepAnchorRequest && state.hasNewerMessages &&
+            !state.provisionalHistory && state.pageLoadFailedAtOlderEdge == null) {
             loadNewer(state)
         }
     }
@@ -293,7 +296,13 @@ class DirectChatStateHolder(
     }
 
     private var lastNewerEdgeRequested: Pair<Long, Long>? = null
-    private var failedOlderEdge: Pair<Long, Long?>? = null
+
+    fun retryNewerPage() {
+        val current = _state.value as? DirectChatScreenState.HasData ?: return
+        if (current.pageLoadFailedAtOlderEdge != false) return
+        lastNewerEdgeRequested = null
+        loadNewer(current)
+    }
 
     private fun loadNewer(current: DirectChatScreenState.HasData) {
         if (current.isLoadingMore) return
@@ -302,18 +311,25 @@ class DirectChatStateHolder(
         val requestKey = generation to newest
         if (requestKey == lastNewerEdgeRequested) return
         lastNewerEdgeRequested = requestKey
-        _state.update { if (it is DirectChatScreenState.HasData) it.copy(isLoadingMore = true) else it }
+        _state.update {
+            if (it is DirectChatScreenState.HasData) it.copy(
+                isLoadingMore = true, pageLoadingAtOlderEdge = false, pageLoadFailedAtOlderEdge = null,
+            ) else it
+        }
         scope.launch {
             val page = repository.loadNewer(current.conversationId, newest).getOrNull()
             if (generation != scrollAnchorController.windowGeneration) return@launch
             _state.update { state ->
                 if (state !is DirectChatScreenState.HasData || state.conversationId != current.conversationId ||
                     state.historyUpperBound != newest) return@update state
-                if (page == null) state.copy(isLoadingMore = false) else state.copy(
+                if (page == null) state.copy(
+                    isLoadingMore = false, pageLoadingAtOlderEdge = null, pageLoadFailedAtOlderEdge = false,
+                ) else state.copy(
                     messages = timelineReducer.mergeMessages(state.messages + page.items, inputController.inFlightEdits),
                     hasNewerMessages = page.hasNewerMessages,
                     historyUpperBound = if (page.hasNewerMessages) page.items.maxOfOrNull { it.id } ?: newest else null,
                     isLoadingMore = false,
+                    pageLoadingAtOlderEdge = null,
                 )
             }
         }
@@ -1052,13 +1068,13 @@ class DirectChatStateHolder(
 
 	fun loadMore() {
 		val current = _state.value as? DirectChatScreenState.HasData ?: return
-		if (current.isLoadingMore || !current.canLoadMore) return
+		if (!TimelinePagingPolicy.canRequest(current.isLoadingMore, current.canLoadMore)) return
 
         val generation = scrollAnchorController.windowGeneration
         val cursor = current.nextBeforeMessageId ?: current.messages.firstOrNull { it.id > 0L }?.id
-        val requestKey = generation to cursor
-        if (failedOlderEdge == requestKey) return
-        _state.value = current.copy(isLoadingMore = true)
+        _state.value = current.copy(
+            isLoadingMore = true, pageLoadingAtOlderEdge = true, pageLoadFailedAtOlderEdge = null,
+        )
         scope.launch {
             chatLoader.loadMore(
 				conversationId = current.conversationId,
@@ -1072,6 +1088,7 @@ class DirectChatStateHolder(
 							is DirectChatScreenState.HasData -> state.copy(
 								messages = timelineReducer.mergeMessages(page.items + state.messages, inputController.inFlightEdits),
 								isLoadingMore = false,
+								pageLoadingAtOlderEdge = null,
 								canLoadMore = page.canLoadMore,
 								nextBeforeMessageId = page.nextBeforeMessageId,
 							)
@@ -1081,14 +1098,14 @@ class DirectChatStateHolder(
 				}
                 .onFailure {
                     if (generation != scrollAnchorController.windowGeneration) return@onFailure
-                    failedOlderEdge = requestKey
                     _state.update { state ->
                         when (state) {
-                            is DirectChatScreenState.HasData -> state.copy(isLoadingMore = false)
+                            is DirectChatScreenState.HasData -> state.copy(
+                                isLoadingMore = false, pageLoadingAtOlderEdge = null, pageLoadFailedAtOlderEdge = true,
+                            )
 							else -> state
 						}
 					}
-					_events.tryEmit(Event.ShowMessage(it.message ?: "load more failed"))
 				}
 		}
 	}
@@ -1331,7 +1348,6 @@ class DirectChatStateHolder(
 			when (event) {
                 is ChatRealtimeEvent.Hello -> {
                     if (receivedHello) {
-                        failedOlderEdge = null
                         lastNewerEdgeRequested = null
                         refreshPins(conversationId)
                         resyncConversation()
@@ -1339,6 +1355,20 @@ class DirectChatStateHolder(
                     receivedHello = true
 					if (event.lastReadMessageId > readTracker.lastMarkedReadMessageId) {
 						readTracker.initializeLastMarkedRead(event.lastReadMessageId)
+					}
+					if (event.peerLastReadMessageId != null) {
+						_state.update { current ->
+							when (current) {
+								is DirectChatScreenState.HasData -> {
+									val peerRead = event.peerLastReadMessageId.coerceAtLeast(0L)
+									current.copy(
+										peerLastReadMessageId = peerRead,
+										messages = timelineReducer.applyPeerReadState(current.messages, peerRead),
+									)
+								}
+								else -> current
+							}
+						}
 					}
 				}
 				is ChatRealtimeEvent.MessageUpserted -> {
@@ -1390,8 +1420,7 @@ class DirectChatStateHolder(
 								current.copy(
 									messages = timelineReducer.applyPeerReadState(updated, nextPeerLastReadMessageId),
                                     messageEntryTimes = if (!wasAlreadyInTimeline && event.animateEntry &&
-                                        !normalizedMessage.isOutgoing && normalizedMessage.id > windowEnd &&
-                                        !current.keepAnchorRequest && normalizedMessage.content is ChatMessageContent.Text
+                                        normalizedMessage.id > windowEnd && !current.keepAnchorRequest
                                     ) current.messageEntryTimes.withEntry(normalizedMessage) else current.messageEntryTimes,
 									scrollToBottomRequestToken = if (shouldAutoScrollToBottom) {
 										scrollAnchorController.nextScrollRequestToken()
@@ -1414,9 +1443,7 @@ class DirectChatStateHolder(
 								),
 								scrollToBottomRequestToken = scrollAnchorController.nextScrollRequestToken(),
 								scrollToBottomBadgeCount = 0,
-                                messageEntryTimes = if (event.animateEntry && event.message.content is ChatMessageContent.Text &&
-                                    !timelineReducer.isOutgoingMessage(event.message.senderUserId, current.header)
-                                ) emptyMap<String, Long>().withEntry(event.message) else emptyMap(),
+                                messageEntryTimes = if (event.animateEntry) emptyMap<String, Long>().withEntry(event.message) else emptyMap(),
 								peerLastReadMessageId = event.peerLastReadMessageId ?: 0L,
 								peerIsOnline = current.peerIsOnline,
 								peerLastSeenAtMillis = current.peerLastSeenAtMillis,
@@ -1548,15 +1575,8 @@ class DirectChatStateHolder(
             when (current) {
                 is DirectChatScreenState.HasData -> {
                     if (current.conversationId != conversationId) return@update current
-                    val knownIds = current.messages.mapTo(mutableSetOf()) { it.id }
-                    val clientIds = current.messages.mapNotNullTo(mutableSetOf()) { it.clientMessageId }
-                    val currentMax = current.messages.maxOfOrNull { it.id } ?: 0L
-                    val updates = page.items.filter { item ->
-                        item.id in knownIds || item.clientMessageId?.let(clientIds::contains) == true ||
-                            (!current.hasNewerMessages && !current.provisionalHistory &&
-                                (item.id <= 0L || (realtimeContract == null && item.id > currentMax)))
-                    }
-                    val additions = updates.filter { it.id > currentMax && it.id !in knownIds && it.clientMessageId !in clientIds }
+                    val (updates, additions) = timelineReducer.localChanges(current, page.items, realtimeContract != null)
+                    if (updates.isEmpty() && (page.peerLastReadMessageId ?: 0L) <= current.peerLastReadMessageId) return@update current
                     val shouldAutoScroll = additions.isNotEmpty() && !current.keepAnchorRequest &&
                         scrollAnchorController.latestViewportSnapshot?.isAtBottom != false
                     if (!shouldAutoScroll) additions.forEach {

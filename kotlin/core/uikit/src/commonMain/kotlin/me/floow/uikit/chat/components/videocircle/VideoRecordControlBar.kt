@@ -1,5 +1,7 @@
 package me.floow.uikit.chat.components.videocircle
 
+import me.floow.uikit.theme.FlowIconSize
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -29,6 +31,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 
 @Composable
 fun VideoRecordControlBar(
@@ -65,10 +69,10 @@ fun VideoRecordControlBar(
                 contentDescription = "switch",
             ) {
                 Icon(
-                    imageVector = Icons.Filled.Cameraswitch,
+                    imageVector = me.floow.assetboard.coreuikit.AssetIconsFilledCameraswitch,
                     contentDescription = "switch",
                     tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(24.dp),
+                    modifier = Modifier.size(FlowIconSize.Default),
                 )
             }
             Spacer(modifier = Modifier.width(16.dp))
@@ -107,7 +111,7 @@ fun VideoRecordControlBar(
                 contentDescription = if (isLocked) "Send" else "Stop recording",
             ) {
                 if (isLocked) {
-                    Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(32.dp))
+                    Icon(me.floow.assetboard.coreuikit.AssetIconsFilledCheck, null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(32.dp))
                 } else {
                     Box(
                         modifier = Modifier
@@ -160,5 +164,43 @@ private fun VideoRecordPrimaryButton(
         contentAlignment = Alignment.Center,
     ) {
         icon()
+    }
+}
+
+@Preview
+@Composable
+private fun VideoRecordControlBarPreview() {
+    FlowPreview(darkTheme = false) {
+        VideoRecordControlBar(
+            elapsed = "00:12",
+            maxDuration = "01:00",
+            isLocked = false,
+            isSending = false,
+            isSwitchingCamera = false,
+            onSwitchCameraClick = {},
+            onStopClick = {},
+            onInstantSendClick = {},
+            onCancelClick = {},
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+
+@Preview
+@Composable
+private fun VideoRecordControlBarDarkLockedPreview() {
+    FlowPreview(darkTheme = true) {
+        VideoRecordControlBar(
+            elapsed = "00:35",
+            maxDuration = "01:00",
+            isLocked = true,
+            isSending = false,
+            isSwitchingCamera = false,
+            onSwitchCameraClick = {},
+            onStopClick = {},
+            onInstantSendClick = {},
+            onCancelClick = {},
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }

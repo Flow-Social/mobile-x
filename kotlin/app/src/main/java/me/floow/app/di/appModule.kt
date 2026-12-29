@@ -16,8 +16,6 @@ import me.floow.app.notifications.NotificationsReadCursorStoreImpl
 import me.floow.app.notifications.NotificationsBadgeViewModel
 import me.floow.app.network.AndroidNetworkMonitor
 import me.floow.app.notifications.ScopedReadCursorStoreImpl
-import me.floow.app.posts.PendingPostMediaStoreImpl
-import me.floow.app.posts.PendingPostsSyncSchedulerImpl
 import me.floow.app.push.ChatNotificationRenderer
 import me.floow.app.push.ChatNotificationVisibilityGate
 import me.floow.app.push.ChatPushAckSender
@@ -30,8 +28,6 @@ import me.floow.domain.data.repos.CommentsReadCursorStore
 import me.floow.domain.data.repos.DirectMessagesReadCursorStore
 import me.floow.domain.data.repos.DirectMessagesOutgoingRetryScheduler
 import me.floow.domain.data.repos.NotificationsReadCursorStore
-import me.floow.domain.data.repos.PendingPostMediaStore
-import me.floow.domain.data.repos.PendingPostsSyncScheduler
 import me.floow.domain.data.repos.ScopedReadCursorStore
 import me.floow.domain.network.NetworkMonitor
 import me.floow.domain.utils.Logger

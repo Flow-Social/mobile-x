@@ -58,6 +58,13 @@ class CommentsRepositoryImpl(
 		}
 	}
 
+	override suspend fun getCommentsBefore(postId: String, beforeCursor: String, limit: Int): GetDataResponse<CommentsPage> {
+		return when (val response = commentsApi.getComments(postId = postId, cursor = null, limit = limit, beforeCursor = beforeCursor)) {
+			is GetCommentsResponse.Success -> mapCommentsSuccessResponse(response)
+			GetCommentsResponse.Error -> GetDataResponse.Error(error = GetDataError.Other)
+		}
+	}
+
 	@OptIn(RawValueObjectCreate::class)
 	override suspend fun getCommentsContext(
 		postId: String,
@@ -83,7 +90,11 @@ class CommentsRepositoryImpl(
 
 	@OptIn(RawValueObjectCreate::class)
 	override suspend fun createComment(postId: String, text: String, replyToId: Long?): GetDataResponse<Comment> {
-		return when (val response = commentsApi.createComment(me.floow.domain.api.models.CreateCommentData(postId, text, replyToId))) {
+		return createCommentWithClientId(postId, text, replyToId, "")
+	}
+
+	override suspend fun createCommentWithClientId(postId: String, text: String, replyToId: Long?, clientCommentId: String): GetDataResponse<Comment> {
+		return when (val response = commentsApi.createComment(me.floow.domain.api.models.CreateCommentData(postId, text, replyToId, clientCommentId.ifBlank { null }))) {
 			is CreateCommentResponse.Success -> GetDataResponse.Success(response.comment.toDomainComment())
 			CreateCommentResponse.Error -> {
 				logger.d("CommentsRepositoryImpl.createComment", "Failure response")
@@ -206,7 +217,10 @@ class CommentsRepositoryImpl(
 				unreadCount = response.unreadCount,
 				lastReadSeq = response.lastReadSeq,
 				firstUnreadSeq = response.firstUnreadSeq,
-				maxSeq = response.maxSeq
+					maxSeq = response.maxSeq,
+					realtimeSeq = response.realtimeSeq,
+					prevCursor = response.prevCursor,
+					hasMoreBefore = response.hasMoreBefore
 			)
 		)
 	}
@@ -228,6 +242,7 @@ class CommentsRepositoryImpl(
 			isRead = isRead,
 			createdAt = createdAt,
 			updatedAt = updatedAt,
+			clientCommentId = clientCommentId,
 			replyTo = replyTo?.let { reply ->
 				CommentReply(
 					id = reply.id,

@@ -1132,6 +1132,31 @@ object DatabaseMigrations {
         }
     }
 
+    val MIGRATION_37_38 = object : Migration(37, 38) {
+        override fun migrate(connection: SQLiteConnection) {
+            connection.execSQL("ALTER TABLE direct_chat_outbox_commands ADD COLUMN media_object_key TEXT")
+        }
+    }
+
+    val MIGRATION_38_39 = object : Migration(38, 39) {
+        override fun migrate(connection: SQLiteConnection) {
+            connection.execSQL("""
+                CREATE TABLE pending_comments (
+                    accountId TEXT NOT NULL, postId TEXT NOT NULL, clientId TEXT NOT NULL,
+                    id INTEGER NOT NULL, text TEXT NOT NULL, replyToId INTEGER,
+                    replyText TEXT, createdAt INTEGER NOT NULL,
+                    PRIMARY KEY(accountId, postId, clientId)
+                )
+            """.trimIndent())
+        }
+    }
+
+    val MIGRATION_39_40 = object : Migration(39, 40) {
+        override fun migrate(connection: SQLiteConnection) {
+            connection.execSQL("ALTER TABLE direct_chat_messages ADD COLUMN forwarded_from TEXT")
+        }
+    }
+
     val ALL_MIGRATIONS = arrayOf(
         MIGRATION_1_2,
         MIGRATION_2_3,
@@ -1169,5 +1194,8 @@ object DatabaseMigrations {
         MIGRATION_34_35,
         MIGRATION_35_36,
         MIGRATION_36_37,
+        MIGRATION_37_38,
+        MIGRATION_38_39,
+        MIGRATION_39_40,
     )
 }

@@ -31,6 +31,13 @@ fun CircleVideoSurface(
     onMenuPreview: (ImageBitmap) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    if (androidx.compose.ui.platform.LocalInspectionMode.current) {
+        androidx.compose.foundation.layout.Box(
+            modifier = modifier.then(Modifier)
+        )
+        return
+    }
+
     var textureViewRef by remember { mutableStateOf<TextureView?>(null) }
     val currentOnSourceError by rememberUpdatedState(onSourceError)
     val currentOnFirstFrame by rememberUpdatedState(onRenderedFirstFrame)

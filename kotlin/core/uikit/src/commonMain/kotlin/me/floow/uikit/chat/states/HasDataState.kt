@@ -1,5 +1,7 @@
 package me.floow.uikit.chat.states
 
+import me.floow.uikit.components.loading.FlowInlineLoadingIndicator
+
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -11,6 +13,9 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -18,6 +23,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
@@ -98,6 +104,7 @@ fun HasDataState(
 	rowBoundsByMessageKey: MutableMap<String, Rect>,
 	bubbleBoundsByMessageKey: MutableMap<String, Rect>,
 	onLoadMore: () -> Unit,
+	onLoadNewer: () -> Unit = {},
 	config: ChatScreenConfig,
 	composerBottomInset: Dp? = null,
 	messageListScrollEnabled: Boolean = true,
@@ -148,6 +155,7 @@ fun HasDataState(
 		timelineItems = timelineItems,
 		isReverseLayout = isReverseLayout,
 		suspendInitialPlacement = suspendInitialPlacement,
+		listBottomPadding = listBottomPadding,
 		rowBoundsByMessageKey = rowBoundsByMessageKey,
 		bubbleBoundsByMessageKey = bubbleBoundsByMessageKey,
 		onUserStartedScroll = onUserStartedScroll,
@@ -157,7 +165,8 @@ fun HasDataState(
 		onAnchorRestoreTimedOut = onAnchorRestoreTimedOut,
 		onHighlightDismissed = onHighlightDismissed,
 		onContextMenuDismissRequest = onContextMenuDismissRequest,
-		onLoadMore = onLoadMore
+		onLoadMore = onLoadMore,
+		onLoadNewer = onLoadNewer
 	)
 
 	Column(
@@ -168,6 +177,9 @@ fun HasDataState(
 			Modifier
 				.fillMaxWidth()
 				.weight(1f)
+				.drawWithContent {
+					if (!positioningState.isInitialPlacementPending) drawContent()
+				}
 		) {
 			ChatMessagesList(
 				positioningState = positioningState,
@@ -176,7 +188,7 @@ fun HasDataState(
 				state = state,
 				config = config,
 				isReverseLayout = isReverseLayout,
-				messageListScrollEnabled = messageListScrollEnabled,
+				messageListScrollEnabled = messageListScrollEnabled && !positioningState.isInitialPlacementPending,
 				listBottomPadding = listBottomPadding,
 				rowBoundsByMessageKey = rowBoundsByMessageKey,
 				bubbleBoundsByMessageKey = bubbleBoundsByMessageKey,
@@ -201,6 +213,22 @@ fun HasDataState(
 				voiceContent = voiceContent,
 				imageContent = imageContent,
 			)
+
+			state.pageLoadFailedAtOlderEdge?.let { older ->
+				TextButton(
+					onClick = if (older) onLoadMore else onLoadNewer,
+					modifier = if (older) Modifier.align(Alignment.TopCenter)
+						else Modifier.align(Alignment.BottomCenter).padding(bottom = listBottomPadding),
+				) {
+					Text("Повторить загрузку")
+				}
+			}
+			state.pageLoadingAtOlderEdge?.takeIf { state.isLoadingMore }?.let { older ->
+				FlowInlineLoadingIndicator(
+					modifier = if (older) Modifier.align(Alignment.TopCenter).padding(top = 12.dp)
+						else Modifier.align(Alignment.BottomCenter).padding(bottom = listBottomPadding + 12.dp),
+				)
+			}
 
 			ChatStickyDateHeader(
 				visible = positioningState.dateSeparatorVisible,

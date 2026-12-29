@@ -6,6 +6,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import me.floow.uikit.util.FlowPreview
+import me.floow.uikit.util.Preview
 
 @Composable
 fun VideoRecordTimer(
@@ -21,4 +23,26 @@ fun VideoRecordTimer(
         fontWeight = FontWeight.Bold,
         modifier = modifier,
     )
+}
+
+@Preview
+@Composable
+private fun VideoRecordTimerPreview() {
+    FlowPreview(darkTheme = false) {
+        VideoRecordTimer(
+            elapsed = "00:15",
+            maxDuration = "01:00"
+        )
+    }
+}
+
+@Preview
+@Composable
+private fun VideoRecordTimerDarkPreview() {
+    FlowPreview(darkTheme = true) {
+        VideoRecordTimer(
+            elapsed = "00:45",
+            maxDuration = "01:00"
+        )
+    }
 }
